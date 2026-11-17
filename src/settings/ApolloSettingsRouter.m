@@ -2,6 +2,7 @@
 #import "ApolloSettingsRouter.h"
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloSiriSettingsViewController.h"
+#import "settings/ApolloOfflineModeSettingsViewController.h"
 
 #import <objc/message.h>
 
@@ -92,6 +93,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         if (ApolloDeviceIsDuo() && IsLiquidGlass()) {
             add(@"iphone-duo", @"iPhone Duo", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloDuoSettingsViewController class]));
         }
+        add(@"offline-mode", @"Offline Mode", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloOfflineModeSettingsViewController class]));
         add(@"action-menus", @"Customize Action Menus", @"Apollo Reborn → Features → Interface", ApolloSettingsInsetGrouped([ApolloActionMenuSettingsViewController class]));
         // One route per menu editor (settings search indexes a screen per route,
         // so each menu's items stay searchable and open in the right editor).
