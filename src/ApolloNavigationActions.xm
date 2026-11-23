@@ -1332,6 +1332,21 @@ static BOOL ApolloActionsInstallSystemOverflow(UINavigationItem *item, UIButton 
     return NO;
 }
 
+// Search and edit modes replace the strip, and the overflow goes with it
+// (ApolloActionsDuoNativeItems). When the mode puts the mirrored items back
+// they aren't split again, so the overflow comes back from the More button of
+// the composite they were split from.
+static void ApolloActionsRestoreSystemOverflow(UINavigationItem *item, NSArray<UIBarButtonItem *> *original) {
+    if (!ApolloDeviceIsDuo() || objc_getAssociatedObject(item, &kActionsDuoSystemOverflowKey)) return;
+    for (UIBarButtonItem *barItem in original) {
+        UIButton *more = ApolloActionsFindMore(ApolloNavigationActionsContentView(barItem));
+        if (!more) continue;
+        if (ApolloActionsInstallSystemOverflow(item, more))
+            ApolloLog(@"[NavigationActions] Restored the Duo overflow with its native items");
+        return;
+    }
+}
+
 static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem *item,
                                                                NSArray<UIBarButtonItem *> *items) {
     items = ApolloNativeFeedSearchDuoTrailingItems(item, items);
@@ -1444,13 +1459,15 @@ static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem 
         converted = YES;
     }
     if (!converted) {
-        // Search/edit modes replace the strip. Keep our provider only while
-        // an existing mirrored strip is still represented in the live model.
+        // Search/edit modes replace the strip. Our provider belongs with a
+        // mirrored strip in the live model: gone while it is replaced, back
+        // when the mode puts it back.
         BOOL hasMirror = NO;
         for (UIBarButtonItem *candidate in items) {
             if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) hasMirror = YES;
         }
         if (!hasMirror) ApolloActionsRemoveSystemOverflow(item);
+        else ApolloActionsRestoreSystemOverflow(item, original);
         return items;
     }
 

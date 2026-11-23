@@ -24,8 +24,10 @@ static const NSUInteger UIControlEventTouchUpInside = 64, UIControlStateNormal =
     UIDeferredMenuElement *result = [self new]; result.provider = provider; return result;
 }
 @end
+@class UIButton;
 @interface UIView : NSObject
 @property(strong) id window;
+@property(strong) UIButton *more;
 @end
 @implementation UIView @end
 @interface UIViewController : NSObject
@@ -75,8 +77,11 @@ static UIMenu *ApolloNativeActionMenuBuildCaptured(__unused id captured) { retur
 @property(copy) NSString *accessibilityIdentifier;
 @property BOOL sharesBackground;
 @property BOOL hidesSharedBackground;
+@property(strong) UIView *customView;
 @end
 @implementation UIBarButtonItem @end
+static UIView *ApolloNavigationActionsContentView(UIBarButtonItem *item) { return item.customView; }
+static UIButton *ApolloActionsFindMore(UIView *root) { return root.more; }
 static char kNSBDuoTrailingControlsKey;
 // INCLUDE_PRODUCTION_HELPERS
 // INCLUDE_TRAILING_ITEMS_HELPER
@@ -106,6 +111,16 @@ int main(void) { @autoreleasepool {
     replacement = [UIDeferredMenuElement new]; item.additionalOverflowItems = replacement;
     ApolloActionsRemoveSystemOverflow(item); Check(item.additionalOverflowItems == replacement); // Don't overwrite another owner.
     Check(ApolloActionsInstallSystemOverflow(item, button)); provider = item.additionalOverflowItems;
+    // A mode that replaced the strip puts it back: the overflow returns from
+    // the composite's More button, once, and only on the Duo.
+    UIBarButtonItem *plain = [UIBarButtonItem new], *composite = [UIBarButtonItem new];
+    composite.customView = [UIView new]; composite.customView.more = button;
+    ApolloActionsRemoveSystemOverflow(item); Check(item.additionalOverflowItems == replacement);
+    ApolloActionsRestoreSystemOverflow(item, @[plain]); Check(item.additionalOverflowItems == replacement); // No More to restore from.
+    isDuo = NO; ApolloActionsRestoreSystemOverflow(item, @[plain, composite]); Check(item.additionalOverflowItems == replacement);
+    isDuo = YES; ApolloActionsRestoreSystemOverflow(item, @[plain, composite]);
+    provider = item.additionalOverflowItems; Check(provider != replacement);
+    ApolloActionsRestoreSystemOverflow(item, @[plain, composite]); Check(provider == item.additionalOverflowItems); // Already installed.
     weakItem = item; weakButton = button; weakPage = page;
     item = nil; button = nil; page = nil;
     }
