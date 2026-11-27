@@ -190,6 +190,7 @@ BOOL sAppleTranslateSheet = NO;
 BOOL sWebJSONEnabled = NO;
 BOOL sReduceRateLimiting = NO;
 BOOL sKeylessRouteUpdates = YES;
+BOOL sHoustonEnabled = NO;
 BOOL sPollsFeatureEnabled = NO;
 NSInteger sPollOptionAlignment = ApolloPollOptionAlignmentCenter;
 NSString *sWebSessionCookieHeader = nil;

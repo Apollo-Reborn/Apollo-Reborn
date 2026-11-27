@@ -115,6 +115,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloAutomaticBackup.m \
     $(SRC_DIR)/settings/ApolloAutomaticBackupViewController.m \
     $(SRC_DIR)/settings/ApolloKeylessRouteStatusViewController.m \
+    $(SRC_DIR)/settings/ApolloHoustonSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloLocalBackupsViewController.m \
     $(SRC_DIR)/settings/ApolloBackupActionsCell.m \
     $(SRC_DIR)/settings/ApolloThanksToViewController.m \
@@ -303,6 +304,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloHostedVideo.m \
     $(SRC_DIR)/ApolloRedditVideoPlaylist.m \
     $(SRC_DIR)/ApolloRedditVideoPlaylistProtocol.xm \
+    $(SRC_DIR)/ApolloHouston.xm \
     $(SRC_DIR)/ApolloRedgifsTokenRefresh.m \
     $(SRC_DIR)/ApolloSportsClipResolver.m \
     $(SRC_DIR)/ApolloSportsClips.xm \
@@ -537,6 +539,18 @@ ifeq ($(APOLLO_THEME_RE),1)
 ApolloReborn_FILES += $(SRC_DIR)/ApolloThemeRE.xm
 ApolloReborn_CFLAGS += -DAPOLLO_THEME_RE=1
 endif
+
+# Houston (modules/Houston submodule): the Swift library src/ApolloHouston.xm
+# uses to answer API-Key-Free accounts' /api/info.json from the GraphQL API.
+# Its sources compile into the tweak. To build against another Houston
+# checkout without bumping the submodule, set HOUSTON_DIR, e.g.
+#   HOUSTON_DIR=../Houston scripts/run-in-sim.sh
+HOUSTON_DIR ?= modules/Houston
+HOUSTON_SOURCES := $(shell find $(HOUSTON_DIR)/Sources/Houston -name '*.swift' 2>/dev/null | sort)
+ifeq ($(HOUSTON_SOURCES),)
+$(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
+endif
+ApolloReborn_FILES += $(HOUSTON_SOURCES)
 
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:
