@@ -16,6 +16,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Reddit reports the suspension on the account's own user object:
 //   is_suspended                true / false
 //   suspension_expiration_utc   epoch seconds, or null when it has no end date
+// No end date is a permanent suspension: for an account that answers
+// is_suspended true with a null end, Reddit's website bar reads "This account
+// has been permanently banned" (checked 2026-11-29 on two accounts, hours
+// after their 7-day suspensions ran out and Reddit made them permanent).
 // That object comes back from GET api/v1/me (API-key accounts), from
 // api/me.json (the API-Key-Free session check) and from the account's own
 // user/<name>/about, all of which Apollo or the tweak already request. This
@@ -55,6 +59,10 @@ BOOL ApolloAccountIsSuspended(NSString *_Nullable username);
 // When the suspension ends, or nil when the account isn't suspended or Reddit
 // gave no end date.
 NSDate *_Nullable ApolloAccountSuspensionEnd(NSString *_Nullable username);
+
+// Whether Reddit reports `username` suspended with no end date, which is how
+// it reports a permanent suspension.
+BOOL ApolloAccountSuspensionIsPermanent(NSString *_Nullable username);
 
 // "7 days left", "1 day left", "5 hours left", "Less than an hour left"; nil
 // when the account isn't suspended or Reddit gave no end date. Rounded up, the

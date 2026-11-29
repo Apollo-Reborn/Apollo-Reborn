@@ -178,6 +178,16 @@ NSDate *ApolloAccountSuspensionEnd(NSString *username) {
     return until > 0 ? [NSDate dateWithTimeIntervalSince1970:until] : nil;
 }
 
+BOOL ApolloAccountSuspensionIsPermanent(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return NO;
+    NSTimeInterval until = 0;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        if (!ApolloAccountSuspensionActiveLocked(key, &until)) return NO;
+    }
+    return until <= 0;
+}
+
 NSString *ApolloAccountSuspensionTimeLeftText(NSString *username) {
     NSDate *end = ApolloAccountSuspensionEnd(username);
     if (!end) return nil;

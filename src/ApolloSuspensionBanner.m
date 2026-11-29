@@ -4,6 +4,7 @@
 #import "ApolloAccountSuspension.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloCommon.h"
+#import "ApolloProfileEditorWebViewController.h" // ApolloRedditWebPageOpenOnNavigationController
 #import "ApolloThemeRuntime.h"
 #import "ApolloWebJSON.h" // ApolloWebJSONOptionalReadBackoff
 #import "UserDefaultConstants.h" // UDKeyAccountSuspensions
@@ -103,32 +104,36 @@ static void ApolloSuspensionBannerDismiss(ApolloSuspensionBannerView *banner, BO
     }];
 }
 
-// Reddit's message about the suspension is a private message from u/reddit, so
-// a tap goes to the Inbox tab. The tab is found by its item's name, the same
-// identity ApolloChatsFilter uses for its badge: an icon-only tab bar drops the
-// title and keeps the name in the accessibility label.
-static void ApolloSuspensionBannerOpenInbox(UIWindow *window) {
+static NSString *ApolloSuspensionBannerActiveAccount(void);
+
+// Reddit's notice about a suspension ("Your account has been permanently
+// banned", from u/reddit) is an announcement in its website's notifications
+// (www.reddit.com/notifications/a/ann_...), which is where the website's own
+// red bar sends people ("Visit inbox"). It isn't a private message:
+// message/inbox and message/messages don't list it, so Apollo's Inbox never
+// shows it (checked 2026-11-29 on two suspended accounts that each had a
+// 7-day and a permanent notice). A tap opens that page in Apollo, signed in
+// as the account, on the stack of the tab that's showing.
+static NSString *const kApolloSuspensionNoticeURLString = @"https://www.reddit.com/notifications";
+
+static void ApolloSuspensionBannerOpenNotice(UIWindow *window, NSString *account) {
+    // An account switch takes the old account's banner down a beat later; a
+    // tap in between would open the page signed in as the new account.
+    if (![ApolloSuspensionBannerActiveAccount() isEqualToString:account]) {
+        ApolloLog(@"[Suspension] banner tapped after its account stopped being the active one; nothing opened");
+        return;
+    }
     UIViewController *tabs = ApolloMainTabBarControllerForScene(window.windowScene);
-    if (![tabs isKindOfClass:[UITabBarController class]]) {
-        ApolloLog(@"[Suspension] banner tapped; no tab bar controller to open the Inbox in");
-        return;
-    }
-    // Something is presented over the tabs (a composer, Settings): switching
-    // the tab underneath would only confuse where it's dismissed to.
+    // Something is presented over the tabs (a composer, Settings): a page
+    // pushed underneath would only be found after it closes.
     if (tabs.presentedViewController) {
-        ApolloLog(@"[Suspension] banner tapped under a presented screen; leaving the tabs alone");
+        ApolloLog(@"[Suspension] banner tapped under a presented screen; nothing opened");
         return;
     }
-    UITabBarController *tabBarController = (UITabBarController *)tabs;
-    for (UIViewController *child in tabBarController.viewControllers) {
-        UITabBarItem *item = child.tabBarItem;
-        NSString *name = item.title.length > 0 ? item.title : item.accessibilityLabel;
-        if (name.length == 0 || [name caseInsensitiveCompare:@"Inbox"] != NSOrderedSame) continue;
-        tabBarController.selectedViewController = child;
-        ApolloLog(@"[Suspension] banner tapped; Inbox tab selected");
-        return;
-    }
-    ApolloLog(@"[Suspension] banner tapped; Inbox tab not found among %lu tabs", (unsigned long)tabBarController.viewControllers.count);
+    UINavigationController *navigation = [tabs isKindOfClass:[UITabBarController class]]
+        ? ApolloNavigationControllerForTabChild(((UITabBarController *)tabs).selectedViewController) : nil;
+    BOOL inApollo = ApolloRedditWebPageOpenOnNavigationController(navigation, [NSURL URLWithString:kApolloSuspensionNoticeURLString]);
+    ApolloLog(@"[Suspension] banner tapped; Reddit's notifications %@", inApollo ? @"opened in Apollo" : @"handed to the system");
 }
 
 static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NSString *detail, UIWindow *window) {
@@ -147,7 +152,7 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
     banner.isAccessibilityElement = YES;
     banner.accessibilityTraits = UIAccessibilityTraitButton;
     banner.accessibilityLabel = detail.length > 0 ? [NSString stringWithFormat:@"%@. %@", title, detail] : title;
-    banner.accessibilityHint = @"Opens your inbox";
+    banner.accessibilityHint = @"Opens Reddit's notice";
     [window addSubview:banner];
     sApolloSuspensionBanner = banner;
 
@@ -215,7 +220,7 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
     banner.tapHandler = ^{
         UIWindow *strongWindow = weakWindow;
         ApolloSuspensionBannerDismiss(weakBanner, YES);
-        if (strongWindow) ApolloSuspensionBannerOpenInbox(strongWindow);
+        if (strongWindow) ApolloSuspensionBannerOpenNotice(strongWindow, account);
     };
 
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
@@ -381,18 +386,22 @@ static BOOL ApolloSuspensionBannerShow(NSString *reason, ApolloSuspensionBannerO
     if (limited > 0) sApolloSuspensionBannerAnnouncedLimitEnd[account] = @(limitEndsAt);
 
     NSString *title = [NSString stringWithFormat:@"Reddit suspended u/%@", ApolloSuspensionBannerDisplayName(account)];
-    NSString *left = ApolloAccountSuspensionTimeLeftText(account);
+    // "7 days left", or "Permanently" when Reddit gave no end date: without it
+    // the banner for a permanent suspension reads like a leftover of the
+    // temporary one that came before it.
+    NSString *length = ApolloAccountSuspensionTimeLeftText(account)
+        ?: (ApolloAccountSuspensionIsPermanent(account) ? @"Permanently" : nil);
     NSString *detail = nil;
     if (limited > 0) {
         NSString *wait = limited < 60.0 ? @"under a minute"
             : [NSString stringWithFormat:@"about %lu min", (unsigned long)ceil(limited / 60.0)];
         detail = [NSString stringWithFormat:@"Reddit limits suspended accounts. Try again in %@.", wait];
     } else {
-        detail = left ? [NSString stringWithFormat:@"%@. Reddit's message is in your inbox.", left]
-                      : @"Reddit's message is in your inbox.";
+        detail = length ? [NSString stringWithFormat:@"%@. Tap to read Reddit's notice.", length]
+                        : @"Tap to read Reddit's notice.";
     }
     ApolloSuspensionBannerPresent(account, title, detail, window);
-    ApolloLog(@"[Suspension] banner shown for u/%@ (%@; %@%@)", account, reason, left ?: @"no end date",
+    ApolloLog(@"[Suspension] banner shown for u/%@ (%@; %@%@)", account, reason, length.lowercaseString ?: @"ending now",
               limited > 0 ? @"; rate limited" : @"");
     return YES;
 }
@@ -415,7 +424,7 @@ void ApolloSuspensionBannerInstall(void) {
             NSString *username = note.userInfo[@"username"];
             ApolloLog(@"[Suspension] u/%@ is %@", username,
                       ApolloAccountIsSuspended(username)
-                          ? [NSString stringWithFormat:@"suspended by Reddit (%@)", ApolloAccountSuspensionTimeLeftText(username) ?: @"no end date"]
+                          ? [NSString stringWithFormat:@"suspended by Reddit (%@)", ApolloAccountSuspensionTimeLeftText(username) ?: @"permanently"]
                           : @"not suspended any more");
             // News about the account, so the quiet period since its last
             // banner doesn't apply.

@@ -33,6 +33,8 @@ int main(void) {
         CHECK(ApolloAccountIsSuspended(@"REM"), "suspended, any casing");
         CHECK([ApolloAccountSuspensionEnd(@"rem") timeIntervalSince1970] == kEnd, "end date kept");
         CHECK([ApolloAccountSuspensionTimeLeftText(@"rem") isEqualToString:@"7 days left"], "6 days 7 hours rounds up to 7 days, like Reddit's bar");
+        CHECK(!ApolloAccountSuspensionIsPermanent(@"rem"), "a suspension with an end date isn't permanent");
+        CHECK(!ApolloAccountSuspensionIsPermanent(@"nobody") && !ApolloAccountSuspensionIsPermanent(nil), "an account that isn't suspended isn't permanently suspended");
         CHECK(!ApolloAccountSuspensionNoteResponse(@"rem", @"GET", @"api/v1/me", User(@"Rem", @YES, @(kEnd))), "same answer again is no change");
 
         // Answers that don't say.
@@ -63,11 +65,13 @@ int main(void) {
         CHECK(ApolloAccountSuspensionEnd(@"ichop") == nil, "no end date");
         CHECK(ApolloAccountSuspensionTimeLeftText(@"ichop") == nil, "no end date: no time-left text");
         CHECK(ApolloAccountIsSuspended(@"ichop"), "no end date is still suspended");
+        CHECK(ApolloAccountSuspensionIsPermanent(@"IChop"), "no end date is a permanent suspension, any casing");
 
         // Survives a relaunch.
         ApolloAccountSuspensionReloadForTesting();
         CHECK(ApolloAccountIsSuspended(@"rem") && ApolloAccountIsSuspended(@"ichop"), "both stored across a relaunch");
         CHECK([ApolloAccountSuspensionEnd(@"rem") timeIntervalSince1970] == kEnd, "end date stored across a relaunch");
+        CHECK(ApolloAccountSuspensionIsPermanent(@"ichop") && !ApolloAccountSuspensionIsPermanent(@"rem"), "permanent or not stored across a relaunch");
 
         // Time left, rounded up.
         ApolloAccountSuspensionSetNowForTesting(kEnd - 86400.0 - 1.0);
@@ -90,7 +94,14 @@ int main(void) {
         ApolloAccountSuspensionSetNowForTesting(kNow);
         ApolloAccountSuspensionReloadForTesting();
         CHECK(!ApolloAccountIsSuspended(@"rem"), "an expired entry doesn't come back with an earlier clock");
+        CHECK(!ApolloAccountSuspensionIsPermanent(@"rem"), "a suspension that ran out isn't a permanent one");
         CHECK(ApolloAccountIsSuspended(@"ichop"), "the other account is untouched");
+
+        // What Reddit did on 2026-11-29: the 7-day suspension ran out, then it answered suspended with no end date.
+        CHECK(ApolloAccountSuspensionNoteResponse(@"rem", @"GET", @"api/me.json", @{ @"data": User(@"Rem", @YES, [NSNull null]) }), "suspended again with a null end date is a change");
+        CHECK(ApolloAccountIsSuspended(@"rem") && ApolloAccountSuspensionIsPermanent(@"rem"), "and it is permanent");
+        CHECK(ApolloAccountSuspensionTimeLeftText(@"rem") == nil, "with no time left to count");
+        CHECK(ApolloAccountSuspensionNoteUserData(@"rem", User(@"Rem", @NO, nil)), "lifted again for the checks below");
 
         // Reddit saying it's over.
         CHECK(ApolloAccountSuspensionNoteUserData(@"ichop", User(@"iChop", @NO, nil)), "is_suspended false is a change");

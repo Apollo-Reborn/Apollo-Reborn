@@ -405,9 +405,11 @@ static ApolloCommentFailureExplanation *ApolloCommentFailureExplainSuspension(NS
     NSString *left = ApolloAccountSuspensionTimeLeftText(username);
     NSString *reason = left
         ? [NSString stringWithFormat:@"Reddit has suspended u/%@ (%@), so it can't comment.", username, left.lowercaseString]
-        : [NSString stringWithFormat:@"Reddit has suspended u/%@, so it can't comment.", username];
+        : [NSString stringWithFormat:@"Reddit has %@suspended u/%@, so it can't comment.",
+                                     ApolloAccountSuspensionIsPermanent(username) ? @"permanently " : @"", username];
+    // Reddit's notice is an announcement on its website, not a message: Apollo's Inbox doesn't list it.
     ApolloCommentFailureExplanation *explanation = ApolloCommentFailureMake(@"account-suspended", @"Account Suspended", reason,
-                                                                           @"Reddit's message about it is in your inbox.");
+                                                                           @"Reddit's notice about it is at reddit.com/notifications.");
     // Read off Reddit's own account state, so it may replace the 403 alert like a thread state does.
     explanation.fromThreadState = YES;
     return explanation;

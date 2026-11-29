@@ -3,7 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // The red bar Reddit's website shows a suspended account ("This account has 7
-// days left on its ban"), as a drop-down banner over the top of the app. Shown
+// days left on its ban", "This account has been permanently banned"), as a
+// drop-down banner over the top of the app. Shown
 // for the ACTIVE account while ApolloAccountIsSuspended says so: when the
 // suspension is first learned, on launch, and on switching to that account (at
 // most once every six hours each), and once when Reddit's limit on the
@@ -12,7 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 // used to bring the banner down again (ApolloSuspensionBannerIsDue has the
 // rules). While something is presented over the app's screens it waits for
 // that to close. It leaves on its own, on a swipe up, or on a tap, which opens
-// the Inbox where Reddit's message about it is.
+// Reddit's notifications page in Apollo, where Reddit's notice about it is
+// (it isn't a message, so Apollo's Inbox doesn't have it).
 
 #ifdef __cplusplus
 extern "C" {
