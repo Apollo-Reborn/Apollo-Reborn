@@ -2882,6 +2882,8 @@ static void ApolloSubredditIndexHeaderLayoutSubviewsHook(id self, SEL _cmd) {
 static char kApolloSubredditRailSectionsKey;
 static char kApolloSubredditHiddenOnRailKey;
 static char kApolloSubredditRailEditingKey;
+// The list whose cell Apollo is building (main thread); see the row height hook.
+static __unsafe_unretained UITableView *sApolloSubredditCellForRowTable;
 
 // Edit brings the favorites back, to reorder or remove them. The list's own
 // editing, which a swipe to delete doesn't set.
@@ -3015,7 +3017,14 @@ static void ApolloSubredditIndexWillDisplayCellHook(id self, SEL _cmd, UITableVi
 }
 
 static CGFloat ApolloSubredditIndexHeightForRowHook(id self, SEL _cmd, UITableView *tableView, NSIndexPath *indexPath) {
-    if (ApolloSubredditIndexRowIsOnDuoRail(tableView, indexPath)) return 0.01;
+    // While Apollo builds a cell, UIKit asks only to decide whether to track it
+    // from the dequeue, which it does for any height but automatic, and a row
+    // that dequeues twice then throws. Apollo does under an expanded
+    // multireddit (RedditCell, then SubItemCell), so answer as without the
+    // rail there. Layout asks outside it and still gets 0.01. Section 0
+    // dequeues once and keeps its answer, which UIKit also sizes the cell by.
+    if ((indexPath.section == 0 || tableView != sApolloSubredditCellForRowTable) &&
+        ApolloSubredditIndexRowIsOnDuoRail(tableView, indexPath)) return 0.01;
     if (indexPath.section == 0 && indexPath.row < 4) {
         NSArray<NSNumber *> *visibleIndexes = ApolloSubredditIndexVisibleMetaFeedIndexes(tableView);
         if (ApolloSubredditIndexIsMetaFeedRow(indexPath, visibleIndexes.count) &&
@@ -3925,7 +3934,14 @@ static void ApolloSubredditIndexRefreshHeadersForController(UIViewController *co
     UITableViewCell *recovery = ApolloMetaFeedRecoverStaleRow((id<UITableViewDataSource>)self,
                                                             tableView, indexPath);
     if (recovery) return recovery;
-    UITableViewCell *cell = %orig;
+    __unsafe_unretained UITableView *outerTable = sApolloSubredditCellForRowTable;
+    sApolloSubredditCellForRowTable = tableView;
+    UITableViewCell *cell = nil;
+    @try {
+        cell = %orig;
+    } @finally {
+        sApolloSubredditCellForRowTable = outerTable;
+    }
     if (tableView) {
         if (!sApolloSubredditKnownTables) sApolloSubredditKnownTables = [NSHashTable weakObjectsHashTable];
         [sApolloSubredditKnownTables addObject:tableView];
