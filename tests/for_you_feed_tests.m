@@ -35,11 +35,19 @@ static void TestParse(void) {
     CHECK(ApolloForYouFeedHTMLHasNextPage(html), "next page link not found");
     CHECK(!ApolloForYouFeedHTMLHasNextPage(Post(@"t3_aaa111", nil)), "next page found where none");
     CHECK(ApolloForYouFeedParsePostIDs(nil).count == 0, "nil html");
-    CHECK(ApolloForYouFeedHTMLIsSignedIn(html), "signed-in render");
-    NSString *signedOut = [Post(@"t3_eee555", nil) stringByReplacingOccurrencesOfString:@" user-logged-in=\"\"" withString:@""];
-    CHECK(!ApolloForYouFeedHTMLIsSignedIn(signedOut), "signed-out render");
-    CHECK(ApolloForYouFeedHTMLIsSignedIn(@"<div></div>"), "no posts");
     CHECK(ApolloForYouFeedParsePostIDs(@"<html>login</html>").count == 0, "login page");
+}
+
+static void TestSignIn(void) {
+    NSString *post = Post(@"t3_eee555", nil);
+    NSString *signedOut = [post stringByReplacingOccurrencesOfString:@" user-logged-in=\"\"" withString:@""];
+    CHECK(!ApolloForYouFeedResponseRequiresSignIn(200, post), "signed-in render");
+    CHECK(ApolloForYouFeedResponseRequiresSignIn(200, signedOut), "signed-out render");
+    CHECK(ApolloForYouFeedResponseRequiresSignIn(401, nil), "unauthorized");
+    CHECK(ApolloForYouFeedResponseRequiresSignIn(403, nil), "forbidden");
+    CHECK(!ApolloForYouFeedResponseRequiresSignIn(429, signedOut), "rate limit");
+    CHECK(!ApolloForYouFeedResponseRequiresSignIn(500, nil), "server error");
+    CHECK(!ApolloForYouFeedResponseRequiresSignIn(200, @"<div></div>"), "empty feed");
 }
 
 static void TestURL(void) {
@@ -108,6 +116,7 @@ static void TestHomePaths(void) {
 int main(void) {
     @autoreleasepool {
         TestParse();
+        TestSignIn();
         TestURL();
         TestHeaders();
         TestChildren();

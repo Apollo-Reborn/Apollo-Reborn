@@ -92,9 +92,11 @@ BOOL ApolloForYouFeedHTMLHasNextPage(NSString *html) {
     return html.length > 0 && [html rangeOfString:@"interest-home-feed?after="].location != NSNotFound;
 }
 
-BOOL ApolloForYouFeedHTMLIsSignedIn(NSString *html) {
-    if (ApolloForYouFeedParsePostIDs(html).count == 0) return YES;
-    return [html rangeOfString:@" user-logged-in"].location != NSNotFound;
+BOOL ApolloForYouFeedResponseRequiresSignIn(NSInteger status, NSString *html) {
+    if (status == 401 || status == 403) return YES;
+    return status == 200 && html.length > 0 &&
+        [html rangeOfString:@" user-logged-in"].location == NSNotFound &&
+        ApolloForYouFeedParsePostIDs(html).count > 0;
 }
 
 static double ApolloForYouHeaderNumber(NSDictionary *headers, NSString *name) {

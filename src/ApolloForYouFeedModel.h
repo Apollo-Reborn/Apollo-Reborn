@@ -47,11 +47,10 @@ NSArray<NSString *> *ApolloForYouFeedParsePostIDs(NSString *_Nullable html);
 // (`interest-home-feed?after=`). The last page of the feed doesn't.
 BOOL ApolloForYouFeedHTMLHasNextPage(NSString *_Nullable html);
 
-// NO when the fragment has posts but was rendered for a signed-out viewer: a
-// signed-in render marks every post `user-logged-in`. Reddit still answers a
-// dead cookie with a (generic, unpersonalized) feed, so this is how an expired
-// web session shows up. YES for markup with no posts (nothing to judge).
-BOOL ApolloForYouFeedHTMLIsSignedIn(NSString *_Nullable html);
+// Reddit rejects expired cookies with 401/403 or an unpersonalized fragment.
+// Signed-in fragments mark posts `user-logged-in`. An empty fragment provides
+// no evidence that the cookie expired.
+BOOL ApolloForYouFeedResponseRequiresSignIn(NSInteger status, NSString *_Nullable html);
 
 // x-ratelimit-remaining / -reset from a response's headers (case-insensitive
 // keys). -1 when absent or unparsable.

@@ -132,6 +132,12 @@ typedef NS_ENUM(NSInteger, ApolloActionMenuPlacement) {
 // shows Apollo's own checkmark on the row, for sheets that pick one value.
 @property (nonatomic, copy, nullable) BOOL (^checked)(id actionController);
 
+// Called before Apollo handles a native row in a matched sheet. Both classic
+// and glass dispatch here. Use observesNativeRows to observe an additional
+// sheet without injecting a row into it.
+@property (nonatomic, copy, nullable) void (^nativeRowSelected)(id actionController, uint16_t kind);
+@property (nonatomic, copy, nullable) BOOL (^observesNativeRows)(id actionController, NSString *menuTitle);
+
 @end
 
 // Register a spec. Call from a feature's %ctor, after %init.
