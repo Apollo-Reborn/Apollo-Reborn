@@ -1898,6 +1898,18 @@ static NSInteger ApolloSubredditIndexSectionForIndexTitle(UITableView *tableView
     return section;
 }
 
+// The section of one of the index's leading glyphs (★ favorites, ○
+// multireddits), read from its position: Apollo's index handler (and
+// FollowingSection's, under its remap) maps those slots to the section at the
+// same position. Layout callbacks can't ask the handler: once Apollo's own
+// index has taken a touch that wasn't a vertical scrub, it answers NSNotFound
+// for every title and scrolls the list 100 ms later.
+static NSInteger ApolloSubredditIndexGlyphSection(UITableView *tableView, NSString *glyph) {
+    NSArray<NSString *> *titles = ApolloSubredditIndexTitlesForTable(tableView);
+    NSUInteger position = titles ? [titles indexOfObject:glyph] : NSNotFound;
+    return position == NSNotFound ? NSNotFound : (NSInteger)position;
+}
+
 static BOOL ApolloSubredditIndexCellIsInFavoritesSection(UITableViewCell *cell, UITableView *tableView) {
     if (!cell || !tableView) return NO;
     NSIndexPath *indexPath = [tableView indexPathForCell:cell];
@@ -2893,8 +2905,8 @@ static BOOL ApolloSubredditIndexListIsEditing(UITableView *tableView) {
 }
 
 // Whether `section` is one the rail lists: Favorites, Multireddits or both,
-// as Show in Sidebar picks. The sections are found by Apollo's index glyphs
-// (★ favorites, ○ multireddits; read from the binary's title table) and kept
+// as Show in Sidebar picks. The sections are found by their index glyphs
+// (★ favorites, ○ multireddits; ApolloSubredditIndexGlyphSection) and kept
 // until the sections change in number or the list reloads (the reloadData
 // hook drops them). Multireddits count only while the rail has some: it lists
 // the ones the last working fetch captured, but Apollo fills this section from
@@ -2906,8 +2918,8 @@ static BOOL ApolloSubredditIndexSectionIsOnRail(UITableView *tableView, NSIntege
         ? [dataSource numberOfSectionsInTableView:tableView] : 1;
     NSArray<NSNumber *> *cached = objc_getAssociatedObject(tableView, &kApolloSubredditRailSectionsKey);
     if (cached.count != 4 || cached[0].integerValue != sections) {
-        cached = @[@(sections), @(ApolloSubredditIndexSectionForIndexTitle(tableView, @"★")),
-                   @(ApolloSubredditIndexSectionForIndexTitle(tableView, @"○")),
+        cached = @[@(sections), @(ApolloSubredditIndexGlyphSection(tableView, @"★")),
+                   @(ApolloSubredditIndexGlyphSection(tableView, @"○")),
                    @(ApolloActiveAccountMultiredditCount() > 0)];
         objc_setAssociatedObject(tableView, &kApolloSubredditRailSectionsKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
