@@ -137,6 +137,8 @@ typedef NS_ENUM(NSInteger, ApolloActionMenuPlacement) {
 // sheet without injecting a row into it.
 @property (nonatomic, copy, nullable) void (^nativeRowSelected)(id actionController, uint16_t kind);
 @property (nonatomic, copy, nullable) BOOL (^observesNativeRows)(id actionController, NSString *menuTitle);
+// A tweak-owned choice can take precedence over Apollo's current choice.
+@property (nonatomic, copy, nullable) BOOL (^hidesNativeCheckmarks)(id actionController);
 
 @end
 
@@ -173,6 +175,7 @@ NSString *_Nullable ApolloActionMenuContextForController(id actionController);
 void ApolloActionMenuArmModeratorFollowUp(id actionController);
 
 void ApolloActionMenuPrepareController(id actionController, NSString *_Nullable menuTitleHint);
+BOOL ApolloActionMenuHidesNativeCheckmarks(id actionController);
 
 void ApolloActionMenuPrepareControllerForDirectAction(id actionController);
 

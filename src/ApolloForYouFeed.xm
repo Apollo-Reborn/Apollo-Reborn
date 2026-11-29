@@ -788,10 +788,6 @@ static void ApolloFYPerformFromMenu(id actionController) {
         (void)actionController; (void)donor;
         return ApolloActionMenuSymbolIcon(kApolloFYSymbol) ?: [UIImage systemImageNamed:kApolloFYSymbol];
     };
-    spec.checked = ^BOOL(id actionController) {
-        (void)actionController;
-        return ApolloFYActiveForHome();
-    };
     spec.perform = ^(id actionController) {
         ApolloFYPerformFromMenu(actionController);
     };
@@ -800,6 +796,9 @@ static void ApolloFYPerformFromMenu(id actionController) {
     };
     spec.nativeRowSelected = ^(id actionController, uint16_t kind) {
         ApolloFYNativeSortSelected(actionController, kind);
+    };
+    spec.hidesNativeCheckmarks = ^BOOL(__unused id actionController) {
+        return ApolloFYActiveForHome();
     };
     // Glass menu: For You leads the sort list in its own group, checked while
     // it's the active feed, and every native sort row switches it off first.

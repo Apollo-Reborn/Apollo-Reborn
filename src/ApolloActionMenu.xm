@@ -649,6 +649,13 @@ void ApolloActionMenuPrepareController(id actionController, NSString *menuTitleH
     (void)ApolloActionMenuSlotsForController(actionController, menuTitleHint);
 }
 
+BOOL ApolloActionMenuHidesNativeCheckmarks(id actionController) {
+    for (ApolloActionMenuSpec *spec in ApolloActionMenuSlotsForController(actionController, nil).nativeRowObservers) {
+        if (spec.hidesNativeCheckmarks && spec.hidesNativeCheckmarks(actionController)) return YES;
+    }
+    return NO;
+}
+
 void ApolloActionMenuPrepareControllerForDirectAction(id actionController) {
     objc_setAssociatedObject(actionController, &kApolloActionMenuDirectActionKey, @YES,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
