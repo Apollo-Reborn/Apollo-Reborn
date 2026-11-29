@@ -685,8 +685,14 @@ static void ApolloFYPerformFromMenu(id actionController) {
         return %orig;
     }
     RDKClient *client = (RDKClient *)self;
+    NSURLSessionDataTask *placeholder = ApolloFYPlaceholderTask();
     ApolloFYPageCompletion deliver = ^(NSDictionary *listing, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            // Apollo cancels its task when it replaces a load. A switch can
+            // also leave an old completion queued for the same Home controller.
+            if (placeholder.state == NSURLSessionTaskStateCanceling || placeholder.state == NSURLSessionTaskStateCompleted) return;
+            if (sApolloFYHasHomeRequest && sApolloFYHomeUsername != username &&
+                ![sApolloFYHomeUsername isEqualToString:username]) return;
             completion(listing, error);
             ApolloFYApplySortButtons();
         });
@@ -722,7 +728,7 @@ static void ApolloFYPerformFromMenu(id actionController) {
         }
         ApolloFYServe(session, client, index, deliver);
     });
-    return ApolloFYPlaceholderTask();
+    return placeholder;
 }
 
 %end
