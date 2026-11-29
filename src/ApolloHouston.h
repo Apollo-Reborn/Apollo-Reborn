@@ -58,6 +58,9 @@ void ApolloHoustonResume(void);
 //   fallbackOK         NSNumber, declined requests the usual route answered
 //   fallbackFailed     NSNumber, declined requests it didn't (error or HTTP 4xx/5xx)
 //   cancelled          NSNumber, requests Apollo cancelled before Houston finished
+//   joined             NSNumber, requests that waited on one already under way
+//                      (the same request, or a lookup holding all their IDs)
+//                      instead of making their own GraphQL calls
 //   lastDeclineAt      NSNumber, seconds since 1970; 0 when none
 //   lastDeclineCode    NSString, absent when none
 //   lastDeclineReason  NSString, absent when none; IDs in it are cut to their kind ("t1_…")

@@ -104,6 +104,8 @@ static NSString *ApolloHoustonDeclineLabel(NSString *code) {
             ? [NSString stringWithFormat:@"The usual route answered %@ and failed %ld", endpoint[@"fallbackOK"], (long)failed]
             : [NSString stringWithFormat:@"The usual route answered %@", endpoint[@"fallbackOK"]]];
     }
+    NSInteger joined = [endpoint[@"joined"] integerValue];
+    if (joined > 0) [lines addObject:[NSString stringWithFormat:@"%ld shared another request's GraphQL calls", (long)joined]];
     NSInteger cancelled = [endpoint[@"cancelled"] integerValue];
     if (cancelled > 0) [lines addObject:[NSString stringWithFormat:@"%ld cancelled by Apollo before an answer", (long)cancelled]];
 

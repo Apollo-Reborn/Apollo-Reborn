@@ -9,15 +9,18 @@
 //      lookup by fullname it sends the request on unchanged (no cookie
 //      rewrite).
 //   2. ApolloHoustonProtocol, added to every NSURLSession as it's created,
-//      takes the same requests (ApolloHoustonAccountForRequest). On a
-//      background queue it calls +[Houston handleRound:] with the legacy
-//      request; while Houston answers `steps`, it sends each GraphQL step to
-//      gql-fed.reddit.com with a desktop-web token minted from the account's
+//      takes the same requests (ApolloHoustonAccountForRequest). It joins a
+//      run already under way for the same request, or for a lookup holding
+//      all its IDs ("Runs" below); otherwise it starts one. On a background
+//      queue a run calls +[Houston handleRound:] with the legacy request;
+//      while Houston answers `steps`, it sends each GraphQL step to
+//      gql-fed.reddit.com with a website token minted from the account's
 //      cookie and calls Houston again with the replies.
-//   3. `reply`: its status and body go to Apollo as the HTTP response of the
-//      original request. `decline` (or anything unexpected): the original
-//      request is sent again, marked so steps 1 and 2 leave it alone, and takes
-//      the usual cookie route; its response goes to Apollo instead.
+//   3. `reply`: its status and body go to Apollo as the HTTP response of
+//      every request waiting on the run (cut to its own IDs for a smaller
+//      lookup). `decline` (or anything unexpected): each request is sent
+//      again, marked so steps 1 and 2 leave it alone, and takes the usual
+//      cookie route; its response goes to Apollo instead.
 //
 // Houston's interface (input and output keys, decline codes) is defined in its
 // spec, spec/README.md "Interface".
@@ -149,7 +152,7 @@ static NSMutableDictionary *ApolloHoustonStatsEntry(NSMutableDictionary *stats, 
     NSMutableDictionary *entry = stats[path];
     if (!entry) {
         entry = [@{@"path": path, @"answered": @0, @"answeredMs": @0.0, @"declines": [NSMutableDictionary dictionary],
-                   @"fallbackOK": @0, @"fallbackFailed": @0, @"cancelled": @0, @"lastDeclineAt": @0.0} mutableCopy];
+                   @"fallbackOK": @0, @"fallbackFailed": @0, @"cancelled": @0, @"joined": @0, @"lastDeclineAt": @0.0} mutableCopy];
         stats[path] = entry;
     }
     return entry;
@@ -275,10 +278,10 @@ NSString *ApolloHoustonStatusSummary(void) {
         for (NSString *code in [[codes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
             [declines addObject:[NSString stringWithFormat:@"%@ %@", code, codes[code]]];
         }
-        NSString *line = [NSString stringWithFormat:@"%@: %@ answered (avg %.0f ms), declined %@, usual route %@ ok / %@ failed, %@ cancelled",
+        NSString *line = [NSString stringWithFormat:@"%@: %@ answered (avg %.0f ms), declined %@, usual route %@ ok / %@ failed, %@ cancelled, %@ joined another",
                           endpoint[@"path"], endpoint[@"answered"], [endpoint[@"averageMs"] doubleValue],
                           declines.count ? [declines componentsJoinedByString:@", "] : @"0",
-                          endpoint[@"fallbackOK"], endpoint[@"fallbackFailed"], endpoint[@"cancelled"]];
+                          endpoint[@"fallbackOK"], endpoint[@"fallbackFailed"], endpoint[@"cancelled"], endpoint[@"joined"]];
         if (endpoint[@"lastDeclineCode"]) {
             NSTimeInterval ago = [[NSDate date] timeIntervalSince1970] - [endpoint[@"lastDeclineAt"] doubleValue];
             line = [line stringByAppendingFormat:@"; last decline %.0f s ago: %@ (%@)", MAX(0, ago),
@@ -431,49 +434,216 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
     @synchronized (responses) { return [responses copy]; }
 }
 
-// MARK: - Protocol
+// MARK: - Runs
+
+// One request's rounds with Houston, shared by every request waiting on its
+// answer. Two kinds of request join a run already under way instead of
+// starting their own:
+//   - the same request: same account, legacy path and query (any order of
+//     query items). It gets the run's reply as is.
+//   - for /api/info.json, a lookup whose IDs are all in the run's lookup, with
+//     the rest of the query the same. Its reply is cut from the run's listing.
+//     Apollo's subreddit list sends its icon lookups a few ms apart with
+//     overlapping IDs, e.g. 5 IDs, then 1 and 2 of them.
+// A run stops at the next round once nobody is waiting on it, so Apollo
+// cancelling the request that started it doesn't leave the others without an
+// answer. When a run declines, each request takes its own usual route (see
+// -runDeclinedWithCode:reason:).
+
+@class ApolloHoustonRun;
 
 @interface ApolloHoustonProtocol ()
 @property (nonatomic, strong) NSThread *clientThread;
 @property (nonatomic, copy) NSArray<NSString *> *clientModes;
 @property (atomic) BOOL stopped;
 @property (atomic, strong) NSURLSessionDataTask *fallbackTask;
+@property (nonatomic) CFAbsoluteTime started;
+@property (nonatomic) CFAbsoluteTime deadline;
+// This request's IDs (deduplicated, in its order) when its reply is cut from a
+// bigger lookup's; nil when it gets the run's reply as is.
+@property (nonatomic, copy) NSArray<NSString *> *sliceIDs;
+@property (atomic, strong) ApolloHoustonRun *run;
+- (void)runAnsweredWithStatus:(NSInteger)status body:(NSData *)body;
+- (void)runDeclinedWithCode:(NSString *)code reason:(NSString *)reason;
 @end
 
-@implementation ApolloHoustonProtocol
+@interface ApolloHoustonRun : NSObject
+@property (nonatomic, copy) NSURLRequest *request;
+@property (nonatomic, copy) NSString *username;
+@property (nonatomic, copy) NSString *legacyPath;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *query;
+// Same-request key, and for /api/info.json the key of everything but `id`.
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *lookupKey;
+@property (nonatomic, copy) NSSet<NSString *> *ids;
+@property (nonatomic) CFAbsoluteTime started;
+@property (nonatomic) CFAbsoluteTime deadline;
+// Guarded by ApolloHoustonRunsLock(), like the run list.
+@property (nonatomic, strong) NSMutableArray<ApolloHoustonProtocol *> *waiting;
+@property (nonatomic) BOOL finished;
+@end
 
-+ (BOOL)canInitWithRequest:(NSURLRequest *)request {
-    BOOL take = ApolloHoustonAccountForRequest(request, NO) != nil;
-    if (take) ApolloLog(@"[Houston] protocol taking %@ %@", request.URL.host, request.URL.path);
-    return take;
+@implementation ApolloHoustonRun
+@end
+
+static NSObject *ApolloHoustonRunsLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
 }
 
-+ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
-    return request;
+// Runs under way. Guarded by ApolloHoustonRunsLock().
+static NSMutableArray<ApolloHoustonRun *> *ApolloHoustonRuns(void) {
+    static NSMutableArray *runs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ runs = [NSMutableArray array]; });
+    return runs;
 }
 
-- (void)startLoading {
-    self.clientThread = [NSThread currentThread];
-    NSString *mode = [[NSRunLoop currentRunLoop] currentMode];
-    self.clientModes = (mode && ![mode isEqualToString:NSDefaultRunLoopMode])
-        ? @[NSDefaultRunLoopMode, mode] : @[NSDefaultRunLoopMode];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [self runHouston];
-    });
+// The `id` list without repeats, in its order (Houston fetches and renders a
+// repeated ID once, at its first position).
+static NSArray<NSString *> *ApolloHoustonLookupIDs(NSDictionary<NSString *, NSString *> *query) {
+    NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSet];
+    for (NSString *one in [query[@"id"] ?: @"" componentsSeparatedByString:@","]) {
+        if (one.length) [ids addObject:one];
+    }
+    return ids.array;
 }
 
-- (void)stopLoading {
-    self.stopped = YES;
-    [self.fallbackTask cancel];
-    self.fallbackTask = nil;
+static NSString *ApolloHoustonRunKey(NSString *account, NSString *legacyPath, NSDictionary<NSString *, NSString *> *query, BOOL withoutIDs) {
+    NSMutableArray<NSString *> *pairs = [NSMutableArray array];
+    for (NSString *name in [[query allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        if (withoutIDs && [name isEqualToString:@"id"]) continue;
+        [pairs addObject:[NSString stringWithFormat:@"%@=%@", name, query[name]]];
+    }
+    return [NSString stringWithFormat:@"%@|%@?%@", account.lowercaseString, legacyPath, [pairs componentsJoinedByString:@"&"]];
 }
 
-- (void)runHouston {
-    CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
-    NSURLRequest *request = self.request;
+// A run the request can join (setting its sliceIDs when the reply has to be
+// cut), or nil. Caller holds ApolloHoustonRunsLock().
+static ApolloHoustonRun *ApolloHoustonJoinableRun(NSString *key, NSString *lookupKey, NSArray<NSString *> *ids,
+                                                  ApolloHoustonProtocol *protocol) {
+    for (ApolloHoustonRun *run in ApolloHoustonRuns()) {
+        if (!run.finished && [run.key isEqualToString:key]) return run;
+    }
+    if (!lookupKey || ids.count == 0) return nil;
+    for (ApolloHoustonRun *run in ApolloHoustonRuns()) {
+        if (run.finished || ![run.lookupKey isEqualToString:lookupKey]) continue;
+        if ([[NSSet setWithArray:ids] isSubsetOfSet:run.ids]) {
+            protocol.sliceIDs = ids;
+            return run;
+        }
+    }
+    return nil;
+}
+
+// The listing with only `ids`' children, in that order (legacy answers in
+// request order). nil when `body` isn't a listing.
+static NSData *ApolloHoustonCutListing(NSData *body, NSArray<NSString *> *ids) {
+    NSDictionary *root = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
+    NSDictionary *data = [root isKindOfClass:[NSDictionary class]] ? root[@"data"] : nil;
+    NSArray *children = [data isKindOfClass:[NSDictionary class]] ? data[@"children"] : nil;
+    if (![children isKindOfClass:[NSArray class]]) return nil;
+    NSMutableDictionary<NSString *, id> *byName = [NSMutableDictionary dictionary];
+    for (NSDictionary *child in children) {
+        NSDictionary *childData = [child isKindOfClass:[NSDictionary class]] ? child[@"data"] : nil;
+        NSString *name = [childData isKindOfClass:[NSDictionary class]] ? childData[@"name"] : nil;
+        if ([name isKindOfClass:[NSString class]] && !byName[name]) byName[name] = child;
+    }
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSString *one in ids) {
+        if (byName[one]) [kept addObject:byName[one]];
+    }
+    NSMutableDictionary *newData = [data mutableCopy];
+    newData[@"children"] = kept;
+    if (newData[@"dist"]) newData[@"dist"] = @(kept.count);
+    NSMutableDictionary *newRoot = [root mutableCopy];
+    newRoot[@"data"] = newData;
+    return [NSJSONSerialization dataWithJSONObject:newRoot options:NSJSONWritingWithoutEscapingSlashes error:NULL];
+}
+
+static void ApolloHoustonExecuteRun(ApolloHoustonRun *run);
+
+// Joins a run for `protocol`'s request, or starts one. Returns whether it
+// joined.
+static BOOL ApolloHoustonJoinOrStartRun(ApolloHoustonProtocol *protocol, CFAbsoluteTime deadline) {
+    NSURLRequest *request = protocol.request;
     NSString *username = ApolloHoustonAccountForRequest(request, NO);
     NSString *legacyPath = ApolloHoustonLegacyPath(request.URL.path);
     NSDictionary *query = ApolloHoustonQuery(request.URL);
+    NSArray<NSString *> *ids = ApolloHoustonLookupIDs(query);
+    NSString *key = ApolloHoustonRunKey(username ?: @"", legacyPath ?: @"", query, NO);
+    NSString *lookupKey = [legacyPath isEqualToString:@"/api/info.json"] ? ApolloHoustonRunKey(username ?: @"", legacyPath, query, YES) : nil;
+
+    ApolloHoustonRun *run = nil;
+    BOOL joined = NO;
+    @synchronized (ApolloHoustonRunsLock()) {
+        run = ApolloHoustonJoinableRun(key, lookupKey, ids, protocol);
+        if (run) {
+            joined = YES;
+        } else {
+            protocol.sliceIDs = nil;
+            run = [ApolloHoustonRun new];
+            run.request = request;
+            run.username = username;
+            run.legacyPath = legacyPath;
+            run.query = query;
+            run.key = key;
+            run.lookupKey = lookupKey;
+            run.ids = [NSSet setWithArray:ids];
+            run.started = CFAbsoluteTimeGetCurrent();
+            run.deadline = deadline;
+            run.waiting = [NSMutableArray array];
+            [ApolloHoustonRuns() addObject:run];
+        }
+        [run.waiting addObject:protocol];
+        protocol.run = run;
+    }
+    if (joined) {
+        ApolloLog(@"[Houston] %@ (%lu ids): %@ a request already under way (%lu ids)", legacyPath, (unsigned long)ids.count,
+                  protocol.sliceIDs ? @"its IDs are all in" : @"the same as", (unsigned long)run.ids.count);
+        ApolloHoustonRecordCount(legacyPath, @"joined");
+        return YES;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        ApolloHoustonExecuteRun(run);
+    });
+    return NO;
+}
+
+// Ends the run and returns who was waiting on it.
+static NSArray<ApolloHoustonProtocol *> *ApolloHoustonFinishRun(ApolloHoustonRun *run) {
+    @synchronized (ApolloHoustonRunsLock()) {
+        run.finished = YES;
+        [ApolloHoustonRuns() removeObjectIdenticalTo:run];
+        NSArray *waiting = [run.waiting copy];
+        [run.waiting removeAllObjects];
+        return waiting;
+    }
+}
+
+static BOOL ApolloHoustonRunAbandoned(ApolloHoustonRun *run) {
+    @synchronized (ApolloHoustonRunsLock()) {
+        if (run.waiting.count > 0) return NO;
+        run.finished = YES;
+        [ApolloHoustonRuns() removeObjectIdenticalTo:run];
+        return YES;
+    }
+}
+
+static void ApolloHoustonRunDeclined(ApolloHoustonRun *run, NSString *code, NSString *reason) {
+    for (ApolloHoustonProtocol *protocol in ApolloHoustonFinishRun(run)) {
+        [protocol runDeclinedWithCode:code reason:reason];
+    }
+}
+
+static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
+    CFAbsoluteTime started = run.started;
+    CFAbsoluteTime deadline = run.deadline;
+    NSString *username = run.username;
+    NSString *legacyPath = run.legacyPath;
+    NSDictionary *query = run.query;
     NSMutableDictionary *input = [@{
         @"account": [username lowercaseString] ?: @"",
         @"username": username ?: @"",
@@ -481,9 +651,7 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
         @"path": legacyPath ?: @"",
         @"query": query,
     } mutableCopy];
-    NSUInteger idCount = [[query[@"id"] componentsSeparatedByString:@","] count];
-    NSTimeInterval requestTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : 2 * kApolloHoustonMaxBudget;
-    CFAbsoluteTime deadline = started + MIN(kApolloHoustonMaxBudget, requestTimeout / 2);
+    NSUInteger idCount = run.ids.count;
 
     NSString *bearer = nil;
     // Why a request that didn't get a reply or a decline takes the usual route
@@ -491,8 +659,9 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
     NSString *giveUpCode = @"unexpected";
     NSString *giveUpReason = [NSString stringWithFormat:@"no answer after %ld rounds", (long)kApolloHoustonMaxRounds];
     for (NSInteger round = 1; round <= kApolloHoustonMaxRounds; round++) {
-        if (self.stopped) {
-            ApolloHoustonRecordCount(legacyPath, @"cancelled");
+        if (ApolloHoustonRunAbandoned(run)) {
+            ApolloLog(@"[Houston] %@ (%lu ids): every request waiting on it was cancelled; stopped after %ld round(s)",
+                      legacyPath, (unsigned long)idCount, (long)round - 1);
             return;
         }
         input[@"now"] = @([[NSDate date] timeIntervalSince1970]);
@@ -506,11 +675,13 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
                 giveUpReason = @"reply without a body";
                 break;
             }
-            ApolloLog(@"[Houston] %@ (%lu ids): reply %@ after %ld round(s), %lu bytes, %.0f ms", legacyPath,
+            NSArray<ApolloHoustonProtocol *> *waiting = ApolloHoustonFinishRun(run);
+            ApolloLog(@"[Houston] %@ (%lu ids): reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", legacyPath,
                       (unsigned long)idCount, status, (long)round, (unsigned long)body.length,
-                      (CFAbsoluteTimeGetCurrent() - started) * 1000);
-            ApolloHoustonRecordAnswer(legacyPath, started);
-            [self deliverStatus:status.integerValue body:body];
+                      (CFAbsoluteTimeGetCurrent() - started) * 1000, (unsigned long)waiting.count);
+            for (ApolloHoustonProtocol *protocol in waiting) {
+                [protocol runAnsweredWithStatus:status.integerValue body:body];
+            }
             return;
         }
 
@@ -523,8 +694,7 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
             } else if ([code isEqualToString:@"stale-hash"]) {
                 sHoustonStaleHash = YES;
             }
-            ApolloHoustonRecordDecline(legacyPath, code, output[@"reason"]);
-            [self sendThroughUsualRoute];
+            ApolloHoustonRunDeclined(run, code, output[@"reason"]);
             return;
         }
 
@@ -564,7 +734,85 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
         input[@"state"] = output[@"state"];
         input[@"responses"] = ApolloHoustonSendSteps(steps, bearer, MIN(kApolloHoustonStepTimeout, remaining));
     }
-    ApolloHoustonRecordDecline(legacyPath, giveUpCode, giveUpReason);
+    ApolloHoustonRunDeclined(run, giveUpCode, giveUpReason);
+}
+
+// MARK: - Protocol
+
+@implementation ApolloHoustonProtocol
+
++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
+    BOOL take = ApolloHoustonAccountForRequest(request, NO) != nil;
+    if (take) ApolloLog(@"[Houston] protocol taking %@ %@", request.URL.host, request.URL.path);
+    return take;
+}
+
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
+    return request;
+}
+
+- (void)startLoading {
+    self.clientThread = [NSThread currentThread];
+    NSString *mode = [[NSRunLoop currentRunLoop] currentMode];
+    self.clientModes = (mode && ![mode isEqualToString:NSDefaultRunLoopMode])
+        ? @[NSDefaultRunLoopMode, mode] : @[NSDefaultRunLoopMode];
+    self.started = CFAbsoluteTimeGetCurrent();
+    NSTimeInterval requestTimeout = self.request.timeoutInterval > 0 ? self.request.timeoutInterval : 2 * kApolloHoustonMaxBudget;
+    self.deadline = self.started + MIN(kApolloHoustonMaxBudget, requestTimeout / 2);
+    ApolloHoustonJoinOrStartRun(self, self.deadline);
+}
+
+- (void)stopLoading {
+    self.stopped = YES;
+    ApolloHoustonRun *run = self.run;
+    if (run) {
+        BOOL wasWaiting = NO;
+        @synchronized (ApolloHoustonRunsLock()) {
+            if ([run.waiting containsObject:self]) {
+                [run.waiting removeObjectIdenticalTo:self];
+                wasWaiting = YES;
+            }
+        }
+        if (wasWaiting) ApolloHoustonRecordCount(ApolloHoustonLegacyPath(self.request.URL.path), @"cancelled");
+    }
+    [self.fallbackTask cancel];
+    self.fallbackTask = nil;
+}
+
+- (void)runAnsweredWithStatus:(NSInteger)status body:(NSData *)body {
+    NSString *legacyPath = ApolloHoustonLegacyPath(self.request.URL.path);
+    NSData *answer = body;
+    if (self.sliceIDs) {
+        answer = ApolloHoustonCutListing(body, self.sliceIDs);
+        if (!answer) {
+            ApolloLog(@"[Houston] %@ (%lu ids): couldn't cut this lookup's reply from the shared one; using the usual route",
+                      legacyPath, (unsigned long)self.sliceIDs.count);
+            ApolloHoustonRecordDecline(legacyPath, @"unexpected", @"couldn't cut the reply from a shared lookup");
+            [self sendThroughUsualRoute];
+            return;
+        }
+        ApolloLog(@"[Houston] %@ (%lu ids): reply cut from the shared lookup, %lu of %lu bytes", legacyPath,
+                  (unsigned long)self.sliceIDs.count, (unsigned long)answer.length, (unsigned long)body.length);
+    }
+    ApolloHoustonRecordAnswer(legacyPath, self.started);
+    [self deliverStatus:status body:answer];
+}
+
+- (void)runDeclinedWithCode:(NSString *)code reason:(NSString *)reason {
+    NSString *legacyPath = ApolloHoustonLegacyPath(self.request.URL.path);
+    // A smaller lookup that joined a bigger one tries Houston on its own when
+    // the bigger one declined over something this one may not hold: a
+    // subreddit Houston can't answer (`unsupported`, e.g. a followed user's
+    // profile) or a missing one (`not-found`). Any other decline would repeat.
+    BOOL retryAlone = self.sliceIDs && ([code isEqual:@"unsupported"] || [code isEqual:@"not-found"]) &&
+        !self.stopped && self.deadline - CFAbsoluteTimeGetCurrent() >= 1 && ApolloHoustonAccountForRequest(self.request, NO);
+    if (retryAlone) {
+        ApolloLog(@"[Houston] %@ (%lu ids): the lookup it joined declined %@; trying its own", legacyPath,
+                  (unsigned long)self.sliceIDs.count, code);
+        ApolloHoustonJoinOrStartRun(self, self.deadline);
+        return;
+    }
+    ApolloHoustonRecordDecline(legacyPath, code, reason);
     [self sendThroughUsualRoute];
 }
 
