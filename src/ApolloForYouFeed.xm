@@ -461,11 +461,9 @@ static ApolloFYSession *ApolloFYNewSession(NSString *username, NSString *cookieH
 static UIViewController *ApolloFYHomeOwner(UIViewController *vc) {
     Class postsClass = ApolloClassPostsViewController;
     if (!postsClass || ![vc isKindOfClass:postsClass]) return nil;
-    // Home's PostsType tag is 6 (ApolloGalleryMenu.xm measured it); the nav
-    // title is the second lock, as there.
-    if (ApolloPostsTypeTagFromViewController(vc) != 6) return nil;
-    NSString *title = vc.navigationItem.title ?: vc.title;
-    return [title isEqualToString:@"Home"] ? vc : nil;
+    // Home's PostsType tag is 6 (ApolloGalleryMenu.xm measured it). The Duo
+    // Jump Bar supplies its own title view and leaves navigationItem.title nil.
+    return ApolloPostsTypeTagFromViewController(vc) == 6 ? vc : nil;
 }
 
 // Home's request knows which account Apollo is loading even during a switch,
@@ -486,8 +484,6 @@ static char kApolloFYOurSortImageKey;
 // Swap Home's sort button to sparkles when this account can load For You.
 static void ApolloFYApplySortButton(UIViewController *vc) {
     if (!ApolloFYHomeOwner(vc)) return;
-    // Home's title can arrive after its first viewWillAppear, so every Home
-    // entry point registers it here.
     [sApolloFYHomeControllers addObject:vc];
     UIButton *button = ApolloObjectIvar(vc, "sortButton");
     if (![button isKindOfClass:[UIButton class]]) {
@@ -737,10 +733,7 @@ static void ApolloFYPerformFromMenu(id actionController) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    UIViewController *vc = (UIViewController *)self;
-    if (!ApolloFYHomeOwner(vc)) return;
-    [sApolloFYHomeControllers addObject:vc];
-    ApolloFYApplySortButton(vc);
+    ApolloFYApplySortButton((UIViewController *)self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
