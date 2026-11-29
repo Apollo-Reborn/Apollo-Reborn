@@ -48,17 +48,22 @@ static const NSInteger kRailFavoriteTag = -2;
 
 // The highlight is the shade UIKit's lens gives the tab rail's selected tab,
 // darker than the glass (sampled from the rail on iOS 26 and 27), with the
-// item itself in the accent.
-static UIColor *ApolloDuoFeedRailSelectionColor(void) {
-    static UIColor *color;
+// item itself in the accent. The Standard column is solid and black in Dark
+// Mode, where a darker shade can't show, so there it lightens instead.
+static UIColor *ApolloDuoFeedRailSelectionColor(BOOL filled) {
+    static UIColor *glass, *solid;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        glass = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
             BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
             return [UIColor colorWithWhite:0 alpha:dark ? 0.69 : 0.09];
         }];
+        solid = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+            BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+            return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.14 : 0.09];
+        }];
     });
-    return color;
+    return filled ? solid : glass;
 }
 
 static char kApolloDuoFeedRailFavoritesContext;
@@ -200,7 +205,7 @@ static UIImage *ApolloDuoFeedRailGlyph(UIImage *source) {
     self.selectionTopRadius = kRailSelectionRadius;
     self.selection = [UIView new];
     self.selection.userInteractionEnabled = NO;
-    self.selection.backgroundColor = ApolloDuoFeedRailSelectionColor();
+    self.selection.backgroundColor = ApolloDuoFeedRailSelectionColor(NO);
     self.selection.layer.cornerRadius = kRailSelectionRadius;
     self.selection.layer.cornerCurve = kCACornerCurveContinuous;
     self.selection.hidden = YES;
@@ -779,15 +784,19 @@ static UIImage *ApolloDuoFeedRailGlyph(UIImage *source) {
     self.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
     self.panel.backgroundColor = self.filled
         ? (ApolloThemeSubredditListBackgroundColor() ?: UIColor.secondarySystemBackgroundColor) : nil;
+    UIColor *selection = ApolloDuoFeedRailSelectionColor(self.filled);
     for (ApolloDuoFeedRailButton *button in self.feedButtons) {
         button.chosen = button.tag == self.selectedFeed;
+        button.selection.backgroundColor = selection;
         [button applyAccent:accent neutral:neutral];
     }
     for (ApolloDuoFeedRailButton *button in self.favoriteButtons) {
         button.chosen = self.selectedSubreddit && [button.subreddit caseInsensitiveCompare:self.selectedSubreddit] == NSOrderedSame;
+        button.selection.backgroundColor = selection;
         [button applyAccent:accent neutral:neutral];
     }
     self.subredditsButton.chosen = self.subredditsSelected;
+    self.subredditsButton.selection.backgroundColor = selection;
     [self.subredditsButton applyAccent:accent neutral:neutral];
 }
 
