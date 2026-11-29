@@ -95,7 +95,7 @@ static NSString *const kApolloWebJSONProbeMarker = @"apollo-webjson-probe";
 // its per-account block-page streak correctly even if the active account has
 // since changed (e.g. the user switched accounts while the request was
 // in-flight).
-static NSString *const kApolloWebJSONAccountMarkerPrefix = @"apollo-webjson-account=";
+static NSString *const kApolloWebJSONAccountMarkerPrefix = APOLLO_WEBJSON_ACCOUNT_MARKER_PREFIX;
 
 // Returns a copy of `url` with its fragment replaced (any existing fragment —
 // there shouldn't be one on a Reddit API URL — is overwritten).
@@ -229,6 +229,11 @@ static NSSet<NSString *> *ApolloWebJSONUserWheres(void) {
     return wheres;
 }
 
+// /r/<sub>/api/<name> flair-template lists (subreddit-scoped GETs).
+static NSDictionary<NSString *, NSNumber *> *ApolloWebJSONFlairListNames(void) {
+    return @{ @"link_flair": @YES, @"link_flair_v2": @YES, @"user_flair": @YES, @"user_flair_v2": @YES };
+}
+
 // Classify a GET path. Listing pages need a ".json" suffix appended; /api/*
 // endpoints serve JSON without one. Anything unrecognized returns Unsupported
 // so it stays on the oauth path rather than silently degrading.
@@ -273,7 +278,12 @@ static ApolloWebJSONPathKind ApolloWebJSONClassifyReadPath(NSString *path) {
         // 401→refresh→retry loop (~8 req/s, observed live hanging the Submit
         // drawer on /r/<sub>/api/link_flair). A definitive www response —
         // even a 404 — ends the cycle.
-        if ([what isEqualToString:@"api"]) return ApolloWebJSONPathAPI;
+        if ([what isEqualToString:@"api"]) {
+            // The flair-template lists 404 on www at their bare path but answer
+            // the cookie with a ".json" suffix, like a listing page.
+            if (seg.count == 4 && ApolloWebJSONFlairListNames()[seg[3]]) return ApolloWebJSONPathListing;
+            return ApolloWebJSONPathAPI;
+        }
         return ApolloWebJSONPathUnsupported;
     }
 
@@ -390,10 +400,11 @@ static NSData *ApolloWebJSONFormBodyAddingSubreddit(NSURLRequest *request, NSStr
 // the legacy /r/<sub>/about/moderators.json endpoint, whose response shape is
 // completely different (old-reddit {kind, data:{children:[...]}} vs the modern
 // {moderators:{<fullname>:{...}}, moderatorIds:[...], ...}) — see
-// ApolloWebJSONFixupModeratorsResponseObject for the translation back. It's
-// now the fallback: with a web bearer on hand the request goes to
-// oauth.reddit.com instead (ApolloWebJSONPathNeedsWebBearer), which keeps the
-// fields the mirror can't supply, notably invitePending.
+// ApolloWebJSONFixupModeratorsResponseObject for the translation back. The
+// moderator list always goes there: it used to go to oauth.reddit.com with a
+// web bearer when one was on hand (keeping fields the mirror can't supply,
+// notably invitePending), but oauth.reddit.com answers that bearer with its
+// HTML block page as of 2026-11-16, which left View Moderators empty.
 // Returns the subreddit name, or nil if `path` doesn't match.
 static NSString *ApolloWebJSONModeratorsPathSubreddit(NSString *path) {
     static NSRegularExpression *re;
@@ -415,7 +426,9 @@ static NSString *ApolloWebJSONModeratorsPathSubreddit(NSString *path) {
 //     www answers each with its 403 HTML page for ANY cookie request (#1292);
 //   • the user lists behind Approved Submitters, Ban Users, Mute Users and
 //     Moderators (/api/v1/<sub>/contributors, /banned, /muted, /moderators,
-//     /moderators_invited, including their single-user lookups) and declining
+//     /moderators_invited, including their single-user lookups; /moderators
+//     itself now always uses its cookie mirror, see
+//     ApolloWebJSONModeratorsPathSubreddit) and declining
 //     a mod invite (/api/v1/<sub>/decline_mod_invite); www answers these with
 //     a 403 JSON "Forbidden" / USER_REQUIRED;
 //   • banning and inviting a moderator (POST /r/<sub>/api/friend) and
@@ -454,7 +467,7 @@ BOOL ApolloWebJSONPathNeedsWebBearer(NSString *path) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         re = [NSRegularExpression regularExpressionWithPattern:
-              @"^/?(api/v1/(modactions/[^/?]+|[^/?]+/(removal_reasons(/[^/?]+)?|contributors|banned|muted|moderators|moderators_invited|decline_mod_invite))"
+              @"^/?(api/v1/(modactions/[^/?]+|[^/?]+/(removal_reasons(/[^/?]+)?|contributors|banned|muted|moderators_invited|decline_mod_invite))"
                "|r/[^/?]+/api/(friend|accept_moderator_invite))/?(\\?|$)"
                                                          options:NSRegularExpressionCaseInsensitive error:NULL];
     });
@@ -510,6 +523,28 @@ void ApolloWebJSONSimSetBlockedRoutes(NSUInteger routeMask) {
     }
     ApolloLog(@"[WebJSON] (sim) Routes forced to get the block page: %@",
               names.count ? [names componentsJoinedByString:@", "] : @"none");
+}
+
+// "oauthblock on|off": an API-key account's /api/info and /api/morechildren
+// reads at their usual path go to oauth.reddit.com without its token, which
+// oauth answers with its real block page (checked 2026-10-30), as it does some
+// API keys' tokens (ApolloOAuthReadPathAfterResponse). The /.json resend keeps
+// the account's own token.
+static _Atomic BOOL sApolloWebJSONSimOAuthBlock = NO;
+
+void ApolloWebJSONSimSetOAuthBlockedReads(BOOL on) {
+    atomic_store(&sApolloWebJSONSimOAuthBlock, on);
+    ApolloLog(@"[WebJSON] (sim) API-key /api/info and /api/morechildren sent to get oauth's block page: %@", on ? @"on" : @"off");
+}
+
+void ApolloWebJSONSimBlockOAuthRead(NSMutableURLRequest *request) {
+    if (!atomic_load(&sApolloWebJSONSimOAuthBlock)) return;
+    NSURL *url = request.URL;
+    if (![url.host.lowercaseString isEqualToString:@"oauth.reddit.com"]) return;
+    NSString *method = request.HTTPMethod ?: @"GET";
+    if (!ApolloOAuthReadIsRetryable(method, url.path ?: @"/")) return;
+    [request setValue:nil forHTTPHeaderField:@"Authorization"];
+    ApolloLog(@"[WebJSON] (sim) oauthblock: %@ %@ sent without its token", method, url.path);
 }
 #endif
 
@@ -640,8 +675,8 @@ NSURLRequest *ApolloWebJSONRewriteRequest(NSURLRequest *request) {
     // 401) the request falls through to the handling below, as before. Reddit
     // refuses most of these there: the /api/ ones go to www with the cookie,
     // and the /r/<sub>/api/ writes stay on oauth with the placeholder bearer.
-    // /moderators keeps its legacy mirror and /moderators_invited its empty
-    // stub.
+    // /moderators_invited keeps its empty stub. (/moderators isn't one of
+    // these: it always goes to its legacy mirror below.)
     if (ApolloWebJSONPathNeedsWebBearer(path)) {
         NSString *webBearer = ApolloWebJSONReadyWebBearer(sessionUsername);
         NSURLRequest *oauthRequest = webBearer.length > 0
@@ -821,14 +856,22 @@ NSURLRequest *ApolloWebJSONRewriteRequest(NSURLRequest *request) {
     if (isWrite && session.modhash.length > 0) {
         [mutable setValue:session.modhash forHTTPHeaderField:@"X-Modhash"];
     }
+    NSString *origin = [@"https://" stringByAppendingString:rewrittenURL.host ?: @"www.reddit.com"];
+    // Every cookie request carries a same-origin Referer, as a browser's would.
+    // www.reddit.com/api/me.json answers the 403 HTML block page without one
+    // (the same request with only the Referer added returns 200); other reads
+    // don't need it yet.
+    if (routeBearer.length == 0) {
+        [mutable setValue:[origin stringByAppendingString:@"/"] forHTTPHeaderField:@"Referer"];
+    }
     // Shape cookie-authed writes like the browser requests Reddit's anti-bot
     // expects: a same-origin fetch from www.reddit.com carries these on every
     // real browser write, and a bare non-browser-shaped POST is the likely
     // trigger for the "breaks right after I change a setting / edit my
-    // subscriptions" block-page reports. Reads pass without them today, so
-    // they're added on the write path only (smallest change that can help).
+    // subscriptions" block-page reports. Reads pass without Origin and the
+    // Sec-Fetch headers today, so those go on the write path only (smallest
+    // change that can help).
     if (isWrite) {
-        NSString *origin = [@"https://" stringByAppendingString:rewrittenURL.host ?: @"www.reddit.com"];
         [mutable setValue:origin forHTTPHeaderField:@"Origin"];
         [mutable setValue:[origin stringByAppendingString:@"/"] forHTTPHeaderField:@"Referer"];
         [mutable setValue:@"same-origin" forHTTPHeaderField:@"Sec-Fetch-Site"];
@@ -965,6 +1008,9 @@ static void ApolloWebJSONVerifySessionThenAnnounce(NSString *username) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:probeURL];
     [req setValue:cookie forHTTPHeaderField:@"Cookie"];
     [req setValue:ApolloWebJSONBrowserUserAgent() forHTTPHeaderField:@"User-Agent"];
+    // Without a Referer, /api/me.json returns the 403 HTML block page, which
+    // ApolloWebJSONIdentityVerdict reads as a dead session even when it's fine.
+    [req setValue:@"https://www.reddit.com/" forHTTPHeaderField:@"Referer"];
     req.HTTPShouldHandleCookies = NO;
     req.timeoutInterval = 15.0;
 
@@ -1893,7 +1939,8 @@ void ApolloWebJSONPrefetchModernThingData(NSString *fullname, void (^completion)
     NSString *bearer = cookie.length == 0 ? [sLatestRedditBearerToken copy] : nil;
     if (cookie.length == 0 && bearer.length == 0) { completion(nil); return; }
 
-    NSString *base = @"https://oauth.reddit.com/api/info.json";
+    // An API key's bearer: the /.json form once oauth refused /api/info (ApolloOAuthReadPathToSend).
+    NSString *base = [@"https://oauth.reddit.com" stringByAppendingString:ApolloOAuthReadPathToSend(@"GET", @"/api/info.json")];
     if (cookie.length > 0) {
         // The first route that takes the cookie: this probe has no bearer.
         ApolloWebJSONRoute route = ApolloWebJSONRouteWww;
@@ -2057,6 +2104,8 @@ static BOOL ApolloWebJSONPathExpectsListingDictionary(NSString *path) {
     }
     if ([head isEqualToString:@"r"] && seg.count >= 3 &&
         ([seg[2] isEqualToString:@"comments"] || [seg[2] isEqualToString:@"duplicates"])) return NO;
+    // The flair-template lists (/r/<sub>/api/link_flair etc.) are arrays.
+    if ([head isEqualToString:@"r"] && seg.count >= 3 && [seg[2] isEqualToString:@"api"]) return NO;
     return YES;
 }
 
@@ -2188,15 +2237,14 @@ BOOL ApolloWebJSONShouldStubInvitedModerators(NSURLResponse *response) {
 }
 
 // GET /r/<sub>/api/link_flair(_v2) — the post composer's flair-template list —
-// rejects cookie auth: the www mirror 404s for it (verified live; old reddit
-// picks flair via a different POST flow the app can't use). The rewrite still
-// routes it to www so it draws a definitive 404 instead of the oauth
-// 401→refresh→retry loop (see the classifier note), and the serializer then
-// recovers the real list from oauth.reddit.com with a web-session bearer
-// (ApolloWebJSONRescueFlairList below), stubbing an empty list only
-// when no usable bearer exists — no flair choices, but the Submit drawer
-// still loads instead of hanging. user_flair(_v2) gets the same treatment
-// for symmetry. OAuth accounts untouched (session gate).
+// 404s on www at its bare path, but www answers the cookie at the ".json" path
+// (checked live 2026-11-16), so the classifier sends it there like a listing.
+// Should www still fail, the serializer tries oauth.reddit.com with a
+// web-session bearer (ApolloWebJSONRescueFlairList below; as of 2026-11-16
+// oauth answers that bearer with its HTML block page) and stubs an empty list
+// when that fails too — no flair choices, but the Submit drawer still loads
+// instead of hanging. user_flair(_v2) gets the same treatment. OAuth accounts
+// untouched (session gate).
 BOOL ApolloWebJSONShouldStubFlairList(NSURLResponse *response) {
     if (!ApolloWebJSONHasUsableSession()) return NO;
     if (![response isKindOfClass:[NSHTTPURLResponse class]]) return NO;
@@ -2206,7 +2254,7 @@ BOOL ApolloWebJSONShouldStubFlairList(NSURLResponse *response) {
     static NSRegularExpression *re;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        re = [NSRegularExpression regularExpressionWithPattern:@"^/r/[^/]+/api/(link_flair|user_flair)(_v2)?/?$"
+        re = [NSRegularExpression regularExpressionWithPattern:@"^/r/[^/]+/api/(link_flair|user_flair)(_v2)?(\\.json)?/?$"
                                                          options:0 error:NULL];
     });
     return [re firstMatchInString:path options:0 range:NSMakeRange(0, path.length)] != nil;

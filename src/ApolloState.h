@@ -125,6 +125,16 @@ extern BOOL sUseProfileAvatarTabIcon;
 // Hide the visible main-tab labels while retaining/restoring the underlying
 // UITabBarItem titles. Opt-in; default OFF via registerDefaults.
 extern BOOL sHideTabBarTitles;
+// Unread badge style; all opt-in, default OFF via registerDefaults
+// (UDKeyUnreadBadge*). Change them through ApolloUnreadBadgesSet* so the
+// badges on screen restyle at once.
+extern BOOL sUnreadBadgeCompactTabBar;
+extern BOOL sUnreadBadgeCompactInbox;
+extern BOOL sUnreadBadgeThemeColor;
+// Inactive tab icon tint (ApolloTabBarStyle.xm).
+extern BOOL sTintInactiveTabIcons;
+// Liquid Glass navigation bar buttons in the theme accent (ApolloNavigationActions.xm).
+extern BOOL sAccentNavigationButtons;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -197,11 +207,14 @@ extern "C" {
 // Opt-in top navigation bar movement, following the bottom tab bar's scroll
 // behavior while Hide Bars on Scroll is enabled. Default NO.
 extern BOOL sHideTopBarOnScroll;
-// Experimental Duo landscape feed layout: 0 = Original (default),
-// 2 = Focused feed; value 1 is retired. Read live by ApolloMediaHinge.
-extern NSInteger sDuoLandscapeFeedLayout;
+// Experimental opened-Duo feed layout, portrait and landscape:
+// 0 = Original (default), 2 = Focused feed; value 1 is retired.
+// Read live by ApolloMediaHinge.
+extern NSInteger sDuoUnfoldedFeedLayout;
 // Standard (default NO) or Liquid Glass for the open Duo subreddit panel.
 extern BOOL sDuoSubredditPanelGlassEnabled;
+// Modern sheet or Apollo's Classic popup for the subreddit quick-switcher.
+extern BOOL sSubredditSwitcherSheetEnabled;
 BOOL ApolloSupportsNativeTabBarScrollBehavior(void);
 #ifdef __cplusplus
 }
@@ -374,6 +387,8 @@ typedef NS_ENUM(NSInteger, ApolloSubredditFeedIconStyle) {
     ApolloSubredditFeedIconStyleTinted = 2,
     ApolloSubredditFeedIconStyleSoftTile = 3,
     ApolloSubredditFeedIconStyleSolidTile = 4,
+    // Tinted's glyphs in the system text color: white in Dark Mode, black in Light.
+    ApolloSubredditFeedIconStyleMonochrome = 5,
 };
 typedef NS_ENUM(NSInteger, ApolloSubredditFeedLayout) {
     ApolloSubredditFeedLayoutRows = 0,
@@ -723,6 +738,10 @@ extern BOOL sTagFilterSpoiler;
 // Lowercased subreddit name -> dictionary with optional keys:
 //   nsfw (NSNumber BOOL), spoiler (NSNumber BOOL), mode (NSString).
 extern NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides;
+
+// All+ r/all: NSFW posts blended into r/all (see ApolloAllPlusNSFW.xm / ApolloAllPlusMerge.m).
+extern BOOL sAllPlusNSFWEnabled;   // master toggle (default NO)
+extern double sAllPlusNSFWBoost;   // user boost added to candidate hot-rank ([0,2], default 0)
 
 // Post filters (Reborn) feature — see UserDefaultConstants.h.
 // Lowercased subreddit -> @{ @"keywords": NSArray<NSString*>, @"flairs": NSArray<NSString*> }.

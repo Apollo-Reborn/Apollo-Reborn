@@ -2,6 +2,8 @@
 #import <objc/runtime.h>
 #include <stdatomic.h>
 
+Class ApolloClassUIViewReservedRegionKind;
+
 Class ApolloClassASBackgroundLayoutSpec;
 Class ApolloClassASBatchContext;
 Class ApolloClassASButtonNode;
@@ -79,6 +81,9 @@ Class ApolloClassPostsSearchResultsViewController;
 Class ApolloClassPostsViewController;
 Class ApolloClassProfileFeatureCellNode;
 Class ApolloClassProfileViewController;
+Class ApolloClassQuickBarKeyboardView;
+Class ApolloClassSubredditRulesViewController;
+Class ApolloClassModeratorRemovalReasonsViewController;
 Class ApolloClassRDKClient;
 Class ApolloClassRDKComment;
 Class ApolloClassRDKFlair;
@@ -104,9 +109,14 @@ Class ApolloClassShareAsImageViewController;
 Class ApolloClassSubItemTableViewCell;
 Class ApolloClassThickSeparatorCellNode;
 Class ApolloClassThinSeparatorCellNode;
+Class ApolloClassHollaStatusWrapperView;
+Class ApolloClassHollaView;
 Class ApolloClassMessageInputBar;
 Class ApolloClassTranslatorViewController;
 Class ApolloClassUIBarBadgeView;
+Class ApolloClassUIBarContentView;
+Class ApolloClassUITabButton;
+Class ApolloClassUIButtonBarButton;
 Class ApolloClassUIButtonLabel;
 Class ApolloClassUIContextMenuListView;
 Class ApolloClassUIContextMenuPlatformMetricsGlass;
@@ -208,6 +218,7 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassPixelPalAddedSceneElementImageView = objc_getClass("_TtC6Apollo34PixelPalAddedSceneElementImageView");
     ApolloClassPixelPalOverlayViewController = objc_getClass("_TtC6Apollo29PixelPalOverlayViewController");
     ApolloClassPlayerLayerContainerView = objc_getClass("_TtC6Apollo24PlayerLayerContainerView");
+    ApolloClassUIViewReservedRegionKind = objc_getClass("UIViewReservedRegionKind");
     ApolloClassPollNode = objc_getClass("_TtC6Apollo8PollNode");
     ApolloClassPollOptionNode = objc_getClass("_TtC6Apollo14PollOptionNode");
     ApolloClassPollResultNode = objc_getClass("_TtC6Apollo14PollResultNode");
@@ -216,6 +227,9 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassPostsViewController = objc_getClass("_TtC6Apollo19PostsViewController");
     ApolloClassProfileFeatureCellNode = objc_getClass("_TtC6Apollo22ProfileFeatureCellNode");
     ApolloClassProfileViewController = objc_getClass("_TtC6Apollo21ProfileViewController");
+    ApolloClassQuickBarKeyboardView = objc_getClass("_TtC6Apollo20QuickBarKeyboardView");
+    ApolloClassSubredditRulesViewController = objc_getClass("_TtC6Apollo28SubredditRulesViewController");
+    ApolloClassModeratorRemovalReasonsViewController = objc_getClass("_TtC6Apollo37ModeratorRemovalReasonsViewController");
     ApolloClassRDKClient = objc_getClass("RDKClient");
     ApolloClassRDKComment = objc_getClass("RDKComment");
     ApolloClassRDKFlair = objc_getClass("RDKFlair");
@@ -241,9 +255,14 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassSubItemTableViewCell = objc_getClass("_TtC6Apollo20SubItemTableViewCell");
     ApolloClassThickSeparatorCellNode = objc_getClass("_TtC6Apollo22ThickSeparatorCellNode");
     ApolloClassThinSeparatorCellNode = objc_getClass("_TtC6Apollo21ThinSeparatorCellNode");
+    ApolloClassHollaStatusWrapperView = objc_getClass("_TtC6Apollo22HollaStatusWrapperView");
+    ApolloClassHollaView = objc_getClass("_TtC6Apollo9HollaView");
     ApolloClassMessageInputBar = objc_getClass("_TtC6Apollo15MessageInputBar");
     ApolloClassTranslatorViewController = objc_getClass("_TtC6Apollo24TranslatorViewController");
     ApolloClassUIBarBadgeView = objc_getClass("_UIBarBadgeView");
+    ApolloClassUIBarContentView = objc_getClass("_UIBarContentView");
+    ApolloClassUITabButton = objc_getClass("_UITabButton");
+    ApolloClassUIButtonBarButton = objc_getClass("_UIButtonBarButton");
     ApolloClassUIButtonLabel = objc_getClass("UIButtonLabel");
     ApolloClassUIContextMenuListView = objc_getClass("_UIContextMenuListView");
     ApolloClassUIContextMenuPlatformMetricsGlass = objc_getClass("_UIContextMenuPlatformMetrics_Glass");

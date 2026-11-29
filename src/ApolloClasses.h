@@ -12,6 +12,8 @@
 
 __BEGIN_DECLS
 
+extern Class ApolloClassUIViewReservedRegionKind;
+
 extern Class ApolloClassASBackgroundLayoutSpec;
 extern Class ApolloClassASBatchContext;
 extern Class ApolloClassASButtonNode;
@@ -89,6 +91,9 @@ extern Class ApolloClassPostsSearchResultsViewController;
 extern Class ApolloClassPostsViewController;
 extern Class ApolloClassProfileFeatureCellNode;
 extern Class ApolloClassProfileViewController;
+extern Class ApolloClassQuickBarKeyboardView;
+extern Class ApolloClassSubredditRulesViewController;
+extern Class ApolloClassModeratorRemovalReasonsViewController;
 extern Class ApolloClassRDKClient;
 extern Class ApolloClassRDKComment;
 extern Class ApolloClassRDKFlair;
@@ -114,9 +119,15 @@ extern Class ApolloClassShareAsImageViewController;
 extern Class ApolloClassSubItemTableViewCell;
 extern Class ApolloClassThickSeparatorCellNode;
 extern Class ApolloClassThinSeparatorCellNode;
+extern Class ApolloClassHollaStatusWrapperView;
+extern Class ApolloClassHollaView;
 extern Class ApolloClassMessageInputBar;
 extern Class ApolloClassTranslatorViewController;
 extern Class ApolloClassUIBarBadgeView;
+extern Class ApolloClassUIBarContentView;
+extern Class ApolloClassUITabButton;
+// A navigation item's button on the iOS 26/27 bars, including the Duo's vertical rail.
+extern Class ApolloClassUIButtonBarButton;
 extern Class ApolloClassUIButtonLabel;
 extern Class ApolloClassUIContextMenuListView;
 extern Class ApolloClassUIContextMenuPlatformMetricsGlass;

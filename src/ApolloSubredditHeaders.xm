@@ -25,6 +25,7 @@
 #import "ipad/ApolloPaneLayout.h"
 #import "ipad/ApolloPaneChrome.h"
 #import "ApolloClasses.h"
+#import "ApolloSpelling.h"
 
 // Mirrors the profile-banner pattern in ApolloUserAvatars.xm exactly:
 // - Only hooks `_TtC6Apollo19PostsViewController`.
@@ -454,9 +455,12 @@ static UIImage *ApolloSubredditSizedActionIcon(UIImage *image) {
         _displayNameLabel.textColor = [UIColor labelColor];
         _displayNameLabel.numberOfLines = 2;
         _displayNameLabel.adjustsFontForContentSizeCategory = YES;
+        // Name, title and description are the subreddit's own text: keep its spelling.
+        ApolloSpellingSetExcluded(_displayNameLabel, YES);
         [self addSubview:_displayNameLabel];
 
         _nameLabel = [[UILabel alloc] init];
+        ApolloSpellingSetExcluded(_nameLabel, YES);
         _nameLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
         _nameLabel.textColor = [UIColor secondaryLabelColor];
         _nameLabel.numberOfLines = 1;
@@ -515,6 +519,7 @@ static UIImage *ApolloSubredditSizedActionIcon(UIImage *image) {
         // to a few lines with a "more"/"less" toggle instead of a small,
         // hard-capped footnote.
         _aboutLabel = [[UILabel alloc] init];
+        ApolloSpellingSetExcluded(_aboutLabel, YES);
         _aboutLabel.textColor = [UIColor labelColor];
         _aboutLabel.adjustsFontForContentSizeCategory = YES;
         _aboutLabel.userInteractionEnabled = YES;
@@ -654,10 +659,13 @@ static UIImage *ApolloSubredditSizedActionIcon(UIImage *image) {
 
 - (ApolloIdentityHeaderLayout)apollo_identityForWidth:(CGFloat)width {
     CGRect column = ApolloDuoSplitContentFrame(self.hostViewController, self);
-    if (CGRectIsNull(column) && ApolloDuoRailHasVisibleSideBar() && self.hostViewController.view.window) {
-        // UITableView sizes its header to the readable width on the cover.
-        // Identity artwork still centers over the whole screen, including rail.
-        column = [self convertRect:self.hostViewController.view.bounds fromView:self.hostViewController.view];
+    UIView *hostView = self.hostViewController.view;
+    if (CGRectIsNull(column) && ApolloDuoRailHasVisibleSideBar() && hostView.window) {
+        // The closed cover runs the table under the trailing rail and status
+        // bar. Center the banner, icon and body in the safe area instead.
+        UIEdgeInsets safe = hostView.safeAreaInsets;
+        CGRect safeColumn = UIEdgeInsetsInsetRect(hostView.bounds, UIEdgeInsetsMake(0, safe.left, 0, safe.right));
+        column = [self convertRect:safeColumn fromView:hostView];
     }
     CGFloat leading = CGRectIsNull(column) ? 0.0 : MAX(0.0, CGRectGetMinX(column));
     CGFloat alignmentWidth = CGRectIsNull(column) ? width : CGRectGetWidth(column);
@@ -2386,6 +2394,8 @@ static void ApolloSubredditInstallAmbient(UIViewController *viewController, UITa
     }
     ambient.contentViewController = viewController;
     ambient.frame = tableView.bounds;
+    // Its artwork column can change without a frame change (closed Duo rail).
+    [ambient setNeedsLayout];
     header.bannerImageView.alpha = ApolloSubredditFadedBannerAlpha;
     ApolloSubredditSyncAmbient(header);
     ApolloSubredditUpdateAmbientScroll(viewController, tableView);
@@ -2677,6 +2687,13 @@ static BOOL ApolloSubredditNeedsInstall(UIViewController *viewController) {
     CGRect content = ApolloSubredditHeaderContentRect(tableView, viewController, width);
     if (fabs(header.frame.origin.x - content.origin.x) > 0.5 ||
         fabs(header.frame.size.width - content.size.width) > 0.5) return YES;
+    // A settings change can lay the header out offscreen, where the closed Duo
+    // safe column isn't measurable. Relayout once it's back in the window.
+    if (header.window) {
+        CGRect banner = [header apollo_identityForWidth:CGRectGetWidth(header.bounds)].bannerFrame;
+        if (fabs(CGRectGetMinX(header.bannerImageView.frame) - CGRectGetMinX(banner)) > 0.5 ||
+            fabs(CGRectGetWidth(header.bannerImageView.frame) - CGRectGetWidth(banner)) > 0.5) return YES;
+    }
 
     ApolloImmersiveHeaderBackgroundView *ambient = objc_getAssociatedObject(viewController, kApolloSubredditAmbientViewKey);
     BOOL hasAmbient = ambient != nil;
@@ -2835,6 +2852,20 @@ static void ApolloSubredditInstallOrUpdateHeader(UIViewController *viewControlle
     }
 
     NSString *subredditName = ApolloSubredditNameFromViewController(viewController);
+    // A Random feed retitles itself "Random" (0x1005c373c) when each load or
+    // pull to refresh starts, and names the new community once it lands
+    // (ApolloListEmptyState names a failed pick). Keep the header across that
+    // gap: tearing it down and rebuilding it under a table at rest left the
+    // navigation bar's search field collapsed and out of reach.
+    // Standard build only: on Liquid Glass the kept header sends the end of a
+    // refresh through ApolloSubredditSettleBlockedTableToTop, which settles above
+    // the search field (it collapses, and the feed can land in the posts).
+    uint8_t postsTag = 0;
+    if (subredditName.length == 0 && !IsLiquidGlass() && wrappedHeader && tableView.tableHeaderView == wrappedHeader &&
+        ApolloSubredditPostsTypeTag(viewController, &postsTag) && postsTag == kApolloPostsTypeRandom) {
+        ApolloLog(@"[SubredditHeaders] random feed between communities; keeping r/%@'s header", header.subredditName);
+        return;
+    }
     if (subredditName.length == 0) {
         UIColor *restoredPageColor = ApolloSubredditRemoveAmbient(viewController, tableView);
         ApolloSubredditRestoreSearchBar(viewController);
@@ -3009,6 +3040,9 @@ static void ApolloSubredditInstallOrUpdateHeader(UIViewController *viewControlle
             tableView.tableHeaderView = wrappedHeader;
             objc_setAssociatedObject(tableView, kApolloSubredditRewrapInProgressKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        // Same frame can still need a new inner column (offscreen layout).
+        [header setNeedsLayout];
+        [header layoutIfNeeded];
     }
     // New gets the melt/ambient backdrop. Classic keeps the same Apollo Reborn
     // header content flat/compact, while Native mode tears the wrapper down
@@ -3412,6 +3446,8 @@ static void ApolloSubredditSettleBlockedTableToTop(UITableView *tableView) {
         // structural install check misses that change. Remeasure after UIKit
         // settles the safe area, including any new description wrapping.
         [header setNeedsLayout];
+        // The immersive backdrop follows the same safe column beside the rail.
+        [(UIView *)objc_getAssociatedObject(self, kApolloSubredditAmbientViewKey) setNeedsLayout];
         ApolloSubredditScheduleRepairPass((UIViewController *)self, @"safe area changed");
     } else {
         ApolloSubredditScheduleInstallIfNeeded((UIViewController *)self);

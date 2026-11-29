@@ -570,6 +570,7 @@ static void ApolloTitlePresentationDetachCustom(UIView *source) {
     // system strip. Match the search field's usable header rather than the
     // physical display midpoint. Unfolded columns retain their own policy.
     UIEdgeInsets coverInsets = ApolloDuoUsesCoverContentInsets() && !splitColumn
+        && !ApolloIsAccountSheetContent(bar)
         ? ApolloDeviceChromeInsetsForView(bar) : UIEdgeInsetsZero;
     CGFloat leading = coverInsets.left;
     CGFloat trailing = -coverInsets.right;
@@ -660,6 +661,13 @@ void ApolloNavigationTitlePresentationRefresh(UINavigationBar *bar) {
         objc_setAssociatedObject(bar, &kApolloTitlePresentationOwnerKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [owner scheduleRefresh];
+}
+
+void ApolloNavigationTitlePresentationSettle(UINavigationBar *bar) {
+    ApolloTitlePresentationOwner *owner = bar ? objc_getAssociatedObject(bar, &kApolloTitlePresentationOwnerKey) : nil;
+    if (!owner.scheduled) return;
+    owner.scheduled = NO;
+    [owner refresh];
 }
 
 BOOL ApolloNavigationTitlePresentationOwnsControl(UIView *control) {
