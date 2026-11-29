@@ -172,7 +172,9 @@ NSString *ApolloRedditToken(NSString *username, ApolloRedditTokenClient client, 
             ApolloLog(@"[Token] Not minting a %@ token for u/%@: one failed in the last 60 s", clientName, user);
             return nil;
         }
-        ApolloWebSessionEntry *session = ApolloWebSessionFor(username);
+        // Either kind of stored session: the Chat poller mints for OAuth
+        // accounts from the session it keeps for Reddit's web features.
+        ApolloWebSessionEntry *session = ApolloWebSessionPollFor(username);
         if (session.cookieHeader.length == 0) return nil;
 
         // The probe marker keeps the tweak's request hooks off this request;

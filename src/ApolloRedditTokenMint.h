@@ -6,10 +6,11 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-// OAuth bearers minted from an API-key-free account's web session: a POST to
-// accounts.reddit.com/api/access_token with the session cookie and the public
-// client id of one of Reddit's own clients (Basic auth, empty secret). A live
-// session gets a signed-in token that lasts 24 hours.
+// OAuth bearers minted from an account's stored web session (an API-key-free
+// account's, or the one an OAuth account keeps for Reddit's web features such
+// as Chat): a POST to accounts.reddit.com/api/access_token with the session
+// cookie and the public client id of one of Reddit's own clients (Basic auth,
+// empty secret). A live session gets a signed-in token that lasts 24 hours.
 //
 // Tokens are kept in memory only, one per account and client, and a token
 // with under 5 minutes left counts as expired. A failed mint is remembered
