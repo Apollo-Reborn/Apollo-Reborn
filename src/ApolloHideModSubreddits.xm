@@ -4,6 +4,7 @@
 #import <objc/message.h>
 
 #import "ApolloCommon.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloFollowingSection.h"
 #import "ApolloSwiftRuntime.h"
 #import "UserDefaultConstants.h"
@@ -734,11 +735,14 @@ static void ApolloHideModDecorateCell(UIViewController *viewController, UITableV
         // loaded icons intact, including when the hidden list belongs to another account.
         // When the Moderator feed comes or goes in section 0, Apollo re-vends
         // the cells mid-slide and they keep the slide's offset, so that change
-        // is instant.
+        // is instant. So is the drawer beside the Duo's feed sidebar: Edit and
+        // Done also open and close its favorites there, in a batch update that
+        // moves these cells before this slide starts.
         if (changedSections.count) {
             ApolloHideModReloadSections(tableView, changedSections,
                                         animated && !UIAccessibilityIsReduceMotionEnabled() &&
-                                        ![changedSections containsIndex:0]);
+                                        ![changedSections containsIndex:0] &&
+                                        !ApolloDuoSplitListOmitsRailRows(tableView));
         }
     }
     %orig;
