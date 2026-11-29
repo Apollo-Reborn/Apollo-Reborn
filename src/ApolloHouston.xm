@@ -28,6 +28,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloHouston.h"
+#import "ApolloRedditTokenMint.h"
 #import "ApolloState.h"
 #import "ApolloWebJSON.h"
 #import "ApolloWebSessionStore.h"
@@ -341,103 +342,25 @@ static NSURLSession *ApolloHoustonFallbackSession(void) {
     return session;
 }
 
-static NSDictionary *ApolloHoustonJWTClaims(NSString *bearer) {
-    NSArray *parts = [bearer componentsSeparatedByString:@"."];
-    if (parts.count < 2) return nil;
-    NSString *payload = [[parts[1] stringByReplacingOccurrencesOfString:@"-" withString:@"+"]
-                         stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
-    while (payload.length % 4) payload = [payload stringByAppendingString:@"="];
-    NSData *data = [[NSData alloc] initWithBase64EncodedString:payload options:0];
-    NSDictionary *claims = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-    return [claims isKindOfClass:[NSDictionary class]] ? claims : nil;
-}
-
 // The client a JWT bearer was issued to (its `cid` or `azp` claim), for logs
 // only; never logs the token.
 static NSString *ApolloHoustonBearerClient(NSString *bearer) {
-    NSDictionary *claims = ApolloHoustonJWTClaims(bearer);
+    NSDictionary *claims = ApolloRedditJWTClaims(bearer);
     id client = claims[@"cid"] ?: claims[@"azp"];
     return [client isKindOfClass:[NSString class]] ? client : @"?";
 }
 
 // MARK: - The website token
 
-// gql-fed.reddit.com takes the desktop web client's token (client id
-// 0R-WAMhuoo-MyQ, the one token_v2 is issued to) and answers the mobile-web
-// bearer the rest of the tweak mints (ApolloWebJSONKeylessOAuthBearer, once
-// token_v2 has aged out) with Reddit's HTML block page (HTTP 403, seen in the
-// simulator 2026-11-27). So Houston mints its own: the same token service and
-// cookie, with the desktop web client's public id (Basic auth, empty secret).
-static NSString *const kApolloHoustonDesktopWebClientID = @"0R-WAMhuoo-MyQ";
-
-static NSMutableDictionary<NSString *, NSString *> *ApolloHoustonBearers(void) {
-    static NSMutableDictionary *bearers;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ bearers = [NSMutableDictionary dictionary]; });
-    return bearers;
-}
-
-static NSTimeInterval ApolloHoustonBearerExpiry(NSString *bearer) {
-    id exp = ApolloHoustonJWTClaims(bearer)[@"exp"];
-    return [exp respondsToSelector:@selector(doubleValue)] ? [exp doubleValue] : 0;
-}
-
-// The account's desktop-web bearer, minted when there's none still valid for
-// five minutes or `fresh` (after a 401). Synchronous: background queues only.
-static NSString *ApolloHoustonDesktopBearer(NSString *username, BOOL fresh) {
-    NSString *key = [username lowercaseString];
-    NSMutableDictionary *bearers = ApolloHoustonBearers();
-    @synchronized (bearers) {
-        NSString *cached = bearers[key];
-        if (fresh) {
-            [bearers removeObjectForKey:key];
-        } else if (cached && ApolloHoustonBearerExpiry(cached) > [[NSDate date] timeIntervalSince1970] + 300) {
-            return cached;
-        }
-
-        ApolloWebSessionEntry *session = ApolloWebSessionFor(username);
-        if (session.cookieHeader.length == 0) return nil;
-        NSURL *url = ApolloWebJSONProbeURL([NSURL URLWithString:@"https://accounts.reddit.com/api/access_token"]);
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-        request.HTTPMethod = @"POST";
-        NSString *basic = [[[kApolloHoustonDesktopWebClientID stringByAppendingString:@":"] dataUsingEncoding:NSUTF8StringEncoding]
-                           base64EncodedStringWithOptions:0];
-        [request setValue:[@"Basic " stringByAppendingString:basic] forHTTPHeaderField:@"Authorization"];
-        [request setValue:session.cookieHeader forHTTPHeaderField:@"Cookie"];
-        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-        [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-        [request setValue:defaultUserAgent forHTTPHeaderField:@"User-Agent"];
-        request.HTTPBody = [@"{\"scopes\":[\"*\"]}" dataUsingEncoding:NSUTF8StringEncoding];
-        request.HTTPShouldHandleCookies = NO;
-        request.timeoutInterval = 10;
-
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        __block NSData *body = nil;
-        __block NSInteger status = 0;
-        [[ApolloHoustonStepSession() dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            body = data;
-            if ([response isKindOfClass:[NSHTTPURLResponse class]]) status = ((NSHTTPURLResponse *)response).statusCode;
-            dispatch_semaphore_signal(done);
-        }] resume];
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC));
-
-        NSDictionary *json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
-        NSString *token = [json isKindOfClass:[NSDictionary class]] ? json[@"access_token"] : nil;
-        if (status != 200 || ![token isKindOfClass:[NSString class]] || token.length == 0) {
-            ApolloLog(@"[Houston] desktop-web token mint failed for u/%@ (HTTP %ld)", username, (long)status);
-            return nil;
-        }
-        // A signed-out cookie gets an anonymous token (subject "loid…"),
-        // which can't read as the account.
-        id subject = ApolloHoustonJWTClaims(token)[@"sub"];
-        if ([subject isKindOfClass:[NSString class]] && [subject hasPrefix:@"loid"]) {
-            ApolloLog(@"[Houston] desktop-web token mint for u/%@ gave an anonymous token; is the session signed out?", username);
-            return nil;
-        }
-        bearers[key] = token;
-        ApolloLog(@"[Houston] minted a desktop-web token for u/%@ (client %@)", username, ApolloHoustonBearerClient(token));
-        return token;
-    }
+// gql-fed.reddit.com takes the website client's token and answers the
+// Android app's token, which the rest of the tweak uses, with Reddit's HTML
+// block page (HTTP 403, seen in the simulator 2026-11-27), so Houston asks
+// ApolloRedditTokenMint for the website client's. A step that got a 401
+// passes the token it was sent with, which is dropped only if no other
+// request has replaced it already. Synchronous: background queues only.
+static NSString *ApolloHoustonWebBearer(NSString *username, NSString *rejected, NSTimeInterval timeout) {
+    if (rejected) ApolloRedditTokenRejected(username, ApolloRedditTokenClientWeb, rejected, NO);
+    return ApolloRedditToken(username, ApolloRedditTokenClientWeb, timeout);
 }
 
 // Sends one round's steps in parallel and returns Houston's `responses`: one
@@ -613,12 +536,15 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
         }
 
         // A step marked retry: "new-token" got a 401 last round: drop the
-        // bearer it was sent with and mint another.
+        // bearer it was sent with and get another.
         BOOL wantsNewToken = NO;
         for (NSDictionary *step in steps) {
             if ([step isKindOfClass:[NSDictionary class]] && [step[@"retry"] isEqual:@"new-token"]) wantsNewToken = YES;
         }
-        if (!bearer || wantsNewToken) bearer = ApolloHoustonDesktopBearer(username, wantsNewToken);
+        if (!bearer || wantsNewToken) {
+            NSTimeInterval mintTimeout = MAX(1, MIN(kApolloHoustonStepTimeout, deadline - CFAbsoluteTimeGetCurrent()));
+            bearer = ApolloHoustonWebBearer(username, wantsNewToken ? bearer : nil, mintTimeout);
+        }
         if (bearer.length == 0) {
             ApolloLog(@"[Houston] %@: no website token for the account; using the usual route", legacyPath);
             giveUpCode = @"no-token";
