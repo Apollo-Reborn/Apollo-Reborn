@@ -73,6 +73,7 @@
 #import "ApolloWebJSONRouteUpdates.h"
 #import "ApolloState.h"
 #import "ApolloCommon.h"
+#import "ApolloRedditTracking.h"
 #import "ApolloUserProfileCache.h"
 #import "ApolloWebSessionStore.h"
 #import "ApolloReduceRateLimiting.h"
@@ -1108,7 +1109,13 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
     completion:(void (^)(NSHTTPURLResponse *, id, NSError *))completion {
     NSUInteger routesTried = sApolloWebJSONRoutesTriedForSend;
     sApolloWebJSONRoutesTriedForSend = 0;
-    if (!completion) return %orig;
+    // Reddit Tracking: the logged-out token request (the one caller that sends a
+    // device_id, -retrieveAccessTokenForApplicationOnlyWithCompletion:, reaches
+    // this through -postPath:parameters:completion:) leaves this phone's vendor
+    // ID out unless Send Device ID is on. Every other request's parameters come
+    // back untouched (ApolloRedditTracking.h).
+    parameters = ApolloRedditTrackingTokenParameters(parameters);
+    if (!completion) return %orig(method, path, parameters, completion);
     // OAuth-only moderator endpoints (removal reasons, modactions) go to
     // oauth.reddit.com with the account's web bearer (ApolloWebJSONRewriteRequest),
     // but the transport can only use a bearer that's already on hand. The first

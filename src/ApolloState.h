@@ -30,6 +30,9 @@ extern NSString *sImgurClientId;
 extern NSString *sImageChestAPIToken;
 extern NSString *sRedirectURI;
 extern NSString *sUserAgent;
+// Reddit Tracking (ApolloRedditTracking.h). Both default NO.
+extern BOOL sSendRedditDeviceID;
+extern BOOL sKeepRedditCookies;
 extern NSString *sRandomSubredditsSource;
 extern NSString *sRandNsfwSubredditsSource;
 extern NSString *sTrendingSubredditsSource;

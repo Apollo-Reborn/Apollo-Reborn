@@ -86,6 +86,11 @@ WKWebsiteDataStore *ApolloScrapeWebViewSharedDataStore(void);
 /// already covered. Called from %ctor; safe to call repeatedly.
 void ApolloScrapeWebViewPrewarmBlocker(void);
 
+/// Mobile Safari's user agent for this device and iOS version (what the scrape
+/// web views send). Also the "Safari" choice under Settings > Apollo Reborn >
+/// Privacy > Reddit Tracking > User Agent.
+NSString *ApolloScrapeSafariUserAgent(void);
+
 #ifdef __cplusplus
 }
 #endif

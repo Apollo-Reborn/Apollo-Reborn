@@ -48,6 +48,15 @@ static NSString *const UDKeyGroupUnlockFlagsStamp = @"ApolloRebornGroupUnlockFla
 // KSCrash handlers install once per process, so flipping this takes effect on
 // the next launch (the settings row says so).
 static NSString *const UDKeyCrashCaptureEnabled = @"CrashCaptureEnabled";
+// Reddit Tracking (src/ApolloRedditTracking.h, Settings > Apollo Reborn >
+// Privacy > Reddit Tracking). Both default OFF, which is the private choice.
+// ON sends this phone's vendor ID as `device_id` when Apollo asks Reddit for a
+// logged-out token (what Apollo always did); OFF sends Reddit's documented
+// opt-out value instead.
+static NSString *const UDKeySendRedditDeviceID = @"SendRedditDeviceID";
+// ON lets Reddit requests that sign in as an account keep using the app-wide
+// cookie jar (the old behaviour); OFF keeps Reddit's visitor cookies off them.
+static NSString *const UDKeyKeepRedditCookies = @"KeepRedditCookies";
 // Report IDs (NSArray<NSNumber>) the relaunch prompt has already been shown
 // for. A "Not Now" must never re-nag on every launch of a persistently
 // crashing build; the pending report stays reachable under Settings instead.
