@@ -6520,23 +6520,48 @@ static CGFloat ApolloDuoEmptyStateCenterX(UILabel *label, CGFloat nativeX) {
 %end
 %end
 
+// Apollo's segment strips (Friends, Traffic Stats) are a UIToolbar holding a
+// UISegmentedControl, both framed against the whole view width. Fit them to
+// pane's width, keeping Apollo's vertical placement and its equal segment
+// inset on each side.
+static void ApolloDuoFitSegmentStrip(UIView *toolbar, UIView *segments, CGRect pane) {
+    if (toolbar) {
+        CGRect frame = toolbar.frame;
+        frame.origin.x = CGRectGetMinX(pane);
+        frame.size.width = CGRectGetWidth(pane);
+        if (!CGRectEqualToRect(toolbar.frame, frame)) toolbar.frame = frame;
+    }
+    if (segments) {
+        CGRect frame = segments.frame;
+        frame.size.width = MAX(0, CGRectGetWidth(pane) - 2 * CGRectGetMinX(frame));
+        if (!CGRectEqualToRect(segments.frame, frame)) segments.frame = frame;
+    }
+}
+
 // Friends uses manually positioned tables and a toolbar, rather than a native
-// table-controller header. Its original layout assumes the whole window width.
+// table-controller header. Its original layout assumes the whole window width,
+// which the split's detail column and the folded cover's rail both cut into.
 %hook _TtC6Apollo21FriendsViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIViewController *controller = (id)self;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(controller.navigationController, NO);
-    if (!state.split || controller.navigationController != state.secondary) return;
+    BOOL column = state.split && controller.navigationController == state.secondary;
+    if (!column && !ApolloDuoUsesCoverContentInsets()) return;
     UIView *view = controller.view;
     CGRect pane = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
     if (pane.size.width <= 0 || pane.size.height <= 44) return;
     Ivar toolbarIvar = class_getInstanceVariable([controller class], "segmentedControlToolbar");
     UIToolbar *toolbar = toolbarIvar ? object_getIvar(self, toolbarIvar) : nil;
-    CGRect toolbarFrame = CGRectMake(pane.origin.x, pane.origin.y, pane.size.width, 44);
-    if (toolbar && !CGRectEqualToRect(toolbar.frame, toolbarFrame)) toolbar.frame = toolbarFrame;
     Ivar segmentIvar = class_getInstanceVariable([controller class], "typeSegmentedControl");
     UISegmentedControl *segments = segmentIvar ? object_getIvar(self, segmentIvar) : nil;
+    if (!column) {
+        // Folded cover: the safe area stops short of the trailing rail.
+        ApolloDuoFitSegmentStrip(toolbar, segments, pane);
+        return;
+    }
+    CGRect toolbarFrame = CGRectMake(pane.origin.x, pane.origin.y, pane.size.width, 44);
+    if (toolbar && !CGRectEqualToRect(toolbar.frame, toolbarFrame)) toolbar.frame = toolbarFrame;
     if (segments) {
         CGRect frame = segments.frame;
         frame.size.width = MAX(0, pane.size.width - 32);
@@ -6569,6 +6594,57 @@ static CGFloat ApolloDuoEmptyStateCenterX(UILabel *label, CGFloat nativeX) {
     }
 }
 
+%end
+
+// Traffic Stats frames everything against the whole view width on every
+// layout: square charts at x 0 with titles centered above them, in two chart
+// scroll views, plus the Subs chart, the tables web view and the spinner. The
+// Duo's rail (and a split's leading column) cover part of that width.
+static BOOL ApolloDuoTrafficSpansWidth(UIView *view, CGFloat width) {
+    return fabs(CGRectGetMinX(view.frame)) < 0.5 && fabs(CGRectGetWidth(view.frame) - width) < 0.5;
+}
+
+static void ApolloDuoFitTrafficChildren(UIView *container, CGFloat fullWidth, CGFloat minX, CGFloat width) {
+    for (UIView *child in container.subviews) {
+        if ([child isKindOfClass:UILabel.class]) {
+            // Chart titles: recenter only what Apollo centered on the full width.
+            CGPoint center = child.center;
+            if (fabs(center.x - fullWidth / 2.0) >= 1.0) continue;
+            center.x = minX + width / 2.0;
+            child.center = center;
+        } else if (ApolloDuoTrafficSpansWidth(child, fullWidth)) {
+            // Charts keep Apollo's height so nothing below them moves.
+            CGRect frame = child.frame;
+            frame.origin.x = minX;
+            frame.size.width = width;
+            child.frame = frame;
+        }
+    }
+}
+
+%hook _TtC6Apollo30SubredditTrafficViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *view = ((UIViewController *)self).view;
+    CGFloat fullWidth = CGRectGetWidth(view.bounds);
+    CGRect pane = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
+    if (CGRectGetWidth(pane) <= 0 || CGRectGetWidth(pane) >= fullWidth - 0.5) return;
+    ApolloDuoFitTrafficChildren(view, fullWidth, CGRectGetMinX(pane), CGRectGetWidth(pane));
+    ApolloDuoFitSegmentStrip(ApolloObjectIvar(self, "segmentedControlToolbar"),
+                             ApolloObjectIvar(self, "trafficTypeSegmentedControl"), pane);
+    for (UIView *child in view.subviews) {
+        if (![child isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *charts = (UIScrollView *)child;
+        CGFloat width = CGRectGetWidth(charts.bounds);
+        ApolloDuoFitTrafficChildren(charts, fullWidth, 0, width);
+        // A full-width content size would let the narrower page scroll sideways.
+        CGSize size = charts.contentSize;
+        if (fabs(size.width - fullWidth) < 0.5) {
+            size.width = width;
+            charts.contentSize = size;
+        }
+    }
+}
 %end
 
 @interface ApolloDuoCommentsPage : UIViewController @end
