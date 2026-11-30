@@ -79,10 +79,16 @@ static NSString *ApolloHoustonLegacyPath(NSString *path) {
     return [infoPaths containsObject:path ?: @""] ? @"/api/info.json" : nil;
 }
 
+// RedditKit writes the header as "bearer <token>" (lowercase), so match it
+// the way ApolloWebJSONRewriteRequest does. An empty result makes
+// ApolloWebJSONWebSessionUsernameForBearer fall back to the active account.
 static NSString *ApolloHoustonBearerFromRequest(NSURLRequest *request) {
     NSString *authorization = [request valueForHTTPHeaderField:@"Authorization"];
-    if (![authorization hasPrefix:@"Bearer "]) return @"";
-    return [authorization substringFromIndex:7];
+    if (authorization.length == 0) return @"";
+    NSRange prefix = [authorization rangeOfString:@"Bearer " options:NSCaseInsensitiveSearch | NSAnchoredSearch];
+    if (prefix.location == NSNotFound) return @"";
+    return [[authorization substringFromIndex:NSMaxRange(prefix)]
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
 // The web-session account whose request Houston should answer, or nil.
