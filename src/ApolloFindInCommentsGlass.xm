@@ -291,6 +291,12 @@ static CGFloat FGCountReservedWidth(UIView *field) {
     label.frame = CGRectMake(round(right - size.width),
                              round((CGRectGetHeight(self.bounds) - size.height) / 2.0),
                              size.width, size.height);
+    // UIKit fades the field's own views as the bar scrolls away, but not the
+    // count. Follow the text, not the magnifier: at accessibility text sizes
+    // UIKit hides the magnifier whenever the field has text.
+    UIView *text = self.textInputView;
+    CGFloat alpha = text ? text.alpha : 1.0;
+    if (label.alpha != alpha) label.alpha = alpha;
 }
 
 %end
