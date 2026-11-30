@@ -376,18 +376,20 @@ static void ApolloGTZeroReturn(NSInvocation *inv) {
         return;
     }
 
-    if (_map.appendedVisible) {
-        NSMethodSignature *sig = inv.methodSignature;
-        for (NSUInteger i = 2; i < sig.numberOfArguments; i++) {
-            if ([sig getArgumentTypeAtIndex:i][0] != '@') continue;
-            __unsafe_unretained id arg = nil;
-            [inv getArgument:&arg atIndex:i];
-            if (![arg isKindOfClass:[NSIndexPath class]]) continue;
-            NSIndexPath *path = (NSIndexPath *)arg;
-            if (path.section == section && path.row >= [self nativeRowCountInSection:section vc:vc]) {
-                [self handleAppendedSlot:inv vc:vc displayPath:path];
-                return;
-            }
+    // Visibility only decides the row COUNT above. Paths at or past the native
+    // count are intercepted whether the row is shown or not: deleting the row
+    // flips appendedVisible to NO inside the update, and UIKit can still name the
+    // outgoing path (row == native count) afterwards, which Eureka has no row for.
+    NSMethodSignature *sig = inv.methodSignature;
+    for (NSUInteger i = 2; i < sig.numberOfArguments; i++) {
+        if ([sig getArgumentTypeAtIndex:i][0] != '@') continue;
+        __unsafe_unretained id arg = nil;
+        [inv getArgument:&arg atIndex:i];
+        if (![arg isKindOfClass:[NSIndexPath class]]) continue;
+        NSIndexPath *path = (NSIndexPath *)arg;
+        if (path.section == section && path.row >= [self nativeRowCountInSection:section vc:vc]) {
+            [self handleAppendedSlot:inv vc:vc displayPath:path];
+            return;
         }
     }
 
