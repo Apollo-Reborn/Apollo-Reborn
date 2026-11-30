@@ -811,7 +811,8 @@ void ApolloFindInCommentsGlassViewWillAppear(UIViewController *vc) {
         if (bar && ![bar.text isEqualToString:field.text]) bar.text = field.text;
         [bridge installNavigator];
         [bridge updateNavigator];
-    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL)) {
+    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL) && !vc.navigationItem.searchController.active) {
+        // A cancelled forward swipe leaves an empty search open: keep its navigator.
         [bridge removeNavigator];
     }
 }
