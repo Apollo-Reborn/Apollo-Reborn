@@ -27,4 +27,10 @@ void ApolloTopBarRestoreNavigationController(UINavigationController *controller)
 void ApolloTopBarRevalidateNavigationController(UINavigationController *controller);
 void ApolloTopBarRevalidateHeaderView(UIView *view);
 
+// A view of controller's page, pinned below the header, that hides and shows
+// with it. Safe to call again with the same view.
+void ApolloTopBarSetHeaderAccessory(UIViewController *controller, UIView *view);
+// Duo: match the top page's accessory to its header's minimized state.
+void ApolloTopBarSyncHeaderAccessory(UINavigationController *navigation, BOOL animated);
+
 __END_DECLS

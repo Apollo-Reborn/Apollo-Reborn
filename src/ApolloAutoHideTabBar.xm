@@ -2273,6 +2273,50 @@ static BOOL ApolloBarSwipeGestureActive(UINavigationController *nav) {
 
 %end
 
+// Friends keeps its three lists (Friends, Posts, Comments) as sibling tables
+// and hides the two that aren't selected. Apollo registers no content scroll
+// view there, so UIKit tracks the first table, the Friends list, even while
+// it's hidden, so scrolling Posts or Comments never minimizes the Left/Right
+// tab bar or the iPhone Duo's header (#1798). Point UIKit at the list that's
+// showing. The custom styles watch every table's pan and don't need this.
+static void ApolloFriendsRegisterVisibleList(UIViewController *controller) {
+    if (!ApolloSupportsNativeTabBarScrollBehavior() || !controller.isViewLoaded) return;
+    if (@available(iOS 15.0, *)) {
+        UIScrollView *visible = nil;
+        for (UIView *view in controller.view.subviews) {
+            if ([view isKindOfClass:UIScrollView.class] && !view.hidden) {
+                visible = (UIScrollView *)view;
+                break;
+            }
+        }
+        if (!visible || [controller contentScrollViewForEdge:NSDirectionalRectEdgeTop] == visible) return;
+        [controller setContentScrollView:visible
+                                 forEdge:NSDirectionalRectEdgeTop | NSDirectionalRectEdgeBottom];
+        ApolloLog(@"[AutoHideTabBarFix] Friends content scroll view -> %@ %p",
+                  NSStringFromClass(visible.class), visible);
+    }
+}
+
+%hook _TtC6Apollo21FriendsViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig(animated);
+    UIViewController *controller = (UIViewController *)self;
+    ApolloFriendsRegisterVisibleList(controller);
+    // The Friends/Posts/Comments strip sits under the header; hide it too.
+    if (ApolloSupportsNativeTabBarScrollBehavior()) {
+        ApolloTopBarSetHeaderAccessory(controller, ApolloObjectIvar(self, "segmentedControlToolbar"));
+        ApolloTopBarSyncHeaderAccessory(controller.navigationController, NO);
+    }
+}
+
+- (void)typeSegmentedControlValueChangedWithSender:(id)sender {
+    %orig(sender);
+    ApolloFriendsRegisterVisibleList((UIViewController *)self);
+}
+
+%end
+
 %hook UINavigationController
 
 - (void)setNavigationBarHidden:(BOOL)hidden {
@@ -2943,11 +2987,30 @@ static void ApolloRevealBarsForScrollToTop(UIViewController *owner) {
 
 %end
 
+// iOS 27 (private): the bar reports here as it minimizes or restores the Duo
+// header, inside UIKit's own animation. A page's header accessory follows.
+%group ApolloDuoHeaderMinimizationHooks
+%hook UINavigationController
+- (void)_navigationBarDidUpdateMinimizationTopSafeAreaOffset:(id)bar {
+    %orig(bar);
+    if (ApolloDuoUsesAdaptiveBars()) ApolloTopBarSyncHeaderAccessory(self, YES);
+}
+%end
+%end
+
 %ctor {
     %init;
     Class platterClass = NSClassFromString(@"UIKit._UITabBarPlatterView");
     if (platterClass) {
         %init(ApolloMinimizePlatterGeometry, ApolloNativeTabBarPlatter = platterClass);
+    }
+    if (ApolloDeviceIsDuo()) {
+        // Without it, a page's header accessory stays put on the Duo.
+        BOOL minimization = class_getInstanceMethod(UINavigationController.class,
+            @selector(_navigationBarDidUpdateMinimizationTopSafeAreaOffset:)) != NULL;
+        if (minimization) %init(ApolloDuoHeaderMinimizationHooks);
+        ApolloLog(@"[AutoHideTopBar] Duo header minimization hook %@",
+                  minimization ? @"installed" : @"unavailable; header accessories stay in place");
     }
     sApolloNativeHideBarsOnScrollPreferenceEnabled =
         ApolloNativeHideBarsOnScrollPreferenceEnabled();
