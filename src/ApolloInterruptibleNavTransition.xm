@@ -58,7 +58,7 @@
 // and because the context reference is weak, a context that has been freed reads as nil, so a
 // new context recycled at the same address can never be handed a finished animator.
 //
-// FOUR THINGS THE INTERRUPTIBLE PATH CHANGES, HANDLED HERE
+// FIVE THINGS THE INTERRUPTIBLE PATH CHANGES, HANDLED HERE
 // - UIKit only disables user interaction on the transitioning views for NON-interruptible
 //   animators. Left interactive, the finger that started the edge pan still delivers its
 //   delayed touch to the post cell under it, which lit up the cell's highlight for two
@@ -91,6 +91,14 @@
 //   an interactive transition's animator is built and put back before UIKit starts it, so
 //   it rides this animator: it follows the finger, reverses on cancel and finishes with the
 //   swipe. Timed transitions open no tracking scope and are left as they were.
+// - The same scope catches what the incoming page's own layout animates. Putting the page
+//   back in the window lays it out, and the animations that pass starts are left paused,
+//   with nothing to resume them. On an ordinary swipe back that caught only the page's
+//   scroll edge effect fades. After an iPhone Duo fold, unfold or inner-screen rotation had
+//   moved the feed to a new width under an open thread, the pass moved and resized all its
+//   rows, and the feed stopped updating on screen until a tab switch took it out of the
+//   window (#1784). An interactive transition inserts and lays out the incoming page without
+//   animation before the rest of the build.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -277,9 +285,19 @@ static UIViewPropertyAnimator *ApolloNavBuildAnimator(id animatorObject,
     dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:kApolloNavDimAlpha];
     dim.accessibilityIdentifier = @"ApolloNavTransitionDim";
 
+    // Inserting the incoming page lays it out. An interactive transition does that first,
+    // without animation, so nothing it animates lands in the paused tracking scope (see the
+    // header).
+    void (^insertIncoming)(void) = ^{
+        if (push) [container addSubview:toView];
+        else [container insertSubview:toView belowSubview:fromView];
+        toView.frame = push ? CGRectOffset(toRest, width, 0.0) : CGRectOffset(toRest, -parallax, 0.0);
+        if (interactive) [toView layoutIfNeeded];
+    };
+    if (interactive) [UIView performWithoutAnimation:insertIncoming];
+    else insertIncoming();
+
     if (push) {
-        [container addSubview:toView];
-        toView.frame = CGRectOffset(toRest, width, 0.0);
         fromView.frame = fromRest;
         shadow = ApolloNavMakeShadowView(toView.frame, container.traitCollection);
         shadow.accessibilityIdentifier = @"ApolloNavTransitionShadow";
@@ -287,9 +305,7 @@ static UIViewPropertyAnimator *ApolloNavBuildAnimator(id animatorObject,
         dim.alpha = 0.0;
         [container insertSubview:dim belowSubview:shadow];
     } else {
-        [container insertSubview:toView belowSubview:fromView];
         fromView.frame = fromRest;
-        toView.frame = CGRectOffset(toRest, -parallax, 0.0);
         shadow = ApolloNavMakeShadowView(fromRest, container.traitCollection);
         shadow.accessibilityIdentifier = @"ApolloNavTransitionShadow";
         [container insertSubview:shadow belowSubview:fromView];
