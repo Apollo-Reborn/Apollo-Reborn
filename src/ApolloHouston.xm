@@ -221,6 +221,18 @@ BOOL ApolloHoustonAvailable(void) {
     return sHoustonClass != Nil;
 }
 
+void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames) {
+    SEL selector = @selector(forgetFullnames:forAccount:);
+    if (!sHoustonClass || fullnames.count == 0 || ![sHoustonClass respondsToSelector:selector]) return;
+    // The same account key ApolloHoustonExecuteRun gives Houston. Done even
+    // with Use GraphQL off: the store may still hold copies from before.
+    NSString *account = [ApolloActiveWebSessionUsername() lowercaseString];
+    if (account.length == 0) return;
+    void (*send)(id, SEL, NSArray *, NSString *) = (void (*)(id, SEL, NSArray *, NSString *))objc_msgSend;
+    send(sHoustonClass, selector, fullnames, account);
+    ApolloLog(@"[Houston] forgot %@ for the active account", [fullnames componentsJoinedByString:@","]);
+}
+
 void ApolloHoustonSetEnabled(BOOL enabled) {
     sHoustonEnabled = enabled;
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:UDKeyHoustonEnabled];

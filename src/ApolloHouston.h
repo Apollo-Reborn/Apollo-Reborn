@@ -31,6 +31,13 @@ BOOL ApolloHoustonAvailable(void);
 // Applies from the next request; one already under way finishes as it began.
 void ApolloHoustonSetEnabled(BOOL enabled);
 
+// Makes Houston forget these fullnames (t3_ posts, t1_ comments, t5_
+// subreddits) for the active API-Key-Free account, so the next lookup that
+// needs one fetches it again instead of answering from Houston's store. For a
+// caller polling one thing for a change (ApolloNewVideoPost). Does nothing
+// without Houston or an active API-Key-Free account.
+void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames);
+
 // MARK: Status (since launch, for the GraphQL settings screen)
 
 // Whether Houston is taking requests right now.
