@@ -55,7 +55,7 @@ static char kActionsChromeKey;
 static char kActionsBlueDoneKey;
 static char kActionsNativeEditAccentKey;
 static char kActionsAccentSubmitKey;
-static char kActionsApprovedLayoutKey;
+static char kActionsModeratorListLayoutKey;
 static char kActionsDuoOriginalItemsKey;
 static char kActionsDuoNativeItemsKey;
 static char kActionsDuoSourceButtonKey;
@@ -199,8 +199,10 @@ static BOOL ApolloActionsUsesAccentSubmitStyle(UIBarButtonItem *item) {
         [targetClass isEqualToString:@"ApolloPollComposeViewController"];
 }
 
-static void ApolloActionsPrepareApprovedContent(UIView *content) {
-    if (!content || objc_getAssociatedObject(content, &kActionsApprovedLayoutKey)) return;
+// Bans, Mutes and Approved Submitters share one two-button view (look up a
+// user, add one), built for bars without a glass platter.
+static void ApolloActionsPrepareModeratorListContent(UIView *content) {
+    if (!content || objc_getAssociatedObject(content, &kActionsModeratorListLayoutKey)) return;
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
     for (UIView *child in content.subviews) {
         if ([child isKindOfClass:UIButton.class]) [buttons addObject:(UIButton *)child];
@@ -224,7 +226,7 @@ static void ApolloActionsPrepareApprovedContent(UIView *content) {
     frame.size = CGSizeMake(buttons.count * slotWidth, 44);
     content.frame = frame;
     content.bounds = CGRectMake(0, 0, frame.size.width, 44);
-    objc_setAssociatedObject(content, &kActionsApprovedLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(content, &kActionsModeratorListLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void ApolloActionsApplyChromeToView(UIView *view, BOOL blueDone) {
@@ -1741,7 +1743,10 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     NSMutableArray *strips = [NSMutableArray array];
     ApolloNavigationActionsControllerBox *controllerBox = objc_getAssociatedObject(self.item, &kActionsControllerKey);
     NSString *controllerClass = NSStringFromClass(controllerBox.controller.class);
-    BOOL approvedSubmitters = [controllerClass isEqualToString:@"Apollo.ModeratorApprovedSubmittersViewController"];
+    UIViewController *boxedController = controllerBox.controller;
+    BOOL moderatorUserList = [boxedController isKindOfClass:ApolloClassModeratorApprovedSubmittersViewController]
+        || [boxedController isKindOfClass:ApolloClassModeratorBannedUsersViewController]
+        || [boxedController isKindOfClass:ApolloClassModeratorMutedUsersViewController];
     BOOL blueDone = controllerBox.controller.isEditing &&
         ([controllerClass isEqualToString:@"Apollo.RedditListViewController"] ||
          [controllerClass isEqualToString:@"ApolloSettingsShortcutsViewController"]);
@@ -1792,7 +1797,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
         }
         if (image != item.image) item.image = image;
         UIView *source = ApolloNavigationActionsContentView(item);
-        if (approvedSubmitters) ApolloActionsPrepareApprovedContent(source);
+        if (moderatorUserList) ApolloActionsPrepareModeratorListContent(source);
         ApolloActionsApplyChromeToView(source, blueDone);
         ApolloNavigationActionsStrip *strip = [item.customView isKindOfClass:ApolloNavigationActionsStrip.class]
             ? (id)item.customView : nil;
