@@ -199,9 +199,12 @@ static BOOL ApolloActionsUsesAccentSubmitStyle(UIBarButtonItem *item) {
         [targetClass isEqualToString:@"ApolloPollComposeViewController"];
 }
 
-// Bans, Mutes and Approved Submitters share one two-button view (look up a
-// user, add one), built for bars without a glass platter.
-static void ApolloActionsPrepareModeratorListContent(UIView *content) {
+// Bans, Mutes, Approved Submitters and the classic Modmail inbox each build one
+// two-button view, spaced for bars without a glass platter. Give each button an
+// equal, centered slot whose icon sits 22pt from the glass edge, like a native
+// 44pt button: a plain item's platter adds 4pt a side, so it takes 36pt slots,
+// while the ••• strip adds none and keeps ••• 22pt from its right edge, so 44pt.
+static void ApolloActionsPrepareModeratorButtons(UIView *content, CGFloat slotWidth) {
     if (!content || objc_getAssociatedObject(content, &kActionsModeratorListLayoutKey)) return;
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
     for (UIView *child in content.subviews) {
@@ -213,7 +216,6 @@ static void ApolloActionsPrepareModeratorListContent(UIView *content) {
     }];
     // Apollo's compact legacy frames put the plus below its 24pt container.
     // Keep the original controls/actions, with equal centered glass slots.
-    const CGFloat slotWidth = 36.0;
     for (NSUInteger index = 0; index < buttons.count; index++) {
         UIButton *button = buttons[index];
         button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
@@ -1747,6 +1749,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     BOOL moderatorUserList = [boxedController isKindOfClass:ApolloClassModeratorApprovedSubmittersViewController]
         || [boxedController isKindOfClass:ApolloClassModeratorBannedUsersViewController]
         || [boxedController isKindOfClass:ApolloClassModeratorMutedUsersViewController];
+    BOOL classicModmail = [boxedController isKindOfClass:ApolloClassModmailInboxViewController];
     BOOL blueDone = controllerBox.controller.isEditing &&
         ([controllerClass isEqualToString:@"Apollo.RedditListViewController"] ||
          [controllerClass isEqualToString:@"ApolloSettingsShortcutsViewController"]);
@@ -1797,7 +1800,8 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
         }
         if (image != item.image) item.image = image;
         UIView *source = ApolloNavigationActionsContentView(item);
-        if (moderatorUserList) ApolloActionsPrepareModeratorListContent(source);
+        if (moderatorUserList) ApolloActionsPrepareModeratorButtons(source, 36.0);
+        else if (classicModmail) ApolloActionsPrepareModeratorButtons(source, 44.0);
         ApolloActionsApplyChromeToView(source, blueDone);
         ApolloNavigationActionsStrip *strip = [item.customView isKindOfClass:ApolloNavigationActionsStrip.class]
             ? (id)item.customView : nil;
