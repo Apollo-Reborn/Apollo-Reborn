@@ -1351,6 +1351,37 @@ static BOOL ApolloActionsInstallSystemOverflow(UINavigationItem *item, UIButton 
     return NO;
 }
 
+// Search and edit modes replace the strip, and the overflow goes with it
+// (ApolloActionsDuoNativeItems). When the mode puts the mirrored items back
+// they aren't split again, so the overflow comes back from the More button of
+// the composite they were split from.
+static void ApolloActionsRestoreSystemOverflow(UINavigationItem *item, NSArray<UIBarButtonItem *> *original) {
+    if (!ApolloDeviceIsDuo() || objc_getAssociatedObject(item, &kActionsDuoSystemOverflowKey)) return;
+    for (UIBarButtonItem *barItem in original) {
+        UIButton *more = ApolloActionsFindMore(ApolloNavigationActionsContentView(barItem));
+        if (!more) continue;
+        if (ApolloActionsInstallSystemOverflow(item, more))
+            ApolloLog(@"[NavigationActions] Restored the Duo overflow with its native items");
+        return;
+    }
+}
+
+// Search/edit modes replace the strip. Our provider belongs with a mirrored
+// strip in the live model: gone while it is replaced, back when the mode puts
+// it back, whether as a fresh conversion or the cached one republished.
+static void ApolloActionsSyncSystemOverflow(UINavigationItem *item, NSArray<UIBarButtonItem *> *items,
+                                            NSArray<UIBarButtonItem *> *original, BOOL keepWithoutMirror) {
+    BOOL hasMirror = NO;
+    for (UIBarButtonItem *candidate in items) {
+        if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) hasMirror = YES;
+    }
+    if (!hasMirror) {
+        if (!keepWithoutMirror) ApolloActionsRemoveSystemOverflow(item);
+    } else {
+        ApolloActionsRestoreSystemOverflow(item, original);
+    }
+}
+
 static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem *item,
                                                                NSArray<UIBarButtonItem *> *items) {
     items = ApolloNativeFeedSearchDuoTrailingItems(item, items);
@@ -1405,7 +1436,11 @@ static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem 
         objc_setAssociatedObject(item, &kActionsDuoOriginalItemsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return items;
     }
-    if (generated && ApolloActionsArraysIdentical(items, generated)) return items;
+    if (generated && ApolloActionsArraysIdentical(items, generated)) {
+        // Ending Find can republish the cached strip after search removed its •••.
+        ApolloActionsSyncSystemOverflow(item, items, original, NO);
+        return items;
+    }
 
     NSMutableArray<UIBarButtonItem *> *result = [NSMutableArray array];
     BOOL converted = NO;
@@ -1463,14 +1498,8 @@ static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem 
         converted = YES;
     }
     if (!converted) {
-        // Search/edit modes replace the strip. Keep our provider only while
-        // an existing mirrored strip is still represented in the live model.
-        BOOL hasMirror = NO;
-        for (UIBarButtonItem *candidate in items) {
-            if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) hasMirror = YES;
-        }
         // A paired thread empties the feed's items; its overflow only hides.
-        if (!hasMirror && !ApolloDuoSplitSuppressesFeedActions(box.controller)) ApolloActionsRemoveSystemOverflow(item);
+        ApolloActionsSyncSystemOverflow(item, items, original, ApolloDuoSplitSuppressesFeedActions(box.controller));
         return items;
     }
 
