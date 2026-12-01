@@ -51,8 +51,8 @@ static BOOL ApolloSaveAllShowNativeSuccess(NSUInteger count) {
     return YES;
 }
 
-// Defined in ApolloListEmptyState.xm: Apollo's list-failed banner for the
-// request that starts a rate limit isn't shown over the rate-limit notice.
+// Defined in ApolloListEmptyState.xm: Apollo's list-failed banner for a page
+// Reddit refused as a rate limit began isn't shown over the rate-limit notice.
 extern "C" void ApolloListFailedBannerAttached(UIView *banner);
 
 // The one hook on Holla's status view; each banner passes through as it attaches.

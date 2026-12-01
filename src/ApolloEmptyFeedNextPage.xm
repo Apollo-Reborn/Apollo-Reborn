@@ -96,8 +96,8 @@ static BOOL ApolloEmptyFeedHasNextPage(id adapter) {
 }
 
 // Defined in ApolloListEmptyState.xm: while Reddit's rate limit holds the
-// active account, a next page waits for the reset instead of being requested
-// and refused on every scroll.
+// account a list's next page would be sent as, that page waits for the reset
+// instead of being requested and refused on every scroll.
 extern "C" BOOL ApolloListNextPageWaitsForRateLimit(id tableNode);
 
 %group ApolloEmptyFeedNextPageHooks

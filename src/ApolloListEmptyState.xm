@@ -55,12 +55,14 @@
 // those requests is refused and answered with a "Loading next page failed"
 // banner: scrolling at the end of Home sent 20 refused requests and dropped 20
 // banners in half a minute (report of 2026-11-22). While Reddit holds the
-// active account a list isn't asked for its next page, a line under its last
-// row says why, and when the hold ends the list is asked again, so the page
-// loads without another scroll. Apollo's own banner for the request that
-// started the limit ("Loading next page failed", "Error loading posts") is
-// dropped as well: the rate-limit notice goes up at that same moment and says
-// more. See "Next pages wait for the rate limit" below.
+// account a list's next page would be sent as, the list isn't asked for it, a
+// line under its last row says why, and when the hold ends the list is asked
+// again, so the page loads without another scroll. Apollo's own banner
+// ("Loading next page failed", "Error loading posts") for a list page Reddit
+// refused as the limit began is dropped as well: the rate-limit notice goes up
+// at that same moment and says more. That banner is found from the page's own
+// request, not from its text or the time. See "Next pages wait for the rate
+// limit" and "The banner for a page the limit began with" below.
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -203,6 +205,23 @@ static NSTimeInterval ApolloListPlanRetry(NSArray<ApolloListLoadState *> *states
         }
     }
     return next;
+}
+
+// The account a list's next page would be sent as, lowercased; nil for nobody.
+// Apollo sends a next page on the client of the account selected at that
+// moment, and the tweak's rewrite takes the request's account from that
+// client's token, so AccountManager's live selection (`liveAccount`) names it
+// whenever it can be read. That holds for a list still showing the previous
+// account's page after a switch too. When it can't be read, the list's own
+// account stands in: the one that sent its first page (`state`, for the lists
+// tracked here; its account is nil for an API-key account). The saved
+// selection (`savedAccount`) comes last and only for a list with neither: it
+// is written after a switch has already started reloading lists, so for a
+// moment it still names the outgoing account, and that account's hold must
+// not pause the incoming account's list.
+static NSString *ApolloListNextPageAccountFor(ApolloListLoadState *state, NSString *liveAccount, NSString *savedAccount) {
+    if (liveAccount.length > 0) return liveAccount;
+    return state ? state.account : savedAccount;
 }
 
 // Defined below this block (the tests define their own): wall-clock time now,
@@ -393,20 +412,27 @@ static void ApolloListAfterWallClock(NSTimeInterval delay, dispatch_block_t bloc
     dispatch_after(dispatch_walltime(NULL, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
 
-// The lowercased username of the account active now, of either kind. Reads
-// AccountManager's live selection: on its account-change notification that has
-// already moved, while the defaults copy ApolloActiveWebSessionUsername() reads
-// is written afterwards.
-static NSString *ApolloListActiveAccount(void) {
+// AccountManager's live selection: the lowercased username of the account
+// active now, of either kind, or nil when it can't be read (or nobody is
+// signed in). On AccountManager's account-change notification it has already
+// moved, while the defaults copy ApolloActiveWebSessionUsername() reads is
+// written afterwards.
+static NSString *ApolloListLiveAccount(void) {
     NSString *username = nil;
+    if (ApolloResolveLiveActiveAccountIdentity(&username) != ApolloPersistedAccountIdentitySignedIn) return nil;
+    return username.length > 0 ? username.lowercaseString : nil;
+}
+
+// The lowercased username of the account active now, of either kind: the live
+// selection, or the saved one when that can't be read.
+static NSString *ApolloListActiveAccount(void) {
+    NSString *live = ApolloListLiveAccount();
     NSString *persisted = ApolloActiveWebSessionUsername().lowercaseString;
-    if (ApolloResolveLiveActiveAccountIdentity(&username) == ApolloPersistedAccountIdentitySignedIn && username.length > 0) {
-        if (![username.lowercaseString isEqualToString:persisted ?: @""]) {
-            ApolloLog(@"[ListEmptyState] Active account is u/%@ (the saved selection still says u/%@)", username, persisted ?: @"-");
-        }
-        return username.lowercaseString;
+    if (!live) return persisted;
+    if (![live isEqualToString:persisted ?: @""]) {
+        ApolloLog(@"[ListEmptyState] Active account is u/%@ (the saved selection still says u/%@)", live, persisted ?: @"-");
     }
-    return persisted;
+    return live;
 }
 
 #pragma mark - Next pages wait for the rate limit
@@ -443,15 +469,23 @@ static void ApolloListRemoveNextPageFooter(UITableView *table) {
     if (table.tableFooterView == label) table.tableFooterView = nil;
 }
 
-// The active account, lowercased, while Reddit is refusing it, with the seconds
-// left in `outHold`; nil when no limit is running. API-Key-Free accounts only
+// The account `table`'s next page would be sent as (ApolloListNextPageAccountFor),
+// lowercased. `table` may be nil: then there's no list to ask, only the
+// selection.
+static NSString *ApolloListNextPageAccount(UITableView *table) {
+    ApolloListLoadState *state = table ? ApolloListStateFor(ApolloListAdapterForTableView(table)) : nil;
+    return ApolloListNextPageAccountFor(state, ApolloListLiveAccount(), ApolloActiveWebSessionUsername().lowercaseString);
+}
+
+// That account while Reddit is refusing it, with the seconds left in
+// `outHold`; nil when no limit is running on it. API-Key-Free accounts only
 // (the primary web-session index, as in ApolloReduceRateLimitingActive): an
 // API-key account's lists ride its key, and a limit on the web session it
 // keeps for Chat and polls says nothing about them. The index is only read
-// once a hold is found, so the usual answer costs a cached username and one
+// once a hold is found, so the usual answer costs the selection and one
 // lookup.
-static NSString *ApolloListRateLimitedActiveAccount(NSTimeInterval *outHold) {
-    NSString *account = ApolloActiveWebSessionUsername().lowercaseString;
+static NSString *ApolloListNextPageHeldAccount(UITableView *table, NSTimeInterval *outHold) {
+    NSString *account = ApolloListNextPageAccount(table);
     NSTimeInterval hold = account.length > 0 ? ApolloWebJSONOptionalReadBackoff(account) : 0;
     if (hold <= 0 || ![ApolloWebSessionUsernames() containsObject:account]) return nil;
     if (outHold) *outHold = hold;
@@ -511,13 +545,13 @@ static void ApolloListReleaseNextPage(UITableView *table, BOOL askAgain) {
         UITableView *strongTable = weakTable;
         if (!strongTable || objc_getAssociatedObject(strongTable, &kApolloListNextPageAccountKey)) return;
         NSTimeInterval hold = 0;
-        NSString *held = ApolloListRateLimitedActiveAccount(&hold);
+        NSString *held = ApolloListNextPageHeldAccount(strongTable, &hold);
         if (held && [held isEqualToString:account]) ApolloListHoldNextPage(strongTable, held, hold);
     });
 }
 
-// Whether `tableNode`'s next page waits for Reddit's limit on the active
-// account. Called from -[ListAdapter shouldBatchFetchForTableNode:]
+// Whether `tableNode`'s next page waits for Reddit's limit on the account it
+// would be sent as. Called from -[ListAdapter shouldBatchFetchForTableNode:]
 // (ApolloEmptyFeedNextPage.xm) once Apollo has decided to fetch; YES turns that
 // into "not now". ASDK asks on every scroll near the end of a list. Main
 // thread.
@@ -525,9 +559,10 @@ extern "C" BOOL ApolloListNextPageWaitsForRateLimit(id tableNode) {
     if (![NSThread isMainThread]) return NO;
     UITableView *table = [tableNode respondsToSelector:@selector(view)] ? ((id (*)(id, SEL))objc_msgSend)(tableNode, @selector(view)) : nil;
     if (![table isKindOfClass:UITableView.class]) table = nil;
-    // The next page is the active account's request.
+    // Judged by the account this list's request goes out as, not by whichever
+    // account the saved selection names (see ApolloListNextPageAccountFor).
     NSTimeInterval hold = 0;
-    NSString *account = ApolloListRateLimitedActiveAccount(&hold);
+    NSString *account = ApolloListNextPageHeldAccount(table, &hold);
     if (!account) {
         // The pass below usually gets here first; a scroll in the seconds
         // between the reset and that pass ends the wait just the same.
@@ -543,15 +578,16 @@ extern "C" BOOL ApolloListNextPageWaitsForRateLimit(id tableNode) {
 // Part of each pass (ApolloListRetryRateLimitedLists): a table whose account's
 // hold has ended is asked for its next page again once the app is active, one
 // whose hold still runs waits for the next pass, and after an account switch
-// the wait just ends (Apollo reloads its lists for the new account).
+// the wait just ends (Apollo reloads its lists for the new account). Each
+// table is judged by the account its next page would go out as now, the same
+// answer the gate above gives, so the two can't disagree about a list.
 static void ApolloListReleaseHeldNextPages(void) {
     if (sListNextPageTables.count == 0) return;
-    NSString *activeAccount = ApolloListActiveAccount();
     BOOL appActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     NSTimeInterval next = -1;
     for (UITableView *table in sListNextPageTables.allObjects) {
         NSString *account = objc_getAssociatedObject(table, &kApolloListNextPageAccountKey);
-        BOOL sameAccount = account.length > 0 && [account isEqualToString:activeAccount ?: @""];
+        BOOL sameAccount = account.length > 0 && [account isEqualToString:ApolloListNextPageAccount(table) ?: @""];
         NSTimeInterval hold = sameAccount ? ApolloWebJSONOptionalReadBackoff(account) : 0;
         if (hold > 0) {
             NSTimeInterval due = hold + kApolloListRateLimitRetryMargin;
@@ -724,6 +760,85 @@ static void ApolloListRegisterController(UIViewController *controller) {
     [sListControllers addObject:controller];
 }
 
+#pragma mark - The banner for a page the limit began with
+
+// One listing request, of any list: what it takes, when it finishes, to tell
+// whether Reddit refused it as a rate limit began
+// (ApolloWebJSONTaskHitRateLimitStart).
+@interface ApolloListPageRequest : NSObject
+// Weak: the networking stack keeps a task alive through its completion, and
+// nothing here should keep one alive past it.
+@property (nonatomic, weak) NSURLSessionTask *task;
+// Wall-clock time the request was made.
+@property (nonatomic) NSTimeInterval sentAt;
+// Once it has finished as one of those refusals: the account, lowercased.
+@property (nonatomic, copy) NSString *account;
+@end
+
+@implementation ApolloListPageRequest
+@end
+
+// Pages Reddit refused as a rate limit began, each from the moment Apollo's
+// completion for it starts until the main queue has run what that completion
+// queued. Apollo's "failed" banner for such a page attaches inside that span:
+// its handler (0x1005b4860 for a next page, 0x1005b00b4 for a first one) calls
+// Holla's show (0x100518214) from the completion, which queues the banner on
+// the main queue (DispatchQueue.main.async), and that block (0x10051847c) adds
+// the status view before it returns. Main thread only.
+static NSMutableArray<ApolloListPageRequest *> *sListRateLimitBannersDue;
+
+// Called on main as a listing's completion is about to run. YES when the page
+// failed as one of the refusals a rate limit began with; Apollo's banner for
+// it is then due until ApolloListRateLimitBannerPassed.
+static BOOL ApolloListExpectRateLimitBanner(ApolloListPageRequest *request, NSArray *items, NSError *error) {
+    if (items && !error) return NO;
+    NSString *account = nil;
+    if (!ApolloWebJSONTaskHitRateLimitStart(request.task, request.sentAt, &account)) return NO;
+    request.account = account;
+    if (!sListRateLimitBannersDue) sListRateLimitBannersDue = [NSMutableArray array];
+    [sListRateLimitBannersDue addObject:request];
+    return YES;
+}
+
+// Called once that completion has returned. A block queued now runs after
+// everything the completion queued, the banner included, so the page stops
+// being due exactly then, whether or not Apollo raised a banner for it (it
+// raises none for some errors, or while Holla shows a status indefinitely).
+static void ApolloListRateLimitBannerPassed(ApolloListPageRequest *request) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [sListRateLimitBannersDue removeObjectIdenticalTo:request];
+    });
+}
+
+// Apollo's drop-down banner (Holla) as it attaches, from the one hook on its
+// status view (-[HollaStatusView didMoveToSuperview], ApolloSaveAllMedia.xm).
+// When Reddit refuses a list's page as a rate limit begins, Apollo answers the
+// failure with "Loading next page failed" or "Error loading posts" just as the
+// rate-limit notice goes up, over the same spot. The list already says why on
+// the page (the line under the last row, the first page's message above), so
+// that one banner says nothing new and isn't shown.
+//
+// Only that one, and it's found by its request: a banner is dropped when it
+// attaches while a refused page is due one (above), and each such page drops
+// one banner. Its text and the time alone would also match a list that failed
+// for some other reason in the same moment. So a page that fails any other way
+// keeps its banner, and so does one asked for while the limit already runs (a
+// pull to refresh, the "load page" row with Infinite Scrolling off): that
+// banner answers something the user did. Holla attaches a new status view per
+// banner with its text already set, and runs the banner's usual life on the
+// hidden one. Main thread.
+extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
+    if (sListRateLimitBannersDue.count == 0 || !banner.superview) return;
+    UILabel *label = ApolloObjectIvar(banner, "textLabel");
+    NSString *text = [label isKindOfClass:UILabel.class] ? label.text : nil;
+    if (![text isEqualToString:@"Loading next page failed"] && ![text isEqualToString:@"Error loading posts"]) return;
+    ApolloListPageRequest *request = sListRateLimitBannersDue.firstObject;
+    [sListRateLimitBannersDue removeObjectAtIndex:0];
+    banner.hidden = YES;
+    ApolloLog(@"[ListEmptyState] Reddit refused this page as its rate limit on u/%@ began (asked for %.1fs ago); Apollo's \"%@\" banner not shown",
+              request.account, ApolloListWallClockNow() - request.sentAt, text);
+}
+
 @interface ApolloCommentsListController : UIViewController
 @end
 
@@ -763,13 +878,29 @@ static void ApolloListRegisterController(UIViewController *controller) {
 %hook RDKClient
 
 - (id)listingTaskWithPath:(NSString *)path parameters:(id)parameters pagination:(RDKPagination *)pagination completion:(ApolloListPageCompletion)completion {
+    if (!completion) return %orig;
+    // Every listing: its task, to tell when it finishes whether Reddit refused
+    // it as a rate limit began (the banner section above).
+    ApolloListPageRequest *request = [ApolloListPageRequest new];
+    request.sentAt = ApolloListWallClockNow();
     // First pages start on main (load, refresh, sort); later pages can start
     // on ASDK's batch-fetch queue and only ever append.
-    if (!completion || ![NSThread isMainThread] || !pagination || pagination.after.length > 0) return %orig;
     ApolloListSlot slot;
     UIViewController *controller = nil;
-    id adapter = ApolloListAdapterForPagination(pagination, &slot, &controller);
-    if (!adapter) return %orig;
+    id adapter = [NSThread isMainThread] && pagination && pagination.after.length == 0
+        ? ApolloListAdapterForPagination(pagination, &slot, &controller) : nil;
+    if (!adapter) {
+        // A later page, or a list with no empty state here: Apollo's
+        // completion as it is, with only the banner bookkeeping around it.
+        ApolloListPageCompletion passed = ^(NSArray *items, RDKPagination *nextPagination, NSError *error) {
+            BOOL bannerDue = [NSThread isMainThread] && ApolloListExpectRateLimitBanner(request, items, error);
+            completion(items, nextPagination, error);
+            if (bannerDue) ApolloListRateLimitBannerPassed(request);
+        };
+        id task = %orig(path, parameters, pagination, passed);
+        if ([task isKindOfClass:NSURLSessionTask.class]) request.task = task;
+        return task;
+    }
     ApolloListKind kind = slot.kind;
 
     ApolloListLoadState *state = [ApolloListLoadState new];
@@ -835,11 +966,15 @@ static void ApolloListRegisterController(UIViewController *controller) {
         UIViewController *strongController = weakController;
         NSString *failedPick = items.count == 0 ? randomPick : nil;
         if (failedPick.length > 0) ApolloListNameFailedRandomPick(strongController, failedPick);
+        BOOL bannerDue = ApolloListExpectRateLimitBanner(request, items, error);
         completion(items, nextPagination, error);
+        if (bannerDue) ApolloListRateLimitBannerPassed(request);
         if (failedPick.length > 0) ApolloListTitleFailedRandomPick(strongController, failedPick);
         ApolloListFinishFirstPage(strongAdapter, path, outcome, error);
     };
-    return %orig(path, parameters, pagination, wrapped);
+    id task = %orig(path, parameters, pagination, wrapped);
+    if ([task isKindOfClass:NSURLSessionTask.class]) request.task = task;
+    return task;
 }
 
 %end
@@ -873,35 +1008,6 @@ static void ApolloListRegisterController(UIViewController *controller) {
 %end
 
 %end
-
-// How long after a limit starts Apollo's list-failed banner belongs to the
-// request that started it (the refusal, Apollo's completion and its banner are
-// one hop of the main queue apart; this allows for a busy one).
-static NSTimeInterval const kApolloListFailedBannerWindow = 5.0;
-
-// Apollo's drop-down banner (Holla) as it attaches, from the one hook on its
-// status view (-[HollaStatusView didMoveToSuperview], ApolloSaveAllMedia.xm).
-// The request that starts a limit is usually a list's page, and Apollo answers
-// its failure with "Loading next page failed" or "Error loading posts" just as
-// the rate-limit notice goes up, over the same spot. Both lists already say
-// why on the page (the line under the last row, the first page's message
-// above), so that one banner says nothing new and isn't shown. Only that one:
-// minutes into a limit the same banner is the answer to something the user
-// did (a pull to refresh, the "load page" row with Infinite Scrolling off),
-// and stays. Holla attaches a new status view per banner with its text
-// already set, and runs the banner's usual life on the hidden one; later
-// banners are untouched. Main thread.
-extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
-    if (!banner.superview) return;
-    UILabel *label = ApolloObjectIvar(banner, "textLabel");
-    NSString *text = [label isKindOfClass:UILabel.class] ? label.text : nil;
-    if (![text isEqualToString:@"Loading next page failed"] && ![text isEqualToString:@"Error loading posts"]) return;
-    NSString *account = ApolloListRateLimitedActiveAccount(NULL);
-    NSTimeInterval age = account ? ApolloWebJSONRateLimitAge(account) : -1;
-    if (age < 0 || age > kApolloListFailedBannerWindow) return;
-    banner.hidden = YES;
-    ApolloLog(@"[ListEmptyState] Reddit's rate limit on u/%@ started %.1fs ago; Apollo's \"%@\" banner not shown", account, age, text);
-}
 
 // `refreshName` is the list's pull to refresh action; a binary without it
 // keeps the empty states, just not the reload after a rate limit.

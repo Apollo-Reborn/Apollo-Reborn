@@ -1300,17 +1300,30 @@ NSTimeInterval ApolloWebJSONOptionalReadBackoff(NSString *username) {
     return MAX(0.0, until - [[NSDate date] timeIntervalSince1970]);
 }
 
-NSTimeInterval ApolloWebJSONRateLimitAge(NSString *username) {
-    if (!sWebJSONEnabled) return -1;
-    NSString *key = username.lowercaseString;
-    if (key.length == 0) return -1;
+BOOL ApolloWebJSONTaskHitRateLimitStart(NSURLSessionTask *task, NSTimeInterval sentAt, NSString **outUsername) {
+    if (outUsername) *outUsername = nil;
+    if (!sWebJSONEnabled || !task) return NO;
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)task.response;
+    if (![http isKindOfClass:[NSHTTPURLResponse class]] || http.statusCode != 429) return NO;
+    // The request as sent and the account it was sent as, read the way
+    // ApolloWebJSONNoteResponse reads them to start the hold. A bearer route's
+    // 429 isn't the cookie session's and starts no hold there either.
+    NSURLRequest *sent = task.originalRequest ?: task.currentRequest;
+    NSInteger route = ApolloWebJSONRouteFromURL(sent.URL);
+    if (route >= 0 && ApolloWebJSONRouteGetAuth((ApolloWebJSONRoute)route) == ApolloWebJSONRouteAuthBearer) return NO;
+    if ([sent valueForHTTPHeaderField:@"Cookie"].length == 0) return NO;
+    NSString *key = ApolloWebJSONAccountFromURL(sent.URL).lowercaseString;
+    if (key.length == 0) return NO;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSTimeInterval until, since;
     @synchronized (ApolloWebJSONExpiryLock()) {
         until = sRateLimitedUntilByUser[key].doubleValue;
         since = sRateLimitedSinceByUser[key].doubleValue;
     }
-    return (until > now && since > 0) ? MAX(0.0, now - since) : -1;
+    // Held now, by a hold that began after this request went out.
+    if (until <= now || since <= 0 || since < sentAt) return NO;
+    if (outUsername) *outUsername = key;
+    return YES;
 }
 
 #if APOLLO_SIM_BUILD

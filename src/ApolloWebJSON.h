@@ -360,11 +360,17 @@ void ApolloWebJSONSimSetRateLimit(NSString *username, NSTimeInterval seconds);
 // thread.
 NSTimeInterval ApolloWebJSONOptionalReadBackoff(NSString *username);
 
-// Seconds since Reddit's current rate limit of `username`'s web session began
-// (the refusal that started the hold above; later refusals only move its end),
-// or -1 when it isn't limited. Lets a caller tell the moment a limit starts,
-// when its notice goes up, from the minutes that follow.
-NSTimeInterval ApolloWebJSONRateLimitAge(NSString *username);
+// Whether a finished task is one of the requests Reddit refused as a rate limit
+// began: its own response is an HTTP 429 to a request sent on an API-Key-Free
+// account's cookie (the rewrite's account marker), and the hold that account
+// is under now (above) began at or after `sentAt` (epoch seconds, when the
+// caller created the task). So the request was already on its way when Reddit
+// started refusing: the one whose 429 started the hold, or one sent alongside
+// it and refused with it. NO for a request sent during a hold (its 429 answers
+// something asked while limited), for a failure of any other kind, and for an
+// API-key account's requests. `outUsername` receives the account, lowercased.
+// Any thread.
+BOOL ApolloWebJSONTaskHitRateLimitStart(NSURLSessionTask *task, NSTimeInterval sentAt, NSString **outUsername);
 
 // Duplicate account reads for API-Key-Free accounts. Apollo asks for the same
 // account data twice in quick succession (at launch its account refresh repeats
