@@ -3299,6 +3299,13 @@ static BOOL ApolloHLApplyStickyCountToTable(UIViewController *vc, NSString *subr
     // fallback's assumed 2 — or when the feed keeps a sticky row visible, which
     // the all-collapsed fallback never accounts for.
     BOOL needsReload = (prev != nil) || stickyN.integerValue != 2 || ownedMask.unsignedIntegerValue != 0;
+    // Nothing measured yet (a cold feed's first layout): its rows measure under
+    // the count as they arrive, so there is nothing to redo.
+    UITableView *tableView = ApolloHLFindTableView(vc);
+    if (needsReload && (tableView.numberOfSections == 0 || [tableView numberOfRowsInSection:0] == 0)) {
+        ApolloLog(@"[Highlights] r/%@ sticky count N=%@ (was %@) published before any rows", subreddit, stickyN, prev ?: @"unknown");
+        return NO;
+    }
     if (needsReload && (sApolloHLFeedReloadFollows || !ApolloHLFeedRowsBelongTo(vc, subreddit))) {
         // Published: whichever reload comes next (the caller's, or the new listing
         // replacing the previous feed's rows) measures under it.
