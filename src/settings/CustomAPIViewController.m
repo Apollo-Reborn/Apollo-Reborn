@@ -3311,29 +3311,28 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     ApolloSettingsRow *showHiddenPosts =
         [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPosts"
                                      title:@"Show Hidden Posts"
-                                      isOn:^BOOL { return sShowHiddenPostsInSubreddits; }
+                                      isOn:^BOOL { return ApolloShowHiddenShowsInSubreddits(); }
                                   onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsInSubreddits = sender.isOn;
+                                      ApolloShowHiddenSetShowsInSubreddits(sender.isOn);
                                       [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                                                               forKey:UDKeyShowHiddenPostsInSubreddits];
                                   }];
     ApolloSettingsRow *rememberPerSubreddit =
         [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPostsRemember"
                                      title:@"Remember Per Subreddit"
-                                      isOn:^BOOL { return sShowHiddenPostsRememberPerSubreddit; }
+                                      isOn:^BOOL { return ApolloShowHiddenRemembersChoices(); }
                                   onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsRememberPerSubreddit = sender.isOn;
                                       [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                                                               forKey:UDKeyShowHiddenPostsRememberPerSubreddit];
-                                      if (sender.isOn) ApolloShowHiddenSaveSessionChoices([NSUserDefaults standardUserDefaults]);
-                                      [weakSelf visibilityDidChange];
+                                      ApolloShowHiddenSetRemembersChoices(sender.isOn, [NSUserDefaults standardUserDefaults]);
                                   }];
     ApolloSettingsRow *resetChoices =
         [ApolloSettingsRow buttonRowWithID:@"sub.showHiddenPostsReset"
                                      title:@"Reset Subreddit Choices"
                                     action:^{ [weakSelf promptResetShowHiddenChoices]; }];
     resetChoices.visible = ^BOOL {
-        return ApolloShowHiddenSavedChoiceCount([NSUserDefaults standardUserDefaults]) > 0;
+        // Also this launch's choices: they win over the setting until Apollo quits.
+        return ApolloShowHiddenHasChoices([NSUserDefaults standardUserDefaults]);
     };
 
     return [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"

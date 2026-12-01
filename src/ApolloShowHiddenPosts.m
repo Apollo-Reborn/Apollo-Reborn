@@ -39,8 +39,19 @@ NSDictionary *ApolloShowHiddenListingParameters(NSDictionary *parameters) {
     return result;
 }
 
-// This launch's choices. Listings start on background queues, so every access
-// to it, and every read-modify-write of the saved choices, holds the lock.
+// The two settings and this launch's choices. Later pages are requested on
+// Texture's batch-fetch queue while Settings and the ••• menu write on main, so
+// all of it, and every change to the saved choices, goes through one lock.
+static BOOL sShowInSubreddits;
+static BOOL sRememberChoices;
+
+static id ApolloShowHiddenLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
+}
+
 static NSMutableDictionary<NSString *, NSNumber *> *ApolloShowHiddenSessionChoices(void) {
     static NSMutableDictionary *choices;
     static dispatch_once_t once;
@@ -49,56 +60,87 @@ static NSMutableDictionary<NSString *, NSNumber *> *ApolloShowHiddenSessionChoic
 }
 
 static NSDictionary<NSString *, NSNumber *> *ApolloShowHiddenSavedChoices(NSUserDefaults *defaults) {
-    NSDictionary *saved = [defaults dictionaryForKey:UDKeyShowHiddenPostsSubredditChoices];
-    return [saved isKindOfClass:[NSDictionary class]] ? saved : @{};
+    return [defaults dictionaryForKey:UDKeyShowHiddenPostsSubredditChoices] ?: @{};
 }
 
-NSNumber *ApolloShowHiddenChoiceForSubreddit(NSString *subreddit, BOOL useSaved, NSUserDefaults *defaults) {
-    if (subreddit.length == 0) return nil;
-    NSString *key = subreddit.lowercaseString;
-    NSMutableDictionary *session = ApolloShowHiddenSessionChoices();
-    @synchronized (session) {
-        NSNumber *choice = session[key];
-        if (choice) return choice;
-    }
-    if (!useSaved) return nil;
-    id saved = ApolloShowHiddenSavedChoices(defaults)[key];
-    return [saved isKindOfClass:[NSNumber class]] ? saved : nil;
-}
-
-// Caller holds the session lock.
+// Caller holds the lock.
 static void ApolloShowHiddenSaveChoices(NSDictionary<NSString *, NSNumber *> *choices, NSUserDefaults *defaults) {
     NSMutableDictionary *saved = [ApolloShowHiddenSavedChoices(defaults) mutableCopy];
     [saved addEntriesFromDictionary:choices];
     [defaults setObject:saved forKey:UDKeyShowHiddenPostsSubredditChoices];
 }
 
-void ApolloShowHiddenSetChoiceForSubreddit(NSString *subreddit, BOOL show, BOOL remember, NSUserDefaults *defaults) {
+// Caller holds the lock.
+static NSNumber *ApolloShowHiddenLockedChoice(NSString *key, NSUserDefaults *defaults) {
+    NSNumber *choice = ApolloShowHiddenSessionChoices()[key];
+    if (choice || !sRememberChoices) return choice;
+    id saved = ApolloShowHiddenSavedChoices(defaults)[key];
+    return [saved isKindOfClass:[NSNumber class]] ? saved : nil;
+}
+
+BOOL ApolloShowHiddenShowsInSubreddits(void) {
+    @synchronized (ApolloShowHiddenLock()) {
+        return sShowInSubreddits;
+    }
+}
+
+void ApolloShowHiddenSetShowsInSubreddits(BOOL show) {
+    @synchronized (ApolloShowHiddenLock()) {
+        sShowInSubreddits = show;
+    }
+}
+
+BOOL ApolloShowHiddenRemembersChoices(void) {
+    @synchronized (ApolloShowHiddenLock()) {
+        return sRememberChoices;
+    }
+}
+
+void ApolloShowHiddenSetRemembersChoices(BOOL remember, NSUserDefaults *defaults) {
+    NSMutableDictionary *session = ApolloShowHiddenSessionChoices();
+    @synchronized (ApolloShowHiddenLock()) {
+        sRememberChoices = remember;
+        if (remember && session.count > 0) ApolloShowHiddenSaveChoices(session, defaults);
+    }
+}
+
+BOOL ApolloShowHiddenEnabledForSubreddit(NSString *subreddit, NSUserDefaults *defaults) {
+    if (subreddit.length == 0) return NO;
+    @synchronized (ApolloShowHiddenLock()) {
+        NSNumber *choice = ApolloShowHiddenLockedChoice(subreddit.lowercaseString, defaults);
+        return choice ? choice.boolValue : sShowInSubreddits;
+    }
+}
+
+NSNumber *ApolloShowHiddenChoiceForSubreddit(NSString *subreddit, NSUserDefaults *defaults) {
+    if (subreddit.length == 0) return nil;
+    @synchronized (ApolloShowHiddenLock()) {
+        return ApolloShowHiddenLockedChoice(subreddit.lowercaseString, defaults);
+    }
+}
+
+void ApolloShowHiddenSetChoiceForSubreddit(NSString *subreddit, BOOL show, NSUserDefaults *defaults) {
     if (subreddit.length == 0) return;
     NSString *key = subreddit.lowercaseString;
     NSMutableDictionary *session = ApolloShowHiddenSessionChoices();
-    @synchronized (session) {
+    @synchronized (ApolloShowHiddenLock()) {
         session[key] = @(show);
         // Without remember, a saved choice is left as it is: it doesn't apply
         // while remembering is off, and comes back if it's turned on again.
-        if (remember) ApolloShowHiddenSaveChoices(@{ key: @(show) }, defaults);
+        if (sRememberChoices) ApolloShowHiddenSaveChoices(@{ key: @(show) }, defaults);
     }
 }
 
-void ApolloShowHiddenSaveSessionChoices(NSUserDefaults *defaults) {
+BOOL ApolloShowHiddenHasChoices(NSUserDefaults *defaults) {
     NSMutableDictionary *session = ApolloShowHiddenSessionChoices();
-    @synchronized (session) {
-        if (session.count > 0) ApolloShowHiddenSaveChoices(session, defaults);
+    @synchronized (ApolloShowHiddenLock()) {
+        return session.count > 0 || ApolloShowHiddenSavedChoices(defaults).count > 0;
     }
-}
-
-NSUInteger ApolloShowHiddenSavedChoiceCount(NSUserDefaults *defaults) {
-    return ApolloShowHiddenSavedChoices(defaults).count;
 }
 
 void ApolloShowHiddenClearChoices(NSUserDefaults *defaults) {
     NSMutableDictionary *session = ApolloShowHiddenSessionChoices();
-    @synchronized (session) {
+    @synchronized (ApolloShowHiddenLock()) {
         [session removeAllObjects];
         [defaults removeObjectForKey:UDKeyShowHiddenPostsSubredditChoices];
     }

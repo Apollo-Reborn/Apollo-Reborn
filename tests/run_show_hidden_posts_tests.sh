@@ -9,10 +9,11 @@ test_binary="$test_build_dir/show_hidden_posts_tests"
 trap 'rm -f -- "$test_binary"; rmdir -- "$test_build_dir"' EXIT HUP INT TERM
 
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
+    -fsanitize=thread \
     -framework Foundation \
     -I "$test_repo_root/src" \
     "$test_repo_root/src/ApolloShowHiddenPosts.m" \
     "$test_repo_root/tests/show_hidden_posts_tests.m" \
     -o "$test_binary"
 
-"$test_binary"
+TSAN_OPTIONS=halt_on_error=1 "$test_binary"

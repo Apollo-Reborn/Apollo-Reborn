@@ -40,6 +40,7 @@
 #import "Version.h"
 #import "UserDefaultConstants.h"
 #import "ApolloPostFilterStore.h"
+#import "ApolloShowHiddenPosts.h"
 #import "Defaults.h"
 #import "ApolloMarkdownToolbarGif.h"
 #import "ApolloWebAuthViewController.h"
@@ -4803,8 +4804,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sPerAccountFavoritesEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPerAccountFavoritesEnabled];
     sSortFavoritesAlphabetically = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySortFavoritesAlphabetically];
     sConfirmFavoriteToggle = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyConfirmFavoriteToggle];
-    sShowHiddenPostsInSubreddits = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsInSubreddits];
-    sShowHiddenPostsRememberPerSubreddit = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsRememberPerSubreddit];
+    ApolloShowHiddenSetShowsInSubreddits([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsInSubreddits]);
+    ApolloShowHiddenSetRemembersChoices([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsRememberPerSubreddit],
+                                        [NSUserDefaults standardUserDefaults]);
     sHideSubredditListDescriptions = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideSubredditListDescriptions];
     sHideMultiredditDescriptions = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideMultiredditDescriptions];
     sEnableFlairColors = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyEnableFlairColors];
