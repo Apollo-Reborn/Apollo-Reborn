@@ -123,7 +123,10 @@ static NSString *ApolloHoustonAccountForRequest(NSURLRequest *request, BOOL log)
     // request isn't attributed to a web session and keeps its OAuth route.
     NSString *bearer = ApolloHoustonBearerFromRequest(request);
     NSString *username = ApolloWebJSONWebSessionUsernameForBearer(bearer);
-    if (username.length == 0) {
+    // A request with no bearer comes back as the active account whatever its
+    // kind, so check for an API-Key-Free session the way ApolloWebJSONRewriteRequest
+    // does. ApolloWebSessionFor hides the Chat-only session of an API-key account.
+    if (username.length == 0 || ApolloWebSessionFor(username) == nil) {
         if (log) {
             ApolloLog(@"[Houston] not claiming %@ %@: not a web-session account's request (bearer %@)", request.URL.host,
                       request.URL.path, bearer.length ? (ApolloWebJSONBearerIsSynthetic(bearer) ? @"synthetic" : @"OAuth") : @"none");
@@ -226,8 +229,11 @@ void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames) {
     if (!sHoustonClass || fullnames.count == 0 || ![sHoustonClass respondsToSelector:selector]) return;
     // The same account key ApolloHoustonExecuteRun gives Houston. Done even
     // with Use GraphQL off: the store may still hold copies from before.
-    NSString *account = [ApolloActiveWebSessionUsername() lowercaseString];
-    if (account.length == 0) return;
+    // Only an API-Key-Free account has Houston answering for it.
+    // ApolloActiveWebSessionUsername alone is the active account of any kind.
+    NSString *username = ApolloActiveWebSessionUsername();
+    if (username.length == 0 || ApolloWebSessionFor(username) == nil) return;
+    NSString *account = [username lowercaseString];
     void (*send)(id, SEL, NSArray *, NSString *) = (void (*)(id, SEL, NSArray *, NSString *))objc_msgSend;
     send(sHoustonClass, selector, fullnames, account);
     ApolloLog(@"[Houston] forgot %@ for the active account", [fullnames componentsJoinedByString:@","]);
