@@ -1,13 +1,15 @@
 // ApolloHouston.xm
 //
-// Houston trial (see ApolloHouston.h): API-Key-Free accounts' GET
-// /api/info.json answered from Reddit's GraphQL API.
+// Houston trial (see ApolloHouston.h): API-Key-Free accounts' reads answered
+// from Reddit's GraphQL API: /api/info.json, a subreddit's listing and
+// details, r/popular, a thread and its "load more" (ApolloHoustonEndpoint).
 //
 // How a request flows:
 //   1. The __NSCFLocalSessionTask resume hook (Tweak.xm) asks
-//      ApolloHoustonClaimRequest first. For a cookie account's /api/info
-//      lookup by fullname it sends the request on unchanged (no cookie
-//      rewrite).
+//      ApolloHoustonClaimRequest first. For a cookie account's request to one
+//      of those endpoints it sends the request on unchanged (no cookie
+//      rewrite); a "load more" POST gets its form attached, since a URL
+//      protocol is handed a request without its body.
 //   2. ApolloHoustonProtocol, added to every NSURLSession as it's created,
 //      takes the same requests (ApolloHoustonAccountForRequest). It joins a
 //      run already under way for the same request, or for a lookup holding
@@ -52,6 +54,11 @@ static const NSTimeInterval kApolloHoustonMaxBudget = 15;
 // After a `rate-limited` decline, every request takes the usual route for
 // this long.
 static const NSTimeInterval kApolloHoustonRateLimitPause = 120;
+// A POST's form as the resume hook saw it (NSData), carried on the request
+// for ApolloHoustonProtocol.
+static NSString *const kApolloHoustonFormBodyKey = @"ApolloHoustonFormBody";
+// No form Houston reads is anywhere near this; a larger body isn't a form.
+static const NSUInteger kApolloHoustonMaxFormBytes = 64 * 1024;
 
 // The Swift class (@objc(Houston)) from modules/Houston. Resolved once in
 // %ctor; if it's missing, nothing here is installed.
@@ -60,6 +67,9 @@ static volatile double sHoustonPausedUntil = 0;
 // Set for the rest of the launch after a `stale-hash` decline: Reddit no
 // longer knows the persisted query, so every later round would decline too.
 static volatile BOOL sHoustonStaleHash = NO;
+// Whether Houston has been given a request since launch. Its store is in
+// memory, so until then it holds nothing for a write to make stale.
+static volatile BOOL sHoustonHasRun = NO;
 
 @interface ApolloHoustonProtocol : NSURLProtocol
 @end
@@ -68,15 +78,136 @@ static volatile BOOL sHoustonStaleHash = NO;
 
 static NSDictionary<NSString *, NSString *> *ApolloHoustonQuery(NSURL *url);
 
-// The legacy path Houston handles, from the forms Apollo and the tweak send
-// it in, or nil.
-static NSString *ApolloHoustonLegacyPath(NSString *path) {
-    static NSSet<NSString *> *infoPaths;
+static NSString *const kApolloHoustonInfoEndpoint = @"/api/info.json";
+static NSString *const kApolloHoustonMoreChildrenEndpoint = @"/api/morechildren.json";
+
+// A request path as Houston takes it: the legacy path ending in ".json", from
+// the forms Apollo and the tweak send it in ("/api/info", "/api/info.json" and
+// "/api/info/.json" are one path). nil for the root.
+static NSString *ApolloHoustonNormalizedPath(NSString *path) {
+    NSString *trimmed = path ?: @"";
+    if ([trimmed hasSuffix:@"/.json"]) {
+        trimmed = [trimmed substringToIndex:trimmed.length - 6];
+    } else if ([trimmed hasSuffix:@".json"]) {
+        trimmed = [trimmed substringToIndex:trimmed.length - 5];
+    }
+    while ([trimmed hasSuffix:@"/"]) trimmed = [trimmed substringToIndex:trimmed.length - 1];
+    if (trimmed.length < 2 || ![trimmed hasPrefix:@"/"]) return nil;
+    return [trimmed stringByAppendingString:@".json"];
+}
+
+static BOOL ApolloHoustonStringIsOnly(NSString *string, NSCharacterSet *allowed) {
+    return string.length > 0 && [string rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound;
+}
+
+// Which of Houston's endpoints a request is for, or nil. The result is the
+// endpoint's name for the status screen and the logs: it never holds a
+// subreddit or a post. Houston checks the request itself and declines what it
+// doesn't answer; this only keeps the requests it is known to decline (a
+// subreddit's Rising and Controversial, r/all, a profile's subreddit) from
+// making the trip. The front page (/best.json) isn't here on purpose: Houston
+// has it, but its feed isn't the legacy one (spec/endpoints/front-page.md
+// "Fit: close, not identical"), so Home keeps its usual route.
+static NSString *ApolloHoustonEndpoint(NSString *method, NSString *legacyPath) {
+    static NSCharacterSet *idCharacters, *nameCharacters;
+    static NSSet<NSString *> *listingSorts, *specialSubreddits;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        infoPaths = [NSSet setWithArray:@[@"/api/info", @"/api/info.json", @"/api/info/.json"]];
+        idCharacters = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefghijklmnopqrstuvwxyz"];
+        nameCharacters = [NSCharacterSet characterSetWithCharactersInString:
+                          @"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"];
+        listingSorts = [NSSet setWithArray:@[@"best", @"hot", @"new", @"top"]];
+        specialSubreddits = [NSSet setWithArray:@[@"all", @"mod", @"friends", @"random", @"randnsfw", @"myrandom"]];
     });
-    return [infoPaths containsObject:path ?: @""] ? @"/api/info.json" : nil;
+    if (![legacyPath hasSuffix:@".json"]) return nil;
+    NSArray<NSString *> *segments = [[legacyPath substringWithRange:NSMakeRange(1, legacyPath.length - 6)]
+                                     componentsSeparatedByString:@"/"];
+    BOOL isGet = [method isEqualToString:@"GET"];
+    NSString *first = segments.firstObject;
+
+    if ([first isEqualToString:@"api"] && segments.count == 2) {
+        if (isGet && [segments[1] isEqualToString:@"info"]) return kApolloHoustonInfoEndpoint;
+        if ([method isEqualToString:@"POST"] && [segments[1] isEqualToString:@"morechildren"]) return kApolloHoustonMoreChildrenEndpoint;
+        return nil;
+    }
+    if (!isGet) return nil;
+
+    if ([first isEqualToString:@"comments"]) {
+        if (segments.count == 2 && ApolloHoustonStringIsOnly(segments[1], idCharacters)) return @"/comments/<post>.json";
+        if (segments.count == 4 && ApolloHoustonStringIsOnly(segments[1], idCharacters) && [segments[2] isEqualToString:@"_"] &&
+            ApolloHoustonStringIsOnly(segments[3], idCharacters)) {
+            return @"/comments/<post>/_/<comment>.json";
+        }
+        return nil;
+    }
+
+    if ([first isEqualToString:@"r"] && (segments.count == 2 || segments.count == 3) &&
+        ApolloHoustonStringIsOnly(segments[1], nameCharacters)) {
+        NSString *subreddit = [segments[1] lowercaseString];
+        NSString *last = segments.count == 3 ? segments[2] : nil;
+        if ([specialSubreddits containsObject:subreddit] || [subreddit hasPrefix:@"u_"]) return nil;
+        if ([subreddit isEqualToString:@"popular"]) return [last isEqualToString:@"hot"] ? @"/r/popular/hot.json" : nil;
+        if (!last || [listingSorts containsObject:last]) return @"/r/<sub>/<sort>.json";
+        if ([last isEqualToString:@"about"]) return @"/r/<sub>/about.json";
+    }
+    return nil;
+}
+
+static NSString *ApolloHoustonMethod(NSURLRequest *request) {
+    return [(request.HTTPMethod ?: @"GET") uppercaseString];
+}
+
+// The request's endpoint (ApolloHoustonEndpoint), or nil.
+static NSString *ApolloHoustonEndpointForRequest(NSURLRequest *request) {
+    NSString *legacyPath = ApolloHoustonNormalizedPath(request.URL.path);
+    return legacyPath ? ApolloHoustonEndpoint(ApolloHoustonMethod(request), legacyPath) : nil;
+}
+
+// A form-encoded body as a dictionary, or nil when it isn't text.
+static NSDictionary<NSString *, NSString *> *ApolloHoustonForm(NSData *body) {
+    if (body.length == 0 || body.length > kApolloHoustonMaxFormBytes) return nil;
+    NSString *text = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+    if (!text) return nil;
+    NSMutableDictionary<NSString *, NSString *> *form = [NSMutableDictionary dictionary];
+    for (NSString *pair in [text componentsSeparatedByString:@"&"]) {
+        if (pair.length == 0) continue;
+        NSRange equals = [pair rangeOfString:@"="];
+        NSString *name = equals.location == NSNotFound ? pair : [pair substringToIndex:equals.location];
+        NSString *value = equals.location == NSNotFound ? @"" : [pair substringFromIndex:NSMaxRange(equals)];
+        name = [[name stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding];
+        value = [[value stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding];
+        if (name.length) form[name] = value ?: @"";
+    }
+    return form;
+}
+
+// A POST's body as ApolloHoustonProtocol can get at it: the copy the resume
+// hook attached, else the request's own body or body stream (NSURLSession
+// turns HTTPBody into a stream before a URL protocol sees the request).
+static NSData *ApolloHoustonRequestBody(NSURLRequest *request) {
+    NSData *attached = [NSURLProtocol propertyForKey:kApolloHoustonFormBodyKey inRequest:request];
+    if ([attached isKindOfClass:[NSData class]]) return attached;
+    if (request.HTTPBody) return request.HTTPBody;
+    NSInputStream *stream = request.HTTPBodyStream;
+    if (!stream) return nil;
+    NSMutableData *body = [NSMutableData data];
+    uint8_t buffer[4096];
+    [stream open];
+    while (body.length <= kApolloHoustonMaxFormBytes) {
+        NSInteger count = [stream read:buffer maxLength:sizeof(buffer)];
+        if (count <= 0) break;
+        [body appendBytes:buffer length:(NSUInteger)count];
+    }
+    [stream close];
+    return body;
+}
+
+// Whether a "load more" form asks for one of Houston's own stubs. Their IDs
+// start with "hz-" (spec/endpoints/morechildren.md "The stub's key"); a stub
+// from a thread the usual route loaded is Reddit's, and only Reddit can
+// answer it.
+static BOOL ApolloHoustonFormHasHoustonStub(NSDictionary<NSString *, NSString *> *form) {
+    return [form[@"children"] hasPrefix:@"hz-"] || [form[@"id"] hasPrefix:@"t1_hz-"];
 }
 
 // RedditKit writes the header as "bearer <token>" (lowercase), so match it
@@ -94,27 +225,44 @@ static NSString *ApolloHoustonBearerFromRequest(NSURLRequest *request) {
 // The web-session account whose request Houston should answer, or nil.
 // `log` is NO on the URL-protocol path, which asks about every request.
 static NSString *ApolloHoustonAccountForRequest(NSURLRequest *request, BOOL log) {
-    if (!sHoustonClass || !sHoustonEnabled || !request.URL) return nil;
+    if (!sHoustonClass || !request.URL) return nil;
     if (![request.URL.host isEqualToString:@"oauth.reddit.com"] && ![request.URL.host isEqualToString:@"www.reddit.com"]) return nil;
-    NSString *method = request.HTTPMethod ?: @"GET";
-    if ([method caseInsensitiveCompare:@"GET"] != NSOrderedSame) return nil;
-    if (!ApolloHoustonLegacyPath(request.URL.path)) return nil;
+    // With Use GraphQL off, only a "load more" can still be Houston's (below),
+    // so every other request leaves here without being looked at.
+    if (!sHoustonEnabled && [request.URL.path rangeOfString:@"/api/morechildren"].location == NSNotFound) return nil;
+    NSString *endpoint = ApolloHoustonEndpointForRequest(request);
+    if (!endpoint) return nil;
     if ([NSURLProtocol propertyForKey:kApolloHoustonBypassKey inRequest:request]) return nil;
-    // Only lookups by fullname (`id`). /api/info.json also takes `sr_name`
-    // (subreddits) and `url` (posts linking a URL), which Houston doesn't
-    // answer yet; it would treat them as an empty `id` and reply with an
-    // empty listing.
-    NSDictionary *query = ApolloHoustonQuery(request.URL);
-    if ([query[@"id"] length] == 0 || query[@"sr_name"] || query[@"url"]) {
-        if (log) {
-            ApolloLog(@"[Houston] not claiming %@ %@: not an id lookup (query keys: %@)", request.URL.host, request.URL.path,
-                      [[query allKeys] componentsJoinedByString:@","]);
+    BOOL ownStub = NO;
+    if ([endpoint isEqualToString:kApolloHoustonInfoEndpoint]) {
+        // Only lookups by fullname (`id`). /api/info.json also takes `sr_name`
+        // (subreddits) and `url` (posts linking a URL), which Houston doesn't
+        // answer yet; it would treat them as an empty `id` and reply with an
+        // empty listing.
+        NSDictionary *query = ApolloHoustonQuery(request.URL);
+        if ([query[@"id"] length] == 0 || query[@"sr_name"] || query[@"url"]) {
+            if (log) {
+                ApolloLog(@"[Houston] not claiming %@ %@: not an id lookup (query keys: %@)", request.URL.host, endpoint,
+                          [[query allKeys] componentsJoinedByString:@","]);
+            }
+            return nil;
         }
-        return nil;
+    } else if ([endpoint isEqualToString:kApolloHoustonMoreChildrenEndpoint]) {
+        // Only a "load more" for one of Houston's own stubs, which the resume
+        // hook marks by attaching the form (ApolloHoustonClaimRequest). The
+        // resume hook's own call still has the body to read.
+        NSData *body = [NSURLProtocol propertyForKey:kApolloHoustonFormBodyKey inRequest:request] ?: request.HTTPBody;
+        if (!ApolloHoustonFormHasHoustonStub(ApolloHoustonForm(body))) return nil;
+        ownStub = YES;
     }
-    if (sHoustonStaleHash || CFAbsoluteTimeGetCurrent() < sHoustonPausedUntil) return nil;
+    // One of Houston's own stubs goes to Houston whatever its state (switched
+    // off since the thread loaded, paused, stopped): Reddit doesn't know the
+    // stub and answers HTTP 400, which Apollo shows as "Reply was deleted" in
+    // the row's place. Houston answers it, or the request fails and the row
+    // stays (-runDeclinedWithCode:reason:).
+    if (!ownStub && (!sHoustonEnabled || sHoustonStaleHash || CFAbsoluteTimeGetCurrent() < sHoustonPausedUntil)) return nil;
     if (ApolloWebJSONRequestIsInternal(request.URL)) {
-        if (log) ApolloLog(@"[Houston] not claiming %@ %@: an internal (rewritten) request", request.URL.host, request.URL.path);
+        if (log) ApolloLog(@"[Houston] not claiming %@ %@: an internal (rewritten) request", request.URL.host, endpoint);
         return nil;
     }
 
@@ -129,18 +277,28 @@ static NSString *ApolloHoustonAccountForRequest(NSURLRequest *request, BOOL log)
     if (username.length == 0 || ApolloWebSessionFor(username) == nil) {
         if (log) {
             ApolloLog(@"[Houston] not claiming %@ %@: not a web-session account's request (bearer %@)", request.URL.host,
-                      request.URL.path, bearer.length ? (ApolloWebJSONBearerIsSynthetic(bearer) ? @"synthetic" : @"OAuth") : @"none");
+                      endpoint, bearer.length ? (ApolloWebJSONBearerIsSynthetic(bearer) ? @"synthetic" : @"OAuth") : @"none");
         }
         return nil;
     }
     return username;
 }
 
+static void ApolloHoustonNoteWrite(NSURLRequest *request);
+
 NSURLRequest *ApolloHoustonClaimRequest(NSURLRequest *request) {
+    ApolloHoustonNoteWrite(request);
     NSString *username = ApolloHoustonAccountForRequest(request, YES);
     if (!username) return nil;
-    ApolloLog(@"[Houston] claiming %@ %@ (query keys: %@)", request.URL.host, request.URL.path,
+    ApolloLog(@"[Houston] claiming %@ %@ (query keys: %@)", request.URL.host, ApolloHoustonEndpointForRequest(request),
               [[ApolloHoustonQuery(request.URL) allKeys] componentsJoinedByString:@","]);
+    // A POST's form goes along as a property: NSURLSession hands a URL
+    // protocol the request without its HTTPBody.
+    if (request.HTTPBody.length && [ApolloHoustonMethod(request) isEqualToString:@"POST"]) {
+        NSMutableURLRequest *withForm = [request mutableCopy];
+        [NSURLProtocol setProperty:request.HTTPBody forKey:kApolloHoustonFormBodyKey inRequest:withForm];
+        return withForm;
+    }
     // Sent on unchanged: ApolloHoustonProtocol takes the request by the same
     // test whether NSURLSession asks it before or after this resume hook.
     return request;
@@ -161,7 +319,8 @@ static NSMutableDictionary *ApolloHoustonStatsEntry(NSMutableDictionary *stats, 
     NSMutableDictionary *entry = stats[path];
     if (!entry) {
         entry = [@{@"path": path, @"answered": @0, @"answeredMs": @0.0, @"declines": [NSMutableDictionary dictionary],
-                   @"fallbackOK": @0, @"fallbackFailed": @0, @"cancelled": @0, @"joined": @0, @"lastDeclineAt": @0.0} mutableCopy];
+                   @"fallbackOK": @0, @"fallbackFailed": @0, @"noRoute": @0, @"cancelled": @0, @"joined": @0,
+                   @"lastDeclineAt": @0.0} mutableCopy];
         stats[path] = entry;
     }
     return entry;
@@ -224,19 +383,64 @@ BOOL ApolloHoustonAvailable(void) {
     return sHoustonClass != Nil;
 }
 
-void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames) {
+// Makes Houston forget `fullnames` for `username`'s account. Returns whether
+// it was asked to (an API-Key-Free account, and a Houston that can forget).
+static BOOL ApolloHoustonForget(NSString *username, NSArray<NSString *> *fullnames) {
     SEL selector = @selector(forgetFullnames:forAccount:);
-    if (!sHoustonClass || fullnames.count == 0 || ![sHoustonClass respondsToSelector:selector]) return;
-    // The same account key ApolloHoustonExecuteRun gives Houston. Done even
-    // with Use GraphQL off: the store may still hold copies from before.
+    if (!sHoustonClass || fullnames.count == 0 || ![sHoustonClass respondsToSelector:selector]) return NO;
     // Only an API-Key-Free account has Houston answering for it.
-    // ApolloActiveWebSessionUsername alone is the active account of any kind.
-    NSString *username = ApolloActiveWebSessionUsername();
-    if (username.length == 0 || ApolloWebSessionFor(username) == nil) return;
+    if (username.length == 0 || ApolloWebSessionFor(username) == nil) return NO;
+    // The same account key ApolloHoustonExecuteRun gives Houston.
     NSString *account = [username lowercaseString];
     void (*send)(id, SEL, NSArray *, NSString *) = (void (*)(id, SEL, NSArray *, NSString *))objc_msgSend;
     send(sHoustonClass, selector, fullnames, account);
-    ApolloLog(@"[Houston] forgot %@ for the active account", [fullnames componentsJoinedByString:@","]);
+    return YES;
+}
+
+void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames) {
+    // Done even with Use GraphQL off: the store may still hold copies from
+    // before. ApolloActiveWebSessionUsername alone is the active account of
+    // any kind; ApolloHoustonForget checks for an API-Key-Free session.
+    if (ApolloHoustonForget(ApolloActiveWebSessionUsername(), fullnames)) {
+        ApolloLog(@"[Houston] forgot %@ for the active account", [fullnames componentsJoinedByString:@","]);
+    }
+}
+
+// Votes, saves, hides, edits, replies and subscriptions still go out on the
+// usual routes, where Houston never sees them, and Houston answers a post from
+// its store for a short while (the post above a thread, /api/info.json) and a
+// subreddit's details for longer. So a write that names things makes Houston
+// forget them, and the next read fetches them as the write left them: without
+// this, voting on a post in a feed and opening it within the store's 30
+// seconds would show it without the vote. Called for every Reddit request the
+// resume hook sees, where a POST still has its body.
+static void ApolloHoustonNoteWrite(NSURLRequest *request) {
+    if (!sHoustonClass || !sHoustonHasRun || !request.URL) return;
+    if (![ApolloHoustonMethod(request) isEqualToString:@"POST"]) return;
+    NSString *path = request.URL.path ?: @"";
+    if (![path hasPrefix:@"/api/"] || [path hasPrefix:@"/api/morechildren"]) return;
+    NSDictionary<NSString *, NSString *> *form = ApolloHoustonForm(request.HTTPBody);
+    if (form.count == 0) return;
+
+    static NSRegularExpression *fullname;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fullname = [NSRegularExpression regularExpressionWithPattern:@"^t[135]_[0-9a-z]+$" options:0 error:NULL];
+    });
+    // `id`: vote, save, unsave, hide, unhide, del and the mod actions;
+    // `thing_id`: editusertext, and comment (a reply changes its post's
+    // comment count); `sr`: subscribe. Some take a comma-separated list.
+    NSMutableOrderedSet<NSString *> *named = [NSMutableOrderedSet orderedSet];
+    for (NSString *key in @[@"id", @"thing_id", @"sr"]) {
+        for (NSString *one in [form[key] ?: @"" componentsSeparatedByString:@","]) {
+            if ([fullname numberOfMatchesInString:one options:0 range:NSMakeRange(0, one.length)] == 1) [named addObject:one];
+        }
+    }
+    if (named.count == 0) return;
+    NSString *username = ApolloWebJSONWebSessionUsernameForBearer(ApolloHoustonBearerFromRequest(request));
+    if (ApolloHoustonForget(username, named.array)) {
+        ApolloLog(@"[Houston] forgot %lu thing(s) a write to %@ names", (unsigned long)named.count, path);
+    }
 }
 
 void ApolloHoustonSetEnabled(BOOL enabled) {
@@ -302,10 +506,11 @@ NSString *ApolloHoustonStatusSummary(void) {
         for (NSString *code in [[codes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
             [declines addObject:[NSString stringWithFormat:@"%@ %@", code, codes[code]]];
         }
-        NSString *line = [NSString stringWithFormat:@"%@: %@ answered (avg %.0f ms), declined %@, usual route %@ ok / %@ failed, %@ cancelled, %@ joined another",
+        NSString *line = [NSString stringWithFormat:@"%@: %@ answered (avg %.0f ms), declined %@, usual route %@ ok / %@ failed / %@ had none, %@ cancelled, %@ joined another",
                           endpoint[@"path"], endpoint[@"answered"], [endpoint[@"averageMs"] doubleValue],
                           declines.count ? [declines componentsJoinedByString:@", "] : @"0",
-                          endpoint[@"fallbackOK"], endpoint[@"fallbackFailed"], endpoint[@"cancelled"], endpoint[@"joined"]];
+                          endpoint[@"fallbackOK"], endpoint[@"fallbackFailed"], endpoint[@"noRoute"] ?: @0, endpoint[@"cancelled"],
+                          endpoint[@"joined"]];
         if (endpoint[@"lastDeclineCode"]) {
             NSTimeInterval ago = [[NSDate date] timeIntervalSince1970] - [endpoint[@"lastDeclineAt"] doubleValue];
             line = [line stringByAppendingFormat:@"; last decline %.0f s ago: %@ (%@)", MAX(0, ago),
@@ -486,6 +691,9 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
 // This request's IDs (deduplicated, in its order) when its reply is cut from a
 // bigger lookup's; nil when it gets the run's reply as is.
 @property (nonatomic, copy) NSArray<NSString *> *sliceIDs;
+// A POST's body, read once in -startLoading: Houston's `form` comes from it,
+// and a declined request needs it back to go out on the usual route.
+@property (nonatomic, copy) NSData *formBody;
 @property (atomic, strong) ApolloHoustonRun *run;
 - (void)runAnsweredWithStatus:(NSInteger)status body:(NSData *)body;
 - (void)runDeclinedWithCode:(NSString *)code reason:(NSString *)reason;
@@ -494,8 +702,13 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
 @interface ApolloHoustonRun : NSObject
 @property (nonatomic, copy) NSURLRequest *request;
 @property (nonatomic, copy) NSString *username;
+@property (nonatomic, copy) NSString *method;
+// What Houston gets as `path`, and the endpoint's name for logs and status.
 @property (nonatomic, copy) NSString *legacyPath;
+@property (nonatomic, copy) NSString *endpoint;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *query;
+// A POST's form; nil for a GET.
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *form;
 // Same-request key, and for /api/info.json the key of everything but `id`.
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *lookupKey;
@@ -535,13 +748,19 @@ static NSArray<NSString *> *ApolloHoustonLookupIDs(NSDictionary<NSString *, NSSt
     return ids.array;
 }
 
-static NSString *ApolloHoustonRunKey(NSString *account, NSString *legacyPath, NSDictionary<NSString *, NSString *> *query, BOOL withoutIDs) {
+static NSString *ApolloHoustonRunKey(NSString *account, NSString *method, NSString *legacyPath, NSDictionary<NSString *, NSString *> *query,
+                                     NSDictionary<NSString *, NSString *> *form, BOOL withoutIDs) {
     NSMutableArray<NSString *> *pairs = [NSMutableArray array];
     for (NSString *name in [[query allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         if (withoutIDs && [name isEqualToString:@"id"]) continue;
         [pairs addObject:[NSString stringWithFormat:@"%@=%@", name, query[name]]];
     }
-    return [NSString stringWithFormat:@"%@|%@?%@", account.lowercaseString, legacyPath, [pairs componentsJoinedByString:@"&"]];
+    NSMutableArray<NSString *> *fields = [NSMutableArray array];
+    for (NSString *name in [[form allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        [fields addObject:[NSString stringWithFormat:@"%@=%@", name, form[name]]];
+    }
+    return [NSString stringWithFormat:@"%@|%@ %@?%@#%@", account.lowercaseString, method, legacyPath,
+            [pairs componentsJoinedByString:@"&"], [fields componentsJoinedByString:@"&"]];
 }
 
 // A run the request can join (setting its sliceIDs when the reply has to be
@@ -594,11 +813,15 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run);
 static BOOL ApolloHoustonJoinOrStartRun(ApolloHoustonProtocol *protocol, CFAbsoluteTime deadline) {
     NSURLRequest *request = protocol.request;
     NSString *username = ApolloHoustonAccountForRequest(request, NO);
-    NSString *legacyPath = ApolloHoustonLegacyPath(request.URL.path);
+    NSString *method = ApolloHoustonMethod(request);
+    NSString *legacyPath = ApolloHoustonNormalizedPath(request.URL.path) ?: @"";
+    NSString *endpoint = ApolloHoustonEndpointForRequest(request);
+    BOOL isLookup = [endpoint isEqualToString:kApolloHoustonInfoEndpoint];
     NSDictionary *query = ApolloHoustonQuery(request.URL);
-    NSArray<NSString *> *ids = ApolloHoustonLookupIDs(query);
-    NSString *key = ApolloHoustonRunKey(username ?: @"", legacyPath ?: @"", query, NO);
-    NSString *lookupKey = [legacyPath isEqualToString:@"/api/info.json"] ? ApolloHoustonRunKey(username ?: @"", legacyPath, query, YES) : nil;
+    NSDictionary *form = [method isEqualToString:@"POST"] ? (ApolloHoustonForm(protocol.formBody) ?: @{}) : nil;
+    NSArray<NSString *> *ids = isLookup ? ApolloHoustonLookupIDs(query) : @[];
+    NSString *key = ApolloHoustonRunKey(username ?: @"", method, legacyPath, query, form, NO);
+    NSString *lookupKey = isLookup ? ApolloHoustonRunKey(username ?: @"", method, legacyPath, query, nil, YES) : nil;
 
     ApolloHoustonRun *run = nil;
     BOOL joined = NO;
@@ -611,8 +834,11 @@ static BOOL ApolloHoustonJoinOrStartRun(ApolloHoustonProtocol *protocol, CFAbsol
             run = [ApolloHoustonRun new];
             run.request = request;
             run.username = username;
+            run.method = method;
             run.legacyPath = legacyPath;
+            run.endpoint = endpoint;
             run.query = query;
+            run.form = form;
             run.key = key;
             run.lookupKey = lookupKey;
             run.ids = [NSSet setWithArray:ids];
@@ -625,9 +851,9 @@ static BOOL ApolloHoustonJoinOrStartRun(ApolloHoustonProtocol *protocol, CFAbsol
         protocol.run = run;
     }
     if (joined) {
-        ApolloLog(@"[Houston] %@ (%lu ids): %@ a request already under way (%lu ids)", legacyPath, (unsigned long)ids.count,
+        ApolloLog(@"[Houston] %@ (%lu ids): %@ a request already under way (%lu ids)", endpoint, (unsigned long)ids.count,
                   protocol.sliceIDs ? @"its IDs are all in" : @"the same as", (unsigned long)run.ids.count);
-        ApolloHoustonRecordCount(legacyPath, @"joined");
+        ApolloHoustonRecordCount(endpoint, @"joined");
         return YES;
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -666,16 +892,21 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     CFAbsoluteTime started = run.started;
     CFAbsoluteTime deadline = run.deadline;
     NSString *username = run.username;
-    NSString *legacyPath = run.legacyPath;
+    sHoustonHasRun = YES;
+    // `endpoint` is what the logs name the request by: the path itself can
+    // hold a subreddit or a post.
+    NSString *endpoint = run.endpoint;
     NSDictionary *query = run.query;
     NSMutableDictionary *input = [@{
         @"account": [username lowercaseString] ?: @"",
         @"username": username ?: @"",
-        @"method": @"GET",
-        @"path": legacyPath ?: @"",
+        @"method": run.method ?: @"GET",
+        @"path": run.legacyPath ?: @"",
         @"query": query,
     } mutableCopy];
-    NSUInteger idCount = run.ids.count;
+    if (run.form) input[@"form"] = run.form;
+    // The request as the logs name it: its endpoint, with a lookup's ID count.
+    NSString *label = run.ids.count ? [NSString stringWithFormat:@"%@ (%lu ids)", endpoint, (unsigned long)run.ids.count] : endpoint;
 
     NSString *bearer = nil;
     // Why a request that didn't get a reply or a decline takes the usual route
@@ -684,8 +915,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     NSString *giveUpReason = [NSString stringWithFormat:@"no answer after %ld rounds", (long)kApolloHoustonMaxRounds];
     for (NSInteger round = 1; round <= kApolloHoustonMaxRounds; round++) {
         if (ApolloHoustonRunAbandoned(run)) {
-            ApolloLog(@"[Houston] %@ (%lu ids): every request waiting on it was cancelled; stopped after %ld round(s)",
-                      legacyPath, (unsigned long)idCount, (long)round - 1);
+            ApolloLog(@"[Houston] %@: every request waiting on it was cancelled; stopped after %ld round(s)", label, (long)round - 1);
             return;
         }
         input[@"now"] = @([[NSDate date] timeIntervalSince1970]);
@@ -700,9 +930,9 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
                 break;
             }
             NSArray<ApolloHoustonProtocol *> *waiting = ApolloHoustonFinishRun(run);
-            ApolloLog(@"[Houston] %@ (%lu ids): reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", legacyPath,
-                      (unsigned long)idCount, status, (long)round, (unsigned long)body.length,
-                      (CFAbsoluteTimeGetCurrent() - started) * 1000, (unsigned long)waiting.count);
+            ApolloLog(@"[Houston] %@: reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", label, status,
+                      (long)round, (unsigned long)body.length, (CFAbsoluteTimeGetCurrent() - started) * 1000,
+                      (unsigned long)waiting.count);
             for (ApolloHoustonProtocol *protocol in waiting) {
                 [protocol runAnsweredWithStatus:status.integerValue body:body];
             }
@@ -711,8 +941,8 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
 
         if ([kind isEqualToString:@"decline"]) {
             NSString *code = output[@"code"];
-            ApolloLog(@"[Houston] %@ (%lu ids): declined %@ (%@) after %ld round(s); using the usual route", legacyPath,
-                      (unsigned long)idCount, code, output[@"reason"], (long)round);
+            ApolloLog(@"[Houston] %@: declined %@ (%@) after %ld round(s); using the usual route", label, code,
+                      output[@"reason"], (long)round);
             if ([code isEqualToString:@"rate-limited"]) {
                 sHoustonPausedUntil = CFAbsoluteTimeGetCurrent() + kApolloHoustonRateLimitPause;
             } else if ([code isEqualToString:@"stale-hash"]) {
@@ -724,7 +954,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
 
         NSArray *steps = output[@"steps"];
         if (![kind isEqualToString:@"steps"] || ![steps isKindOfClass:[NSArray class]] || steps.count == 0) {
-            ApolloLog(@"[Houston] %@: unexpected output kind %@; using the usual route", legacyPath, kind);
+            ApolloLog(@"[Houston] %@: unexpected output kind %@; using the usual route", endpoint, kind);
             giveUpReason = [NSString stringWithFormat:@"output kind %@", kind ?: @"missing"];
             break;
         }
@@ -740,7 +970,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
             bearer = ApolloHoustonWebBearer(username, wantsNewToken ? bearer : nil, mintTimeout);
         }
         if (bearer.length == 0) {
-            ApolloLog(@"[Houston] %@: no website token for the account; using the usual route", legacyPath);
+            ApolloLog(@"[Houston] %@: no website token for the account; using the usual route", endpoint);
             giveUpCode = @"no-token";
             giveUpReason = @"couldn't get a GraphQL token for the account";
             break;
@@ -748,8 +978,8 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
 
         NSTimeInterval remaining = deadline - CFAbsoluteTimeGetCurrent();
         if (remaining < 1) {
-            ApolloLog(@"[Houston] %@ (%lu ids): out of time after %ld round(s), %.0f ms; using the usual route", legacyPath,
-                      (unsigned long)idCount, (long)round, (CFAbsoluteTimeGetCurrent() - started) * 1000);
+            ApolloLog(@"[Houston] %@: out of time after %ld round(s), %.0f ms; using the usual route", label, (long)round,
+                      (CFAbsoluteTimeGetCurrent() - started) * 1000);
             giveUpCode = @"out-of-time";
             giveUpReason = [NSString stringWithFormat:@"%.0f s used after %ld round(s)", CFAbsoluteTimeGetCurrent() - started, (long)round];
             break;
@@ -767,7 +997,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
 
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
     BOOL take = ApolloHoustonAccountForRequest(request, NO) != nil;
-    if (take) ApolloLog(@"[Houston] protocol taking %@ %@", request.URL.host, request.URL.path);
+    if (take) ApolloLog(@"[Houston] protocol taking %@ %@", request.URL.host, ApolloHoustonEndpointForRequest(request));
     return take;
 }
 
@@ -783,6 +1013,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     self.started = CFAbsoluteTimeGetCurrent();
     NSTimeInterval requestTimeout = self.request.timeoutInterval > 0 ? self.request.timeoutInterval : 2 * kApolloHoustonMaxBudget;
     self.deadline = self.started + MIN(kApolloHoustonMaxBudget, requestTimeout / 2);
+    if ([ApolloHoustonMethod(self.request) isEqualToString:@"POST"]) self.formBody = ApolloHoustonRequestBody(self.request);
     ApolloHoustonJoinOrStartRun(self, self.deadline);
 }
 
@@ -797,33 +1028,33 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
                 wasWaiting = YES;
             }
         }
-        if (wasWaiting) ApolloHoustonRecordCount(ApolloHoustonLegacyPath(self.request.URL.path), @"cancelled");
+        if (wasWaiting) ApolloHoustonRecordCount(ApolloHoustonEndpointForRequest(self.request), @"cancelled");
     }
     [self.fallbackTask cancel];
     self.fallbackTask = nil;
 }
 
 - (void)runAnsweredWithStatus:(NSInteger)status body:(NSData *)body {
-    NSString *legacyPath = ApolloHoustonLegacyPath(self.request.URL.path);
+    NSString *endpoint = ApolloHoustonEndpointForRequest(self.request);
     NSData *answer = body;
     if (self.sliceIDs) {
         answer = ApolloHoustonCutListing(body, self.sliceIDs);
         if (!answer) {
             ApolloLog(@"[Houston] %@ (%lu ids): couldn't cut this lookup's reply from the shared one; using the usual route",
-                      legacyPath, (unsigned long)self.sliceIDs.count);
-            ApolloHoustonRecordDecline(legacyPath, @"unexpected", @"couldn't cut the reply from a shared lookup");
+                      endpoint, (unsigned long)self.sliceIDs.count);
+            ApolloHoustonRecordDecline(endpoint, @"unexpected", @"couldn't cut the reply from a shared lookup");
             [self sendThroughUsualRoute];
             return;
         }
-        ApolloLog(@"[Houston] %@ (%lu ids): reply cut from the shared lookup, %lu of %lu bytes", legacyPath,
+        ApolloLog(@"[Houston] %@ (%lu ids): reply cut from the shared lookup, %lu of %lu bytes", endpoint,
                   (unsigned long)self.sliceIDs.count, (unsigned long)answer.length, (unsigned long)body.length);
     }
-    ApolloHoustonRecordAnswer(legacyPath, self.started);
+    ApolloHoustonRecordAnswer(endpoint, self.started);
     [self deliverStatus:status body:answer];
 }
 
 - (void)runDeclinedWithCode:(NSString *)code reason:(NSString *)reason {
-    NSString *legacyPath = ApolloHoustonLegacyPath(self.request.URL.path);
+    NSString *endpoint = ApolloHoustonEndpointForRequest(self.request);
     // A smaller lookup that joined a bigger one tries Houston on its own when
     // the bigger one declined over something this one may not hold: a
     // subreddit Houston can't answer (`unsupported`, e.g. a followed user's
@@ -831,12 +1062,27 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     BOOL retryAlone = self.sliceIDs && ([code isEqual:@"unsupported"] || [code isEqual:@"not-found"]) &&
         !self.stopped && self.deadline - CFAbsoluteTimeGetCurrent() >= 1 && ApolloHoustonAccountForRequest(self.request, NO);
     if (retryAlone) {
-        ApolloLog(@"[Houston] %@ (%lu ids): the lookup it joined declined %@; trying its own", legacyPath,
+        ApolloLog(@"[Houston] %@ (%lu ids): the lookup it joined declined %@; trying its own", endpoint,
                   (unsigned long)self.sliceIDs.count, code);
         ApolloHoustonJoinOrStartRun(self, self.deadline);
         return;
     }
-    ApolloHoustonRecordDecline(legacyPath, code, reason);
+    ApolloHoustonRecordDecline(endpoint, code, reason);
+    if ([endpoint isEqualToString:kApolloHoustonMoreChildrenEndpoint]) {
+        // Only Houston's own stubs get here (ApolloHoustonAccountForRequest),
+        // and they have no usual route: Reddit answers HTTP 400 for an ID it
+        // never issued, RedditKit hands Apollo an empty result, and Apollo
+        // replaces the row with "Reply was deleted". A failed request leaves
+        // the row as it is; a pull to refresh loads the thread again with
+        // stubs Houston knows.
+        ApolloLog(@"[Houston] %@: no usual route for one of Houston's own stubs; failing the request", endpoint);
+        ApolloHoustonRecordCount(endpoint, @"noRoute");
+        NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorResourceUnavailable userInfo:nil];
+        [self onClientThread:^{
+            [self.client URLProtocol:self didFailWithError:error];
+        }];
+        return;
+    }
     [self sendThroughUsualRoute];
 }
 
@@ -844,12 +1090,17 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     if (self.stopped) return;
     NSMutableURLRequest *request = [self.request mutableCopy];
     [NSURLProtocol setProperty:@YES forKey:kApolloHoustonBypassKey inRequest:request];
-    NSString *legacyPath = ApolloHoustonLegacyPath(request.URL.path);
+    if (self.formBody) {
+        // This copy has no body (see -startLoading), and the usual route needs it.
+        request.HTTPBody = self.formBody;
+        [NSURLProtocol removePropertyForKey:kApolloHoustonFormBodyKey inRequest:request];
+    }
+    NSString *endpoint = ApolloHoustonEndpointForRequest(request);
     __weak __typeof(self) weakSelf = self;
     NSURLSessionDataTask *task = [ApolloHoustonFallbackSession() dataTaskWithRequest:request
                                                                    completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
-        ApolloHoustonRecordCount(legacyPath, (error || status >= 400) ? @"fallbackFailed" : @"fallbackOK");
+        ApolloHoustonRecordCount(endpoint, (error || status >= 400) ? @"fallbackFailed" : @"fallbackOK");
         __strong __typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.stopped) return;
         [strongSelf onClientThread:^{
@@ -927,5 +1178,5 @@ static NSURLSessionConfiguration *ApolloHoustonConfigurationWithProtocol(NSURLSe
     if (!sHoustonClass) return;
     %init;
     [NSURLProtocol registerClass:[ApolloHoustonProtocol class]];
-    ApolloLog(@"[Houston] hook installed (/api/info.json for API-Key-Free accounts via GraphQL)");
+    ApolloLog(@"[Houston] hook installed (API-Key-Free accounts' lookups, subreddit listings and threads via GraphQL)");
 }

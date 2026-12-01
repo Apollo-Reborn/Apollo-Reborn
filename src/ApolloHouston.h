@@ -6,8 +6,11 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-// Houston (beta): answers API-Key-Free accounts' GET /api/info.json from
-// Reddit's GraphQL API instead of the cookie .json routes.
+// Houston (beta): answers some of API-Key-Free accounts' reads from Reddit's
+// GraphQL API instead of the cookie .json routes: /api/info.json by ID, a
+// subreddit's listing (Best, Hot, New, Top) and details, r/popular's Hot, a
+// thread (whole, or opened at one comment) and the "load more" of a thread it
+// answered. Home keeps its usual route.
 //
 // Houston is a separate Swift library (no networking of its own) that turns a
 // legacy request into rounds of GraphQL calls and renders the replies as the
@@ -18,10 +21,16 @@ extern "C" {
 //
 // Called from the __NSCFLocalSessionTask resume hook (Tweak.xm) for
 // oauth.reddit.com and www.reddit.com requests, before the Web JSON rewrite.
-// Returns `request` itself when Houston should try it (the caller then sends
-// it on unchanged, for ApolloHoustonProtocol to answer), else nil. A request
-// Houston declines is sent again, marked to bypass Houston, through the usual
-// route.
+// Returns the request Houston should try (the caller then sends it on, for
+// ApolloHoustonProtocol to answer), else nil: `request` itself, or for a POST
+// a copy with its form attached as a property, since a URL protocol is handed
+// a request without its body. A request Houston declines is sent again,
+// marked to bypass Houston, through the usual route.
+//
+// It also sees every write on those hosts: one that names posts, comments or
+// subreddits (a vote, save, hide, edit, reply or subscription) makes Houston
+// forget them for that account, so the next read doesn't answer from a copy
+// stored before the write.
 NSURLRequest *_Nullable ApolloHoustonClaimRequest(NSURLRequest *request);
 
 // Whether this build has Houston compiled in.
@@ -55,7 +64,9 @@ void ApolloHoustonResume(void);
 
 // One dictionary per legacy path Houston has taken a request for, sorted by
 // path:
-//   path               NSString, e.g. "/api/info.json"
+//   path               NSString, the endpoint's name: "/api/info.json", or with
+//                      placeholders where a request names a subreddit or a
+//                      post, e.g. "/r/<sub>/<sort>.json"
 //   answered           NSNumber, requests answered from GraphQL
 //   averageMs          NSNumber, their average time (0 when none)
 //   declines           NSDictionary, decline code -> NSNumber count. Houston's
@@ -64,6 +75,9 @@ void ApolloHoustonResume(void);
 //                      unexpected
 //   fallbackOK         NSNumber, declined requests the usual route answered
 //   fallbackFailed     NSNumber, declined requests it didn't (error or HTTP 4xx/5xx)
+//   noRoute            NSNumber, declined requests that have no usual route and
+//                      failed instead: a "load more" for one of Houston's own
+//                      stubs, which Reddit doesn't know
 //   cancelled          NSNumber, requests Apollo cancelled before Houston finished
 //   joined             NSNumber, requests that waited on one already under way
 //                      (the same request, or a lookup holding all their IDs)

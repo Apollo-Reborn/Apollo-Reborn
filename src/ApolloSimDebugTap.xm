@@ -36,6 +36,7 @@
 #import "ApolloGoogleSearch.h"
 #import "ApolloKagiSearch.h"
 #import "ApolloGoogleSearchTab.h"
+#import "ApolloHouston.h"
 #import "ApolloLinkPreviewFetcher.h"
 #import "ApolloProfileEditorWebViewController.h"
 #import "ApolloTranslation.h"
@@ -2667,6 +2668,28 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
         BOOL on = [[contents substringFromIndex:11] hasPrefix:@"on"];
         if (!on) ApolloOAuthReadReset();
         ApolloWebJSONSimSetOAuthBlockedReads(on);
+        return YES;
+    }
+    // "houston on|off" flips Use GraphQL without a trip through Settings (a
+    // thread loaded with it off has Reddit's own "load more" stubs, which
+    // Houston must leave alone once it's back on). "houston clear" empties
+    // Houston's store for the active account, as an app relaunch does: the
+    // "load more" keys of a thread on screen are gone, so its next "load
+    // more" is declined and has to take the usual route with its form intact.
+    if ([contents hasPrefix:@"houston "]) {
+        NSString *payload = [[contents substringFromIndex:8]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([payload isEqualToString:@"clear"]) {
+            Class houston = objc_getClass("Houston");
+            NSString *account = [ApolloActiveWebSessionUsername() lowercaseString];
+            SEL clear = NSSelectorFromString(@"clearStoreForAccount:");
+            BOOL cleared = account.length && [houston respondsToSelector:clear];
+            if (cleared) ((void (*)(id, SEL, NSString *))objc_msgSend)(houston, clear, account);
+            ApolloLog(@"[SimDebugTap] houston clear -> %@", cleared ? @"store emptied for the active account" : @"nothing to clear");
+        } else {
+            ApolloHoustonSetEnabled([payload isEqualToString:@"on"]);
+            ApolloLog(@"[SimDebugTap] houston -> %@", ApolloHoustonStatusHeadline());
+        }
         return YES;
     }
     // "routehealth" logs the API-Key-Free route health; "routehealth reset" clears it.
