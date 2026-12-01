@@ -1347,6 +1347,19 @@ static void ApolloActionsRestoreSystemOverflow(UINavigationItem *item, NSArray<U
     }
 }
 
+// Search/edit modes replace the strip. Our provider belongs with a mirrored
+// strip in the live model: gone while it is replaced, back when the mode puts
+// it back, whether as a fresh conversion or the cached one republished.
+static void ApolloActionsSyncSystemOverflow(UINavigationItem *item, NSArray<UIBarButtonItem *> *items,
+                                            NSArray<UIBarButtonItem *> *original) {
+    BOOL hasMirror = NO;
+    for (UIBarButtonItem *candidate in items) {
+        if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) hasMirror = YES;
+    }
+    if (!hasMirror) ApolloActionsRemoveSystemOverflow(item);
+    else ApolloActionsRestoreSystemOverflow(item, original);
+}
+
 static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem *item,
                                                                NSArray<UIBarButtonItem *> *items) {
     items = ApolloNativeFeedSearchDuoTrailingItems(item, items);
@@ -1401,7 +1414,11 @@ static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem 
         objc_setAssociatedObject(item, &kActionsDuoOriginalItemsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return items;
     }
-    if (generated && ApolloActionsArraysIdentical(items, generated)) return items;
+    if (generated && ApolloActionsArraysIdentical(items, generated)) {
+        // Ending Find can republish the cached strip after search removed its •••.
+        ApolloActionsSyncSystemOverflow(item, items, original);
+        return items;
+    }
 
     NSMutableArray<UIBarButtonItem *> *result = [NSMutableArray array];
     BOOL converted = NO;
@@ -1459,15 +1476,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsDuoNativeItems(UINavigationItem 
         converted = YES;
     }
     if (!converted) {
-        // Search/edit modes replace the strip. Our provider belongs with a
-        // mirrored strip in the live model: gone while it is replaced, back
-        // when the mode puts it back.
-        BOOL hasMirror = NO;
-        for (UIBarButtonItem *candidate in items) {
-            if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) hasMirror = YES;
-        }
-        if (!hasMirror) ApolloActionsRemoveSystemOverflow(item);
-        else ApolloActionsRestoreSystemOverflow(item, original);
+        ApolloActionsSyncSystemOverflow(item, items, original);
         return items;
     }
 

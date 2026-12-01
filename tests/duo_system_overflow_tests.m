@@ -83,6 +83,7 @@ static UIMenu *ApolloNativeActionMenuBuildCaptured(__unused id captured) { retur
 static UIView *ApolloNavigationActionsContentView(UIBarButtonItem *item) { return item.customView; }
 static UIButton *ApolloActionsFindMore(UIView *root) { return root.more; }
 static char kNSBDuoTrailingControlsKey;
+static char kActionsDuoSourceButtonKey;
 // INCLUDE_PRODUCTION_HELPERS
 // INCLUDE_TRAILING_ITEMS_HELPER
 static unsigned checks;
@@ -121,6 +122,17 @@ int main(void) { @autoreleasepool {
     isDuo = YES; ApolloActionsRestoreSystemOverflow(item, @[plain, composite]);
     provider = item.additionalOverflowItems; Check(provider != replacement);
     ApolloActionsRestoreSystemOverflow(item, @[plain, composite]); Check(provider == item.additionalOverflowItems); // Already installed.
+    // The live model decides: a strip without mirrors (search) drops the
+    // overflow, and the cached mirrored strip republished as is (ending Find)
+    // brings it back.
+    UIBarButtonItem *mirror = [UIBarButtonItem new];
+    objc_setAssociatedObject(mirror, &kActionsDuoSourceButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray *cached = @[mirror, plain];
+    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite]); Check(item.additionalOverflowItems == replacement);
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite]); Check(item.additionalOverflowItems != replacement);
+    provider = item.additionalOverflowItems;
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite]); Check(provider == item.additionalOverflowItems);
+    cached = nil; mirror = nil;
     weakItem = item; weakButton = button; weakPage = page;
     item = nil; button = nil; page = nil;
     }
