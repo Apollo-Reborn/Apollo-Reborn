@@ -3336,7 +3336,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     };
 
     return [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
-                                            footer:@"Show Hidden Posts: posts you hid show up again in subreddit feeds. Home, Popular, All and multireddits still hide them. Reddit's \"hide posts I voted on\" options don't apply in these feeds either. Pull to refresh an open feed.\n\nA subreddit's ••• menu changes this for that subreddit until Apollo quits. Remember Per Subreddit keeps that choice."
+                                            footer:@"Posts you hid, and posts Reddit hides because you voted on them, show up again in subreddit feeds. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits."
                                               rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
 }
 

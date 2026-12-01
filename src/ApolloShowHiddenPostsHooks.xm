@@ -92,7 +92,7 @@ static void ApolloShowHiddenMenuToggle(id actionController) {
     spec.title = ^NSString *(id actionController, UITableViewCell *donor) {
         (void)donor;
         return ApolloShowHiddenListingEnabled(ApolloShowHiddenMenuSubreddit(actionController))
-            ? @"Hide Hidden Posts" : @"Show Hidden Posts";
+            ? @"Stop Showing Hidden Posts" : @"Show Hidden Posts";
     };
     spec.image = ^UIImage *(id actionController, UITableViewCell *donor) {
         (void)donor;
