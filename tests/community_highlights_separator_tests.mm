@@ -77,7 +77,7 @@ int main(void) {
         UIViewController *controller = Feed();
         ApolloHLPrepareDeDupForSubreddit(controller, @"SubA");
         ApolloHLRecordHiddenStickyRow(Node(controller, 0));
-        NSMutableSet *rows = objc_getAssociatedObject(controller.tableNode, &kApolloHLHiddenRowsKey);
+        NSMapTable *rows = objc_getAssociatedObject(controller.tableNode, &kApolloHLHiddenRowsKey);
         PublishStickyInputs(controller, @3, @5);
         Require(ApolloHLHideAndMarkCollapsed(@"suba"), @"A is actively de-duplicating");
 
@@ -107,6 +107,30 @@ int main(void) {
                 objc_getAssociatedObject(controller.tableNode, &kApolloHLDeDupSubKey) == nil, @"teardown clears B's ownership");
         Require(!ApolloHLSeparatorShouldCollapse(stale), @"teardown rejects a stale flag while Search remains active");
         Require(ApolloHLSeparatorShouldCollapse(Node(searchGifs, 1)), @"teardown preserves Search's policy");
+
+        // New/Top/Rising: no leading run (N=0). A hidden pinned post can sit
+        // anywhere; only the separator directly below it collapses.
+        UIViewController *byNew = Feed();
+        ApolloHLPrepareDeDupForSubreddit(byNew, @"SubC");
+        PublishStickyInputs(byNew, @0, @0);
+        Require(!ApolloHLSeparatorShouldCollapse(Node(byNew, 1)), @"N=0 keeps the first posts' separator");
+        TestCellNode *pinned = Node(byNew, 4);
+        Require(ApolloHLRecordHiddenStickyRow(pinned), @"a newly hidden post on an N=0 feed asks for a recheck");
+        Require(!ApolloHLRecordHiddenStickyRow(pinned), @"recording the same post again doesn't");
+        Require(ApolloHLSeparatorShouldCollapse(Node(byNew, 5)), @"the separator below the hidden post collapses");
+        Require(!ApolloHLSeparatorShouldCollapse(Node(byNew, 3)) && !ApolloHLSeparatorShouldCollapse(Node(byNew, 7)),
+                @"the separators around it stay");
+        NSUInteger moved[] = {0, 8};
+        pinned.indexPath = [NSIndexPath indexPathWithIndexes:moved length:2];
+        Require(!ApolloHLSeparatorShouldCollapse(Node(byNew, 5)), @"a post that moved (new listing) frees its old row");
+
+        // Hot: the leading-run rule decides and a hidden post asks for nothing.
+        PublishStickyInputs(byNew, @2, @0);
+        Require(!ApolloHLRecordHiddenStickyRow(Node(byNew, 0)), @"N>0 needs no recheck");
+        Require(ApolloHLSeparatorShouldCollapse(Node(byNew, 1)) && !ApolloHLSeparatorShouldCollapse(Node(byNew, 3)),
+                @"Hot keeps only the last pinned post's separator");
+        ApolloHLTeardown(byNew, YES);
+
         ApolloHLTeardown(searchGifs, YES);
         Require(ApolloHLHideSubsIsEmpty(), @"last teardown leaves no active membership");
         puts("community_highlights_separator_tests passed");

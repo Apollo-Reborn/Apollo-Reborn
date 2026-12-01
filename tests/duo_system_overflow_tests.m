@@ -102,6 +102,9 @@ int main(void) { @autoreleasepool {
     isDuo = YES; Check(ApolloActionsInstallSystemOverflow(item, button));
     provider = item.additionalOverflowItems;
     Check(ApolloActionsInstallSystemOverflow(item, button)); Check(provider == item.additionalOverflowItems);
+    ApolloActionsShowSystemOverflow(item, NO); Check(item.additionalOverflowItems == previous); // A paired thread hides More.
+    Check(ApolloActionsInstallSystemOverflow(item, button)); Check(item.additionalOverflowItems == previous); // Reinstall keeps it hidden.
+    ApolloActionsShowSystemOverflow(item, YES); Check(item.additionalOverflowItems == provider); // Back brings it back.
     button.menu = [UIMenu new]; button.showsMenuAsPrimaryAction = YES;
     button.menu.children = @[[UIMenuElement new]];
     provider.provider(^(NSArray *elements) { Check(elements.count == 2); Check(elements.lastObject == previous); });
@@ -128,10 +131,11 @@ int main(void) { @autoreleasepool {
     UIBarButtonItem *mirror = [UIBarButtonItem new];
     objc_setAssociatedObject(mirror, &kActionsDuoSourceButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray *cached = @[mirror, plain];
-    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite]); Check(item.additionalOverflowItems == replacement);
-    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite]); Check(item.additionalOverflowItems != replacement);
+    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite], NO); Check(item.additionalOverflowItems == replacement);
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite], NO); Check(item.additionalOverflowItems != replacement);
     provider = item.additionalOverflowItems;
-    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite]); Check(provider == item.additionalOverflowItems);
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite], NO); Check(provider == item.additionalOverflowItems);
+    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite], YES); Check(provider == item.additionalOverflowItems); // Paired thread: hide, keep.
     cached = nil; mirror = nil;
     weakItem = item; weakButton = button; weakPage = page;
     item = nil; button = nil; page = nil;
