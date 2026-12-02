@@ -150,14 +150,12 @@ static dispatch_queue_t ApolloFeedVideoPrewarmQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        // Concurrent, not serial (issues #1698/#1714/#1716/#1720/#1721 on
-        // upstream): with a serial queue one build that stalls inside
-        // AVFoundation — a slow fig player creation, or -constructPlayerItem
-        // waiting on the node lock — held every later feed video behind it, so
-        // one stuck GIF became "multiple after will be stuck as well" (#1714).
-        // Builds are independent (each touches only its own node), so they
-        // must not wait on each other. User-initiated because the cell is about
-        // to scroll on screen.
+        // Concurrent, not serial: on a serial queue one build that stalls
+        // inside AVFoundation (a slow fig player creation, or
+        // -constructPlayerItem waiting on the node lock) holds every later
+        // feed video behind it. Builds are independent (each touches only its
+        // own node), so they must not wait on each other. User-initiated
+        // because the cell is about to scroll on screen.
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INITIATED, 0);
         queue = dispatch_queue_create("app.apolloreborn.feed-video-prewarm", attr);
@@ -192,6 +190,10 @@ static const NSTimeInterval kApolloFeedVideoPrewarmSlowLog = 0.5;
 @property (nonatomic, assign) NSUInteger attempt;     // 1 = first build, 2 = retry after a stall
 @property (nonatomic, assign) CFTimeInterval startTime;
 @property (nonatomic, assign) NSUInteger stallChecks; // timer checks since the retry stalled too
+// The builds for this asset that haven't come back yet (main thread only).
+// The first build and its retry share one set, so an empty result can tell
+// whether the other build is still out.
+@property (nonatomic, strong) NSMutableSet<ApolloFeedVideoPrewarmBuild *> *outstanding;
 @end
 @implementation ApolloFeedVideoPrewarmBuild
 @end
@@ -209,7 +211,7 @@ static void ApolloFeedVideoPrewarmRunStockPath(ASVideoNode *node, AVAsset *asset
     objc_setAssociatedObject(node, kApolloFeedVideoPrewarmBypassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArray *keys, NSUInteger attempt);
+static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArray *keys, ApolloFeedVideoPrewarmBuild *stalled);
 static void ApolloFeedVideoPrewarmArmTimeout(ASVideoNode *node, ApolloFeedVideoPrewarmBuild *build);
 
 // Main thread: the build's timer fired. If the node is still waiting on this
@@ -234,7 +236,7 @@ static void ApolloFeedVideoPrewarmCheckTimeout(ASVideoNode *node, ApolloFeedVide
     if (build.attempt < kApolloFeedVideoPrewarmMaxAttempts) {
         ApolloLog(@"[FeedVideoScrolling] pre-warm stalled %.1fs node=%p — retrying in the background",
                   CACurrentMediaTime() - build.startTime, node);
-        ApolloFeedVideoPrewarmStart(node, build.asset, build.keys, build.attempt + 1);
+        ApolloFeedVideoPrewarmStart(node, build.asset, build.keys, build);
         return;
     }
     build.stallChecks += 1;
@@ -253,12 +255,15 @@ static void ApolloFeedVideoPrewarmArmTimeout(ASVideoNode *node, ApolloFeedVideoP
     });
 }
 
-static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArray *keys, NSUInteger attempt) {
+// `stalled` is the build being retried, or nil for a node's first build.
+static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArray *keys, ApolloFeedVideoPrewarmBuild *stalled) {
     ApolloFeedVideoPrewarmBuild *build = [ApolloFeedVideoPrewarmBuild new];
     build.asset = asset;
     build.keys = keys;
-    build.attempt = attempt;
+    build.attempt = stalled ? stalled.attempt + 1 : 1;
     build.startTime = CACurrentMediaTime();
+    build.outstanding = stalled.outstanding ?: [NSMutableSet set];
+    [build.outstanding addObject:build];
     objc_setAssociatedObject(node, kApolloFeedVideoPrewarmAssetKey, build, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloFeedVideoPrewarmArmTimeout(node, build);
 
@@ -297,14 +302,27 @@ static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArr
                 }
                 return;
             }
-            if (!player && (current != build || build.attempt > 1)) {
-                // Came back empty after a stall, so the other build for this
-                // asset may still be in flight and holding the node lock or
-                // stuck in AVFoundation. Texture's path would wait behind it on
-                // the main thread; keep waiting for that build instead.
-                ApolloLog(@"[FeedVideoScrolling] pre-warm attempt %lu produced no player after a stall node=%p — waiting for the other build",
-                          (unsigned long)build.attempt, strongNode);
-                return;
+            if (!player) {
+                if (![current.outstanding containsObject:build]) {
+                    // An empty result from an earlier round of builds for this
+                    // same asset; the node's current builds decide.
+                    os_log_debug(ApolloFixLog(), "[ApolloFix] [FeedVideoScrolling] empty pre-warm result from an earlier round dropped node=%p", strongNode);
+                    return;
+                }
+                [current.outstanding removeObject:build];
+                if (current.outstanding.count) {
+                    // Came back empty after a stall, and the other build for
+                    // this asset is still in flight, maybe holding the node
+                    // lock or stuck in AVFoundation. Texture's path would wait
+                    // behind it on the main thread; keep waiting for that
+                    // build instead.
+                    ApolloLog(@"[FeedVideoScrolling] pre-warm attempt %lu produced no player after a stall node=%p — waiting for the other build",
+                              (unsigned long)build.attempt, strongNode);
+                    return;
+                }
+                // Every build for this asset came back empty and none is still
+                // in flight, so falling through to Texture's path below can't
+                // wait behind one of ours.
             }
             objc_setAssociatedObject(strongNode, kApolloFeedVideoPrewarmAssetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             id currentAsset = [strongNode asset];
@@ -319,9 +337,9 @@ static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArr
             }
             if (!player) {
                 // Nothing to attach but the node still wants this asset, and
-                // no other build is in flight (no stall happened): run
-                // Texture's own path so it reports/handles the failure exactly
-                // as it would have without us.
+                // every build for it has come back empty: run Texture's own
+                // path so it reports/handles the failure exactly as it would
+                // have without us.
                 ApolloLog(@"[FeedVideoScrolling] pre-warm produced no player node=%p — falling back to Texture's path", strongNode);
                 ApolloFeedVideoPrewarmRunStockPath(strongNode, asset, keys);
                 return;
@@ -375,7 +393,7 @@ static BOOL ApolloFeedVideoPrewarmPlayer(ASVideoNode *node, AVAsset *asset, NSAr
     }
     if (![asset isPlayable]) return NO;
 
-    ApolloFeedVideoPrewarmStart(node, asset, keys, 1);
+    ApolloFeedVideoPrewarmStart(node, asset, keys, nil);
     return YES;
 }
 
@@ -487,10 +505,9 @@ static void ApolloFeedVideoPreloadVideoSizes(AVAsset *asset) {
 // it. When that track's size hasn't loaded yet the read loads it synchronously
 // on the main thread. AVFoundation reports it ("[AVFoundation Hang Risk] Asset
 // track property "naturalSize" accessed synchronously before being loaded"),
-// and the wait also holds up every other asset's track property loads, so on a
-// slow host one feed video can freeze scrolling and leave the next ones
-// spinning (#1698/#1714/#1720/#1721 on upstream). Seen 84 times in one
-// 5-minute feed session on an iPhone 15 Pro (build 374).
+// and the wait also holds up every other asset's track property loads, so one
+// slow feed video can stall scrolling and hold up the videos after it. Seen 84
+// times in one 5-minute feed session on an iPhone 15 Pro.
 //
 // When a video track's size isn't loaded, load it asynchronously first and
 // replay the delegate call on the main thread once it is. Only a node's newest
