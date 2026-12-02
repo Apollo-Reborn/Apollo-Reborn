@@ -80,6 +80,8 @@ static NSDictionary<NSString *, NSString *> *ApolloHoustonQuery(NSURL *url);
 
 static NSString *const kApolloHoustonInfoEndpoint = @"/api/info.json";
 static NSString *const kApolloHoustonMoreChildrenEndpoint = @"/api/morechildren.json";
+static NSString *const kApolloHoustonSubredditListingEndpoint = @"/r/<sub>/<sort>.json";
+static NSString *const kApolloHoustonPopularEndpoint = @"/r/popular/hot.json";
 
 // A request path as Houston takes it: the legacy path ending in ".json", from
 // the forms Apollo and the tweak send it in ("/api/info", "/api/info.json" and
@@ -146,8 +148,8 @@ static NSString *ApolloHoustonEndpoint(NSString *method, NSString *legacyPath) {
         NSString *subreddit = [segments[1] lowercaseString];
         NSString *last = segments.count == 3 ? segments[2] : nil;
         if ([specialSubreddits containsObject:subreddit] || [subreddit hasPrefix:@"u_"]) return nil;
-        if ([subreddit isEqualToString:@"popular"]) return [last isEqualToString:@"hot"] ? @"/r/popular/hot.json" : nil;
-        if (!last || [listingSorts containsObject:last]) return @"/r/<sub>/<sort>.json";
+        if ([subreddit isEqualToString:@"popular"]) return [last isEqualToString:@"hot"] ? kApolloHoustonPopularEndpoint : nil;
+        if (!last || [listingSorts containsObject:last]) return kApolloHoustonSubredditListingEndpoint;
         if ([last isEqualToString:@"about"]) return @"/r/<sub>/about.json";
     }
     return nil;
@@ -521,6 +523,87 @@ NSString *ApolloHoustonStatusSummary(void) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
+// MARK: - Lists Houston is answering
+
+// Listings whose last request Houston answered, as "<account> <legacy path>",
+// lowercased. A decline takes the listing out again, so a list here is one
+// whose pages are coming from the GraphQL API right now
+// (ApolloHoustonAnswersListing). In memory only, and a path in it is never
+// logged. Every access holds @synchronized on the set.
+static NSMutableSet<NSString *> *ApolloHoustonAnsweredListings(void) {
+    static NSMutableSet *listings;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ listings = [NSMutableSet set]; });
+    return listings;
+}
+
+// More listings than anyone opens in a launch; past it the record starts over,
+// and the lists it forgets wait for a rate limit like any other.
+static const NSUInteger kApolloHoustonMaxAnsweredListings = 256;
+
+// The record's key for a listing Houston has an endpoint for, or nil. `path`
+// in any form a request or RedditKit writes it ("/r/apple/hot.json",
+// "r/apple/hot").
+static NSString *ApolloHoustonListingKey(NSString *username, NSString *path) {
+    if (username.length == 0 || path.length == 0) return nil;
+    NSString *legacyPath = ApolloHoustonNormalizedPath([path hasPrefix:@"/"] ? path : [@"/" stringByAppendingString:path]);
+    NSString *endpoint = legacyPath ? ApolloHoustonEndpoint(@"GET", legacyPath) : nil;
+    if (![endpoint isEqualToString:kApolloHoustonSubredditListingEndpoint] && ![endpoint isEqualToString:kApolloHoustonPopularEndpoint]) return nil;
+    return [NSString stringWithFormat:@"%@ %@", username.lowercaseString, legacyPath.lowercaseString];
+}
+
+// A request for `legacyPath` on `username`'s account ended: answered
+// (`declineCode` nil) or declined. A `rate-limited` or `stale-hash` decline is
+// about Houston, not the listing: it pauses or stops Houston, which
+// ApolloHoustonAnswersListing reads for itself, and the record stays for when
+// Houston is back. It stays through Use GraphQL being switched off too, for
+// the same reason. Requests ending out of order can leave the older one's
+// outcome; the next request for the listing corrects it.
+static void ApolloHoustonNoteListing(NSString *username, NSString *legacyPath, NSString *declineCode) {
+    if ([declineCode isEqualToString:@"rate-limited"] || [declineCode isEqualToString:@"stale-hash"]) return;
+    NSString *key = ApolloHoustonListingKey(username, legacyPath);
+    if (!key) return;
+    NSMutableSet *listings = ApolloHoustonAnsweredListings();
+    @synchronized (listings) {
+        if (declineCode) {
+            [listings removeObject:key];
+            return;
+        }
+        if (listings.count >= kApolloHoustonMaxAnsweredListings) [listings removeAllObjects];
+        [listings addObject:key];
+    }
+}
+
+BOOL ApolloHoustonAnswersListing(NSString *path, NSString *username) {
+    if (ApolloHoustonCurrentState() != ApolloHoustonStateRunning) return NO;
+    NSString *key = ApolloHoustonListingKey(username, path);
+    if (!key) return NO;
+    NSMutableSet *listings = ApolloHoustonAnsweredListings();
+    @synchronized (listings) {
+        return [listings containsObject:key];
+    }
+}
+
+#if APOLLO_SIM_BUILD
+// How many of the next requests the debug bridge wants declined. Guarded by
+// @synchronized on the answered-listings set, which is always there.
+static NSInteger sHoustonSimDeclines = 0;
+
+void ApolloHoustonSimDeclineNext(NSInteger count) {
+    @synchronized (ApolloHoustonAnsweredListings()) {
+        sHoustonSimDeclines = MAX(0, count);
+    }
+}
+
+static BOOL ApolloHoustonSimTakeDecline(void) {
+    @synchronized (ApolloHoustonAnsweredListings()) {
+        if (sHoustonSimDeclines <= 0) return NO;
+        sHoustonSimDeclines--;
+        return YES;
+    }
+}
+#endif
+
 // MARK: - Calling Houston
 
 static NSDictionary *ApolloHoustonHandleRound(NSDictionary *input) {
@@ -883,6 +966,7 @@ static BOOL ApolloHoustonRunAbandoned(ApolloHoustonRun *run) {
 }
 
 static void ApolloHoustonRunDeclined(ApolloHoustonRun *run, NSString *code, NSString *reason) {
+    ApolloHoustonNoteListing(run.username, run.legacyPath, code.length ? code : @"unexpected");
     for (ApolloHoustonProtocol *protocol in ApolloHoustonFinishRun(run)) {
         [protocol runDeclinedWithCode:code reason:reason];
     }
@@ -908,6 +992,14 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     // The request as the logs name it: its endpoint, with a lookup's ID count.
     NSString *label = run.ids.count ? [NSString stringWithFormat:@"%@ (%lu ids)", endpoint, (unsigned long)run.ids.count] : endpoint;
 
+#if APOLLO_SIM_BUILD
+    if (ApolloHoustonSimTakeDecline()) {
+        ApolloLog(@"[Houston] %@: declined failed (the debug bridge asked for it); using the usual route", label);
+        ApolloHoustonRunDeclined(run, @"failed", @"declined by the debug bridge");
+        return;
+    }
+#endif
+
     NSString *bearer = nil;
     // Why a request that didn't get a reply or a decline takes the usual route
     // (the tweak's own decline codes, ApolloHouston.h).
@@ -929,6 +1021,9 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
                 giveUpReason = @"reply without a body";
                 break;
             }
+            // Only a page of posts counts as an answer (a reply with an
+            // error status would be the listing failing).
+            ApolloHoustonNoteListing(run.username, run.legacyPath, status.integerValue < 300 ? nil : @"status");
             NSArray<ApolloHoustonProtocol *> *waiting = ApolloHoustonFinishRun(run);
             ApolloLog(@"[Houston] %@: reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", label, status,
                       (long)round, (unsigned long)body.length, (CFAbsoluteTimeGetCurrent() - started) * 1000,

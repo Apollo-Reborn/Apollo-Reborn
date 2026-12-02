@@ -47,6 +47,24 @@ void ApolloHoustonSetEnabled(BOOL enabled);
 // without Houston or an active API-Key-Free account.
 void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames);
 
+// Whether a list's pages are coming from Houston: `path` is the listing's
+// legacy path in any form ("r/apple/hot.json" as RedditKit has it), `username`
+// the account its requests go out as. YES while Houston is taking requests
+// (Use GraphQL on, not paused or stopped) and it answered the last request for
+// that listing on that account; NO once it declines one, until it answers the
+// listing again. For a list deciding whether its next page waits for Reddit's
+// rate limit on the account's cookie (ApolloListEmptyState.xm): the GraphQL
+// API is counted separately, so a page Houston answers isn't refused with it.
+// Any thread.
+BOOL ApolloHoustonAnswersListing(NSString *_Nullable path, NSString *_Nullable username);
+
+#if APOLLO_SIM_BUILD
+// Debug bridge ("houston decline <n>"): Houston declines the next `count`
+// requests it takes as `failed` before making a call, as when the GraphQL API
+// can't answer them, so each goes out by its usual route. 0 cancels.
+void ApolloHoustonSimDeclineNext(NSInteger count);
+#endif
+
 // MARK: Status (since launch, for the GraphQL settings screen)
 
 // Whether Houston is taking requests right now.
