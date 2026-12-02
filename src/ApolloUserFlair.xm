@@ -2,13 +2,11 @@
 #import "ApolloCommon.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloMemoryDiagnostics.h"
-#import "ApolloScrapeWebView.h"
 #import "ApolloOwnCommentFlair.h"
 #import "ApolloState.h"
 #import "ApolloUserFlair.h"
 #import "ApolloWebJSON.h"
 #import "ApolloWebSessionStore.h"
-#import <WebKit/WebKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -36,9 +34,9 @@ static char kApolloUserFlairOptionDisplayFlairsKey;
 static const NSUInteger kApolloUserFlairMaxLength = 64;
 
 // The emoji catalogue is a cross-thread invariant: Texture/own-flair recovery
-// can read it on arbitrary queues while network/WebKit paths update it. One
+// can read it on arbitrary queues while network paths update it. One
 // private monitor guards both the catalogue and its partial-key set.
-// The WebKit in-flight map, by contrast, is strictly main-thread-owned.
+// The web emoji in-flight map, by contrast, is strictly main-thread-owned.
 static NSObject *sApolloUserFlairEmojiCacheLock;
 static NSObject *sApolloUserFlairCapturedOptionsLock;
 static NSMutableDictionary<NSString *, NSArray *> *sApolloUserFlairEmojiListCache;
@@ -743,53 +741,67 @@ static NSMutableDictionary<NSString *, NSArray *> *ApolloUserFlairEmojiListCache
 
 static NSMutableDictionary<NSString *, id> *ApolloUserFlairWebEmojiFetches(void);
 
-static NSArray<NSHTTPCookie *> *ApolloUserFlairCookiesFromHeader(NSString *header) {
-    if (header.length == 0) return @[];
-    NSMutableArray *cookies = [NSMutableArray array];
-    NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-    for (NSString *rawPair in [header componentsSeparatedByString:@";"]) {
-        NSString *pair = [rawPair stringByTrimmingCharactersInSet:whitespace];
-        NSRange separator = [pair rangeOfString:@"="];
-        if (separator.location == NSNotFound || separator.location == 0) continue;
-        NSString *name = [[pair substringToIndex:separator.location] stringByTrimmingCharactersInSet:whitespace];
-        NSString *value = [pair substringFromIndex:separator.location + 1];
-        if (name.length == 0) continue;
-        NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:@{
-            NSHTTPCookieName: name,
-            NSHTTPCookieValue: value,
-            NSHTTPCookieDomain: @".reddit.com",
-            NSHTTPCookiePath: @"/",
-            NSHTTPCookieSecure: @"TRUE",
-        }];
-        if (cookie) [cookies addObject:cookie];
-    }
-    return cookies;
+// When a subreddit's web emoji fetch last failed (lowercased key). Failures are
+// not cached and callers ask again whenever they render a flair, so wait
+// this long before loading the endpoint again for that subreddit.
+static const NSTimeInterval kApolloUserFlairWebEmojiRetryInterval = 10 * 60;
+static NSMutableDictionary<NSString *, NSDate *> *ApolloUserFlairWebEmojiFailures(void) {
+    NSCAssert([NSThread isMainThread], @"Web emoji failure times are main-thread confined");
+    static NSMutableDictionary<NSString *, NSDate *> *failures = nil;
+    if (!failures) failures = [NSMutableDictionary dictionary];
+    return failures;
 }
 
 // Reddit's OAuth emoji endpoint deliberately rejects website-session cookies.
-// Shreddit exposes the same catalog through a signed-in web-only endpoint. Load
-// a subreddit page in a hidden WKWebView, then make that request in its page
-// context once the flair control is ready. The active keyless account's exact
-// cookies stay isolated in that web view, and a document-start fetch wrapper
-// converts the HTML response into a small JSON array for Apollo.
-@interface ApolloUserFlairWebEmojiFetch : NSObject <WKNavigationDelegate>
-@property (nonatomic, strong) WKWebView *web;
+// Shreddit exposes the same catalog through a signed-in web-only endpoint,
+// /svc/shreddit/<sub>/emojis/USER_FLAIR. Fetch it directly with the active
+// API-key-free account's cookie header and read the emojis out of the HTML: the
+// list is an <emoji-typeahead> element holding one li[data-token][data-url] per
+// emoji (the response is wrapped in Shreddit's full app shell).
+static const NSTimeInterval kApolloUserFlairWebEmojiTimeout = 20.0;
+// A catalog response is ~380 KB (measured with 39 emojis); refuse anything absurd.
+static const NSUInteger kApolloUserFlairWebEmojiMaxBytes = 4 * 1024 * 1024;
+
+static NSString *ApolloUserFlairHTMLAttribute(NSString *tag, NSString *name);
+static NSString *ApolloUserFlairDecodeHTML(NSString *html);
+
+// Returns the emoji items in a USER_FLAIR emoji response, or nil when the HTML is
+// not one (no items and no <emoji-typeahead>: a login page or a bot challenge,
+// which must not be cached as an empty catalog). Each item is
+// @{ @"name": <token without colons>, @"url": <image url> }.
+static NSArray<NSDictionary<NSString *, NSString *> *> *ApolloUserFlairEmojisFromHTML(NSString *html) {
+    if (html.length == 0) return nil;
+    static NSRegularExpression *liRegex = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        liRegex = [NSRegularExpression regularExpressionWithPattern:@"<li\\b[^>]*\\bdata-token\\s*=[^>]*>"
+                                                            options:NSRegularExpressionCaseInsensitive error:NULL];
+    });
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSTextCheckingResult *match in [liRegex matchesInString:html options:0 range:NSMakeRange(0, html.length)]) {
+        NSString *tag = [html substringWithRange:match.range];
+        NSString *name = ApolloUserFlairDecodeHTML(ApolloUserFlairHTMLAttribute(tag, @"data-token"));
+        NSString *url = ApolloUserFlairDecodeHTML(ApolloUserFlairHTMLAttribute(tag, @"data-url"));
+        if ([name hasPrefix:@":"]) name = [name substringFromIndex:1];
+        if ([name hasSuffix:@":"]) name = [name substringToIndex:name.length - 1];
+        if (name.length > 0 && url.length > 0) [items addObject:@{ @"name": name, @"url": url }];
+    }
+    if (items.count == 0 &&
+        [html rangeOfString:@"<emoji-typeahead" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        return nil;
+    }
+    return items;
+}
+
+@interface ApolloUserFlairWebEmojiFetch : NSObject
 @property (nonatomic, copy) NSString *subreddit;
 @property (nonatomic, copy) NSString *cacheKey;
 @property (nonatomic, strong) NSArray *fallback;
 @property (nonatomic, strong) NSMutableArray *completions;
-@property (nonatomic) NSUInteger polls;
 @property (nonatomic) BOOL finished;
 @end
 
 @implementation ApolloUserFlairWebEmojiFetch
-// Last-resort insurance: Create attaches the web view, so the window (not this
-// object) holds the strong reference — dropping the fetch without Destroy would
-// orphan an attached web view behind the app. Every normal path already goes
-// through Destroy; this makes "no orphaned attached web view" structural.
-- (void)dealloc {
-    ApolloScrapeWebViewDestroy(_web);
-}
 - (instancetype)initWithSubreddit:(NSString *)subreddit fallback:(NSArray *)fallback {
     if ((self = [super init])) {
         _subreddit = [subreddit copy];
@@ -805,91 +817,53 @@ static NSArray<NSHTTPCookie *> *ApolloUserFlairCookiesFromHeader(NSString *heade
 }
 
 - (void)start {
-    self.polls = 0;
-    // No window lookup: the scrape web view is deliberately never added to one
-    // (ApolloScrapeWebView.h explains why), and it sizes its own viewport.
-    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    // Keep this account's cookies isolated from other API-free accounts and
-    // from any unrelated Reddit login left in WebKit's shared browser store.
-    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
-    NSString *hook = @"(function(){var f=window.fetch;if(!f)return;window.fetch=function(){var a=arguments,u=String(a[0]&&a[0].url||a[0]),match=/\\/svc\\/shreddit\\/[^/]+\\/emojis\\/USER_FLAIR/i.test(u);var p=f.apply(this,a);if(match){p.then(function(r){r.clone().text().then(function(t){try{var d=new DOMParser().parseFromString(t,'text/html'),items=Array.from(d.querySelectorAll('li[data-token][data-url]')).map(function(n){var name=n.getAttribute('data-token')||'',url=n.getAttribute('data-url')||'';if(name.charAt(0)===':')name=name.slice(1);if(name.charAt(name.length-1)===':')name=name.slice(0,-1);return{name:name,url:url};}).filter(function(x){return x.name&&x.url;});window.__apolloEmojiCatalog={state:'done',status:r.status,length:t.length,items:items};}catch(e){window.__apolloEmojiCatalog={state:'error',error:String(e)};}}).catch(function(e){window.__apolloEmojiCatalog={state:'error',error:String(e)};});}).catch(function(e){window.__apolloEmojiCatalog={state:'error',error:String(e)};});}return p;};})();";
-    WKUserScript *script = [[WKUserScript alloc] initWithSource:hook injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO];
-    [config.userContentController addUserScript:script];
-    ApolloWebSessionEntry *session = ApolloActiveWebSession();
-    NSArray<NSHTTPCookie *> *cookies = ApolloUserFlairCookiesFromHeader(session.cookieHeader);
-    if (cookies.count == 0) {
+    NSString *cookieHeader = ApolloActiveWebSession().cookieHeader;
+    if (cookieHeader.length == 0) {
         [self finishWithItems:nil status:0 responseLength:0 reason:@"active web session has no cookies"];
         return;
     }
     NSString *encoded = [self.subreddit stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet] ?: self.subreddit;
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:
-        [NSString stringWithFormat:@"https://sh.reddit.com/r/%@/", encoded]]];
-    [request setValue:session.cookieHeader forHTTPHeaderField:@"Cookie"];
-    dispatch_group_t cookieGroup = dispatch_group_create();
-    WKHTTPCookieStore *cookieStore = config.websiteDataStore.httpCookieStore;
-    for (NSHTTPCookie *cookie in cookies) {
-        dispatch_group_enter(cookieGroup);
-        [cookieStore setCookie:cookie completionHandler:^{ dispatch_group_leave(cookieGroup); }];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://www.reddit.com/svc/shreddit/%@/emojis/USER_FLAIR", encoded]];
+    if (!url) {
+        [self finishWithItems:nil status:0 responseLength:0 reason:@"invalid subreddit name"];
+        return;
     }
-    __weak typeof(self) weakSelf = self;
-    dispatch_group_notify(cookieGroup, dispatch_get_main_queue(), ^{
-        typeof(self) self = weakSelf;
-        if (!self || self.finished) return;
-        ApolloScrapeWebViewCreate(config, ^(WKWebView *web) {
-            // Blocker resolution is one more async hop — re-check liveness.
-            typeof(self) ss = weakSelf;
-            if (!ss || ss.finished) return;
-            ss.web = web;
-            web.navigationDelegate = ss;
-            web.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
-            [web loadRequest:request];
-            [ss pollAfter:2.5];
-        });
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:kApolloUserFlairWebEmojiTimeout];
+    // Send exactly this account's cookies, never whatever a shared jar holds.
+    request.HTTPShouldHandleCookies = NO;
+    [request setValue:cookieHeader forHTTPHeaderField:@"Cookie"];
+    [request setValue:@"text/html,application/xhtml+xml" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+   forHTTPHeaderField:@"User-Agent"];
+
+    static NSURLSession *session = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        config.HTTPCookieStorage = nil;
+        config.HTTPShouldSetCookies = NO;
+        config.URLCache = nil;
+        session = [NSURLSession sessionWithConfiguration:config];
     });
-}
-
-- (void)pollAfter:(NSTimeInterval)delay {
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf poll]; });
-}
-
-- (void)poll {
-    if (!self.web || self.finished) return;
-    self.polls++;
-    NSString *encoded = [self.subreddit stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet] ?: self.subreddit;
-    NSString *js = [NSString stringWithFormat:@"(function(){if(window.__apolloEmojiCatalog)return JSON.stringify(window.__apolloEmojiCatalog);var edit=document.querySelector('button[aria-label=\"Edit user flair\"]');if(edit&&!window.__apolloDirectEmojiRequest){window.__apolloDirectEmojiRequest=true;fetch('/svc/shreddit/%@/emojis/USER_FLAIR');}return JSON.stringify({state:'waiting',foundEdit:!!edit});})()", encoded];
-    __weak typeof(self) weakSelf = self;
-    [self.web evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
-        typeof(self) self = weakSelf;
-        if (!self || self.finished) return;
-        NSDictionary *payload = nil;
-        if ([result isKindOfClass:[NSString class]]) {
-            NSData *data = [(NSString *)result dataUsingEncoding:NSUTF8StringEncoding];
-            id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-            if ([json isKindOfClass:[NSDictionary class]]) payload = json;
+    // The fetch object stays alive in the in-flight map until it finishes.
+    [[session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        NSArray *items = nil;
+        NSString *reason = error.localizedDescription;
+        if (!reason && data.length > kApolloUserFlairWebEmojiMaxBytes) reason = @"emoji response too large";
+        if (!reason && status == 200) {
+            NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+                ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+            items = ApolloUserFlairEmojisFromHTML(html);
+            if (!items) reason = [NSString stringWithFormat:@"no emoji list in response (%@)", response.URL.path ?: @"?"];
+        } else if (!reason) {
+            reason = [NSString stringWithFormat:@"HTTP %ld", (long)status];
         }
-        NSString *state = [payload[@"state"] isKindOfClass:[NSString class]] ? payload[@"state"] : @"";
-        if ([state isEqualToString:@"done"]) {
-            NSArray *items = [payload[@"items"] isKindOfClass:[NSArray class]] ? payload[@"items"] : @[];
-            [self finishWithItems:items
-                           status:[payload[@"status"] integerValue]
-                   responseLength:[payload[@"length"] unsignedIntegerValue]
-                           reason:nil];
-            return;
-        }
-        if ([state isEqualToString:@"error"]) {
-            [self finishWithItems:nil status:0 responseLength:0
-                           reason:[payload[@"error"] isKindOfClass:[NSString class]] ? payload[@"error"] : @"web response error"];
-            return;
-        }
-        if (self.polls >= 12) {
-            NSString *reason = error.localizedDescription ?: ([payload[@"foundEdit"] boolValue]
-                ? @"emoji response timed out" : @"flair editor button was not found");
-            [self finishWithItems:nil status:0 responseLength:0 reason:reason];
-            return;
-        }
-        [self pollAfter:1.5];
-    }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self finishWithItems:items status:status responseLength:data.length reason:reason];
+        });
+    }] resume];
 }
 
 - (void)finishWithItems:(NSArray *)items status:(NSInteger)status
@@ -926,8 +900,9 @@ static NSArray<NSHTTPCookie *> *ApolloUserFlairCookiesFromHeader(NSString *heade
               self.subreddit, (long)status, (unsigned long)responseLength,
               (unsigned long)result.count, validResponse ? @"no" : @"yes", reason ?: @"none");
 
-    ApolloScrapeWebViewDestroy(self.web);
-    self.web = nil;
+    if (validResponse) [ApolloUserFlairWebEmojiFailures() removeObjectForKey:self.cacheKey];
+    else ApolloUserFlairWebEmojiFailures()[self.cacheKey] = [NSDate date];
+
     NSMutableDictionary *fetches = ApolloUserFlairWebEmojiFetches();
     if (fetches[self.cacheKey] == self) [fetches removeObjectForKey:self.cacheKey];
     NSArray *callbacks = [self.completions copy];
@@ -935,13 +910,6 @@ static NSArray<NSHTTPCookie *> *ApolloUserFlairCookiesFromHeader(NSString *heade
     for (void (^callback)(NSArray *) in callbacks) callback(result ?: @[]);
 }
 
-- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self finishWithItems:nil status:0 responseLength:0 reason:error.localizedDescription];
-}
-
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
-    [self finishWithItems:nil status:0 responseLength:0 reason:@"web content process terminated"];
-}
 @end
 
 static NSMutableDictionary<NSString *, id> *ApolloUserFlairWebEmojiFetches(void) {
@@ -958,6 +926,23 @@ static void ApolloUserFlairFetchEmojisViaWeb(NSString *subreddit, NSArray *fallb
         ApolloUserFlairWebEmojiFetch *fetch = fetches[key];
         if (fetch) {
             [fetch addCompletion:completion];
+            return;
+        }
+        NSDate *failedAt = ApolloUserFlairWebEmojiFailures()[key];
+        if (failedAt && -failedAt.timeIntervalSinceNow < kApolloUserFlairWebEmojiRetryInterval) {
+            ApolloLog(@"[UserFlair][Web] emoji catalog r/%@ skipped: last fetch failed %.0fs ago",
+                      subreddit, -failedAt.timeIntervalSinceNow);
+            if (completion) completion(fallback ?: @[]);
+            return;
+        }
+        // This request spends the same per-session budget as the feed loads, so
+        // like the other optional reads it waits out the session's 429 hold. Not a
+        // failure of this subreddit's fetch, so it isn't recorded as one.
+        NSTimeInterval hold = ApolloWebJSONOptionalReadBackoff(ApolloActiveWebSessionUsername());
+        if (hold > 0) {
+            ApolloLog(@"[UserFlair][Web] emoji catalog r/%@ skipped: web session rate-limited for %.0fs",
+                      subreddit, hold);
+            if (completion) completion(fallback ?: @[]);
             return;
         }
         fetch = [[ApolloUserFlairWebEmojiFetch alloc] initWithSubreddit:subreddit fallback:fallback];

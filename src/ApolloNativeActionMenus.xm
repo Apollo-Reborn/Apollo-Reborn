@@ -1716,7 +1716,8 @@ static UIMenu *ApolloNativeActionMenuBuildMenu(id actionController, BOOL moderat
 
     // Sort sheets and their nested time-range sheets mark the current choice.
     BOOL showsCurrentChoice =
-        objc_getAssociatedObject(actionController, &kApolloNativeActionMenuShowsCurrentChoiceKey) != nil;
+        objc_getAssociatedObject(actionController, &kApolloNativeActionMenuShowsCurrentChoiceKey) != nil &&
+        !ApolloActionMenuHidesNativeCheckmarks(actionController);
 
     for (int64_t i = 0; i < actionCount; i++) {
         uint8_t *element = (uint8_t *)actionsBuffer + 0x20 + i * 0x30;

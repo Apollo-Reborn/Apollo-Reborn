@@ -1593,7 +1593,7 @@ void ApolloNativeFeedSearchRestoreCancelledNavigation(UIViewController *vc) {
 // for a frame and then shoved it down a bar's height. Note the revealed top
 // here; ApolloNativeFeedSearchFinishColumnMove repairs it before it is drawn.
 void ApolloNativeFeedSearchWillMoveBetweenColumns(UIViewController *vc) {
-    if (!ApolloNativeFeedSearchEnabled() || !vc || !NSBIsNativeSearchFeedVC(vc)) return;
+    if (!ApolloNativeFeedSearchEnabled() || !vc || !NSBIsNativeSearchVC(vc)) return;
     UIScrollView *table = NSBTableForVC(vc);
     BOOL atRest = table && fabs(table.contentOffset.y + table.adjustedContentInset.top) <= 2.0;
     BOOL revealed = CGRectGetHeight(vc.navigationItem.searchController.searchBar.bounds) > 1.0;
@@ -1610,7 +1610,7 @@ void ApolloNativeFeedSearchWillMoveBetweenColumns(UIViewController *vc) {
 // The appearance may have begun (viewWillAppear: drops `visible`), so this
 // checks the moved list directly rather than through the settled-geometry gate.
 void ApolloNativeFeedSearchFinishColumnMove(UIViewController *vc) {
-    if (!ApolloNativeFeedSearchEnabled() || !vc || !NSBIsNativeSearchFeedVC(vc)) return;
+    if (!ApolloNativeFeedSearchEnabled() || !vc || !NSBIsNativeSearchVC(vc)) return;
     ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
     if (!state.columnMoveRevealed) return;
     state.columnMoveRevealed = NO;
@@ -1765,7 +1765,24 @@ static void NSBViewWillDisappear(UIViewController *vc) {
     // inset). Apollo's query/results live on the VC, not on the controller, so
     // nothing is lost — viewWillAppear re-syncs the bar text on return.
     UISearchController *sc = [vc navigationItem].searchController;
-    if (sc.active) sc.active = NO;
+    if (!sc.active) return;
+    // Not during a swipe: deactivating here animates UIKit's dismissal inside
+    // the interactive transition, and letting go plays it back in reverse, so
+    // the bar stays laid out as searching (narrow field, cancel button, no
+    // title) for an inactive controller. UIKit already ends it without
+    // animation as a pop starts and the item leaves the bar
+    // (-[UINavigationBar _setItems:transition:reset:]). Apollo's forward swipe
+    // is a push, which keeps the item on the stack, so end it the same way
+    // once that swipe goes ahead.
+    id<UIViewControllerTransitionCoordinator> coordinator = vc.transitionCoordinator;
+    if (coordinator.isInteractive) {
+        [coordinator notifyWhenInteractionChangesUsingBlock:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            if (context.isCancelled || !sc.active) return;
+            [UIView performWithoutAnimation:^{ sc.active = NO; }];
+        }];
+        return;
+    }
+    sc.active = NO;
 }
 
 %hook _TtC6Apollo21ASTableViewController

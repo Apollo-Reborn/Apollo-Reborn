@@ -74,6 +74,26 @@ int main(void) {
         CHECK(!s.waitingForRateLimit, "another account's hold doesn't make this account's list wait");
         ApolloListRecordOutcome(nil, ApolloListOutcomeFailed, YES); // a list with no state: no crash
 
+        // Whose hold a list's next page waits on: the account the request goes out as.
+        // Mid-switch from A to B the saved selection still says A; a list must never be judged by it
+        // while the live selection or its own first page names the account.
+        ApolloListLoadState *listB = State(@"b");
+        ApolloListLoadState *listA = State(@"a");
+        CHECK([ApolloListNextPageAccountFor(listB, @"b", @"a") isEqualToString:@"b"],
+              "mid-switch, the incoming account's list is judged by the incoming account, not the saved outgoing one");
+        CHECK([ApolloListNextPageAccountFor(listA, @"b", @"a") isEqualToString:@"b"],
+              "a list still showing the outgoing account's page goes out as the account selected now");
+        CHECK([ApolloListNextPageAccountFor(nil, @"b", @"a") isEqualToString:@"b"],
+              "a list with no first page tracked follows the live selection");
+        CHECK([ApolloListNextPageAccountFor(listB, nil, @"a") isEqualToString:@"b"],
+              "with the live selection unreadable, the list's own first-page account stands in before the saved one");
+        CHECK(ApolloListNextPageAccountFor(State(nil), nil, @"a") == nil,
+              "an API-key account's list isn't handed to the saved selection's account");
+        CHECK([ApolloListNextPageAccountFor(nil, nil, @"a") isEqualToString:@"a"],
+              "only a list with neither falls back to the saved selection");
+        CHECK(ApolloListNextPageAccountFor(nil, nil, nil) == nil, "nobody signed in: no account, no wait");
+        CHECK(ApolloListNextPageAccountFor(listB, @"", @"a") == listB.account, "an empty live name counts as unreadable");
+
         // Overlapping first pages: Apollo shows the one that arrives last, and the wait follows it.
         s = State(@"a");
         ApolloListRecordOutcome(s, ApolloListOutcomeFailed, YES);

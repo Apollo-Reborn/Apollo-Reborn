@@ -56,6 +56,7 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloSubredditInfoCache.h"
+#import "ApolloNativeSubredditIcons.h"
 #import "ApolloAICloudBridge.h"
 #import "crash/ApolloCrashManager.h"
 #import "crash/ApolloCrashContext.h"
@@ -4129,7 +4130,15 @@ static BOOL ApolloDefaultsKeyChangesNativeFavorites(NSString *key) {
 %hook NSUserDefaults
 
 - (void)setObject:(id)value forKey:(NSString *)key {
-    %orig;
+    // Apollo's subreddit icon tracker saves only this launch's icons over the
+    // stored ones; keep the rest (see ApolloNativeSubredditIcons.h).
+    id saveValue = ApolloNativeSubredditIconValueForSave(self, value, key);
+    if (saveValue != value) {
+        ApolloLog(@"[SubredditIcons] tracker saved %lu icons; kept the saved ones it dropped (%lu in all)",
+                  (unsigned long)ApolloNativeSubredditIconNames(value).count,
+                  (unsigned long)ApolloNativeSubredditIconNames(saveValue).count);
+    }
+    %orig(saveValue, key);
     if (ApolloDefaultsKeyChangesActiveAccount(key)) {
         ApolloInvalidateActiveAccountUsernameCache();
     }
@@ -4347,6 +4356,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyTabBarSwipeNavigation: @NO,
                                     UDKeyDuoUnfoldedFeedLayout: @0,
                                     UDKeyDuoSubredditPanelGlassEnabled: @NO,
+                                    UDKeyDuoFeedSidebarEnabled: @NO,
+                                    UDKeyDuoFeedSidebarStyle: @(ApolloDuoFeedSidebarStyleStandard),
+                                    UDKeyDuoFeedSidebarContent: @(ApolloDuoFeedSidebarContentFavorites),
                                     UDKeySubredditSwitcherSheetEnabled: @(ApolloDeviceIsDuo()),
                                     UDKeyIPadPaneLayout: @NO,
                                     UDKeyLiquidGlassEnabled: @YES,
@@ -4678,6 +4690,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sTabBarSwipeNavigation = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyTabBarSwipeNavigation];
     sDuoUnfoldedFeedLayout = [standardDefaults integerForKey:UDKeyDuoUnfoldedFeedLayout];
     sDuoSubredditPanelGlassEnabled = [standardDefaults boolForKey:UDKeyDuoSubredditPanelGlassEnabled];
+    sDuoFeedSidebarEnabled = [standardDefaults boolForKey:UDKeyDuoFeedSidebarEnabled];
+    sDuoFeedSidebarStyle = [standardDefaults integerForKey:UDKeyDuoFeedSidebarStyle];
+    sDuoFeedSidebarContent = [standardDefaults integerForKey:UDKeyDuoFeedSidebarContent];
     sSubredditSwitcherSheetEnabled = [standardDefaults boolForKey:UDKeySubredditSwitcherSheetEnabled];
     // Value 1 belonged to the removed side-by-side experiment. Keep Focused
     // feed at 2 so existing selections survive this menu cleanup.
