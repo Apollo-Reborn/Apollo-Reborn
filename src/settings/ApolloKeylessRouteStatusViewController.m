@@ -1,6 +1,8 @@
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 
 #import "ApolloCommon.h"
+#import "ApolloHouston.h"
+#import "settings/ApolloHoustonSettingsViewController.h"
 #import "ApolloToast.h"
 #import "ApolloWebJSONRoutes.h"
 #import "ApolloWebJSONRouteUpdates.h"
@@ -25,6 +27,13 @@ static NSString *ApolloRouteStatusAgo(NSTimeInterval at) {
                                                       target:self action:@selector(refresh)];
     // A report's log then shows what the user was looking at.
     ApolloLog(@"[WebJSON] %@", ApolloWebJSONRouteStatusSummary());
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Back from the GraphQL screen, where the switch may have changed. Updated
+    // in place: a reload here would move the list (settings/README.md).
+    [self cellForRowID:@"routes.graphql"].detailTextLabel.text = ApolloHoustonStatusHeadline();
 }
 
 - (void)refresh {
@@ -76,6 +85,18 @@ static NSString *ApolloRouteStatusAgo(NSTimeInterval at) {
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     NSString *account = ApolloActiveWebSessionUsername();
     NSMutableArray<ApolloSettingsSection *> *sections = [NSMutableArray array];
+
+    ApolloSettingsRow *graphql =
+        [ApolloSettingsRow disclosureRowWithID:@"routes.graphql"
+                                         title:@"GraphQL (Beta)"
+                                        detail:^NSString *{ return ApolloHoustonStatusHeadline(); }
+                                          push:^UIViewController *{
+            return [[ApolloHoustonSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    [sections addObject:
+        [ApolloSettingsSection sectionWithTitle:nil
+                                         footer:@"Answers some reads from Reddit's GraphQL API instead, falling back to the routes below. Off by default."
+                                           rows:@[ graphql ]]];
 
     NSMutableArray<ApolloSettingsRow *> *endpointRows = [NSMutableArray array];
     for (NSDictionary *endpoint in ApolloWebJSONRouteStatusEndpoints()) {
@@ -138,7 +159,7 @@ static NSString *ApolloRouteStatusAgo(NSTimeInterval at) {
 }
 
 - (void)copySummary {
-    NSString *summary = ApolloWebJSONRouteStatusSummary();
+    NSString *summary = [NSString stringWithFormat:@"%@\n\n%@", ApolloWebJSONRouteStatusSummary(), ApolloHoustonStatusSummary()];
     UIPasteboard.generalPasteboard.string = summary;
     ApolloLog(@"[WebJSON] %@", summary);
     ApolloShowToastWithStyle(@"Summary Copied", @"Paste it into a bug report", ApolloToastStyleSuccess, nil);

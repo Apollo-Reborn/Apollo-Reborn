@@ -1716,7 +1716,8 @@ static UIMenu *ApolloNativeActionMenuBuildMenu(id actionController, BOOL moderat
 
     // Sort sheets and their nested time-range sheets mark the current choice.
     BOOL showsCurrentChoice =
-        objc_getAssociatedObject(actionController, &kApolloNativeActionMenuShowsCurrentChoiceKey) != nil;
+        objc_getAssociatedObject(actionController, &kApolloNativeActionMenuShowsCurrentChoiceKey) != nil &&
+        !ApolloActionMenuHidesNativeCheckmarks(actionController);
 
     for (int64_t i = 0; i < actionCount; i++) {
         uint8_t *element = (uint8_t *)actionsBuffer + 0x20 + i * 0x30;
@@ -2457,7 +2458,7 @@ static BOOL ApolloLegacyBannedUserActionMenuPresent(id presenter,
     UIViewController *content = [host isKindOfClass:[UINavigationController class]]
         ? ((UINavigationController *)host).topViewController
         : host;
-    if (![content isKindOfClass:objc_getClass("_TtC6Apollo34ModeratorBannedUsersViewController")]) return NO;
+    if (![content isKindOfClass:ApolloClassModeratorBannedUsersViewController]) return NO;
     if (ApolloReadBoolIvar(actionController, "showKeyboardOnAppearanceForTextEntryView", NO)) return NO;
     if (ApolloNativeActionMenuActionControllerHasCustomHeader(actionController)) return NO;
 

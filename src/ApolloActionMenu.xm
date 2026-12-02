@@ -426,6 +426,7 @@ static BOOL ApolloActionMenuApplyNativeLayout(id controller, ApolloActionMenuCon
 
 @interface ApolloActionMenuSlotState : NSObject
 @property (nonatomic, copy) NSArray<ApolloActionMenuSpec *> *specs; // matched, ordered
+@property (nonatomic, copy) NSArray<ApolloActionMenuSpec *> *nativeRowObservers;
 // Which ••• menu this sheet is (ApolloActionMenuLayout.h), nil when it was not
 // opened from one of the customisable entry points.
 @property (nonatomic, copy) ApolloActionMenuContext context;
@@ -571,10 +572,15 @@ static ApolloActionMenuSlotState *ApolloActionMenuSlotsForController(id controll
         }
     }
     NSMutableArray<ApolloActionMenuSpec *> *matched = [NSMutableArray array];
+    NSMutableArray<ApolloActionMenuSpec *> *nativeRowObservers = nil;
     for (ApolloActionMenuSpec *spec in sApolloActionMenuRegistry) {
         BOOL specMatches = NO;
         @try {
             specMatches = spec.matches(controller, menuTitle);
+            if (spec.nativeRowSelected && (specMatches || (spec.observesNativeRows && spec.observesNativeRows(controller, menuTitle)))) {
+                if (!nativeRowObservers) nativeRowObservers = [NSMutableArray array];
+                [nativeRowObservers addObject:spec];
+            }
         } @catch (NSException *exception) {
             ApolloLogError(@"[ActionMenu] spec '%@' matches: threw %@", spec.identifier, exception);
         }
@@ -610,6 +616,7 @@ static ApolloActionMenuSlotState *ApolloActionMenuSlotsForController(id controll
 
     state = [ApolloActionMenuSlotState new];
     state.specs = matched;
+    state.nativeRowObservers = nativeRowObservers;
     state.context = context;
     objc_setAssociatedObject(controller, kApolloActionMenuSlotStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (matched.count > 0) {
@@ -640,6 +647,13 @@ static ApolloActionMenuSlotState *ApolloActionMenuSlotsForController(id controll
 
 void ApolloActionMenuPrepareController(id actionController, NSString *menuTitleHint) {
     (void)ApolloActionMenuSlotsForController(actionController, menuTitleHint);
+}
+
+BOOL ApolloActionMenuHidesNativeCheckmarks(id actionController) {
+    for (ApolloActionMenuSpec *spec in ApolloActionMenuSlotsForController(actionController, nil).nativeRowObservers) {
+        if (spec.hidesNativeCheckmarks && spec.hidesNativeCheckmarks(actionController)) return YES;
+    }
+    return NO;
 }
 
 void ApolloActionMenuPrepareControllerForDirectAction(id actionController) {
@@ -1353,6 +1367,14 @@ static void ApolloActionMenuInstallWillSelect(void) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     ApolloActionMenuSpec *spec = ApolloActionMenuSpecAtIndexPath(self, indexPath);
     if (!spec) {
+        if (indexPath && indexPath.section == 0) {
+            uint16_t kind = ApolloActionMenuNativeKindAtRow(self, indexPath.row);
+            if (kind != UINT16_MAX) {
+                for (ApolloActionMenuSpec *observer in ApolloActionMenuSlotsForController(self, nil).nativeRowObservers) {
+                    observer.nativeRowSelected(self, kind);
+                }
+            }
+        }
         // Keep the Logos directive on its own line. Logos 2.4.1 consumes the
         // remainder of a line containing %orig, which previously dropped the
         // return and closing brace from generated Objective-C++.

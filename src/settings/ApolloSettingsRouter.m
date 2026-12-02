@@ -20,6 +20,7 @@
 #import "settings/CustomAPIViewController.h"
 #import "crash/ApolloCrashReportsViewController.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
+#import "settings/ApolloHoustonSettingsViewController.h"
 #import "settings/InfoRowSettingsViewController.h"
 #import "settings/InlineMediaSettingsViewController.h"
 #import "settings/ApolloRedditTrackingViewController.h"
@@ -118,6 +119,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         add(@"crash-reports", @"Crash Reports", @"Apollo Reborn → Privacy", ApolloSettingsInsetGrouped([ApolloCrashReportsViewController class]));
         add(@"reddit-tracking", @"Reddit Tracking", @"Apollo Reborn → Privacy", ApolloSettingsInsetGrouped([ApolloRedditTrackingViewController class]));
         add(@"keyless-route-status", @"Routes", @"Apollo Reborn → Accounts & API Keys", ApolloSettingsInsetGrouped([ApolloKeylessRouteStatusViewController class]));
+        add(@"graphql", @"GraphQL (Beta)", @"Apollo Reborn → Accounts & API Keys → Routes", ApolloSettingsInsetGrouped([ApolloHoustonSettingsViewController class]));
         add(@"theme-manager", @"Theme Manager", @"Appearance", ^UIViewController *{
             return [[ApolloThemeManagerViewController alloc] init]; // default init = hub/list mode
         });
