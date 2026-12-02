@@ -65,7 +65,7 @@ static NSMutableArray<void (^)(void)> *sWaiters;
 // Real mobile Safari UA for this OS version. WKWebView's default UA is missing
 // the trailing "Version/x ... Safari" token, which marks the request as an
 // embedded web view and measurably raises Reddit's challenge rate.
-static NSString *ApolloScrapeSafariUserAgent(void) {
+NSString *ApolloScrapeSafariUserAgent(void) {
     NSArray<NSString *> *parts = [UIDevice.currentDevice.systemVersion componentsSeparatedByString:@"."];
     NSString *major = parts.count > 0 ? parts[0] : @"18";
     NSString *minor = parts.count > 1 ? parts[1] : @"0";

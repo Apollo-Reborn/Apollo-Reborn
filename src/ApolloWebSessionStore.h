@@ -76,6 +76,10 @@ void ApolloWebSessionRemove(NSString *username);
 // switcher to badge rows as "Web session" without a keychain read per row.
 NSSet<NSString *> *ApolloWebSessionUsernames(void);
 
+// YES when any account has a stored web session, primary or auxiliary. A
+// defaults read (the two username indexes), no keychain access.
+BOOL ApolloWebSessionAnyStored(void);
+
 // The session for the currently-active account (resolved via
 // ApolloActiveAccountUsername(), with a cold-start fallback below), or nil if
 // the active account is an OAuth account / there is no session. This is the

@@ -183,6 +183,12 @@ NSSet<NSString *> *ApolloWebSessionUsernames(void) {
     return [NSSet setWithArray:[raw isKindOfClass:[NSArray class]] ? raw : @[]];
 }
 
+BOOL ApolloWebSessionAnyStored(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    return [defaults arrayForKey:kUDKeyWebSessionUsernameIndex].count > 0
+        || [defaults arrayForKey:kUDKeyWebSessionPollOnlyIndex].count > 0;
+}
+
 #pragma mark - Active-account resolution
 
 // ApolloActiveAccountUsername() (ApolloAccountCredentials.m) now resolves
