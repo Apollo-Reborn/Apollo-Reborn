@@ -465,6 +465,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
     $(SRC_DIR)/settings/SavedCategoriesViewController.m \
     $(SRC_DIR)/TagFiltersViewController.m \
+    $(SRC_DIR)/ApolloTagFilterStore.m \
+    $(SRC_DIR)/ApolloFilterAddPrompt.m \
     $(SRC_DIR)/ApolloPostFilterStore.m \
     $(SRC_DIR)/ApolloPostFilters.xm \
     $(SRC_DIR)/ApolloFiltersBlocksInject.xm \
