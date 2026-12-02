@@ -4,10 +4,10 @@
 // cookie route: POST www.reddit.com/api/submit answers HTTP 200 with
 //   {"json": {"errors": [["BAD_CAPTCHA", "That was a tricky one. Why don't you try that again.", "captcha"]]}}
 // while the same account's /api/needs_captcha is false, and the same submit is taken, on
-// oauth.reddit.com with the desktop web client's token (the one the website itself posts with).
+// oauth.reddit.com with the website client's token (the one the website itself posts with).
 // Checked 2026-11-25 with a submit that can't post (empty title): the cookie answers BAD_CAPTCHA,
-// the desktop token answers NO_TEXT "Post title is required". The mobile web client's token (the
-// one moderator requests use) gets Reddit's 403 block page there, so it's no use for this.
+// the website token answers NO_TEXT "Post title is required". The Android app client's token (the
+// one post search uses) gets Reddit's 403 block page there, so it's no use for this.
 //
 // Apollo can't show a captcha, so on main every retry failed the same way, and the composer called
 // it "Server Error — … this probably means Reddit had a little hiccup. Try again shortly."
@@ -33,7 +33,7 @@
 //
 // So this module, for an API-Key-Free submit that came back as error 201 with no body:
 //  1. sends the request Reddit refused once more, unchanged but for its address and credentials:
-//     oauth.reddit.com with the account's desktop web bearer (ApolloWebJSONDesktopWebBearer) in
+//     oauth.reddit.com with the account's website bearer (ApolloWebJSONKeylessOAuthBearer) in
 //     place of www.reddit.com with the cookie. It is the request as it went out, so a media post
 //     keeps the body the upload code already built (ApolloImageUploadHost.xm). Whatever Reddit
 //     answers (the post, or its own refusal: flair required, posting too often…) goes to Apollo
@@ -60,8 +60,8 @@ static NSString *const kApolloPostSubmitFailureRDKErrorDomain = @"RDKClientError
 // +[RDKClient invalidCaptchaError]: json.errors code containing BAD_CAPTCHA.
 static const NSInteger kApolloPostSubmitFailureInvalidCaptchaCode = 201;
 static NSString *const kApolloPostSubmitFailureCaptchaIssue = @"BAD_CAPTCHA";
-// Sends with the desktop web bearer per submit: the second one follows a refused token (a stale
-// token_v2 is replaced by a minted bearer, ApolloWebJSONInvalidateDesktopWebBearer).
+// Sends with the website bearer per submit: the second one follows a refused token (a stale
+// token_v2 is replaced by a minted bearer, ApolloWebJSONInvalidateOAuthBearerForAccount).
 static const NSUInteger kApolloPostSubmitFailureWebTokenSends = 2;
 
 // The task -postPath: returned for a submit, for its completion to read the request back from.
@@ -170,14 +170,14 @@ static NSString *ApolloPostSubmitFailureFirstErrorCode(id responseObject) {
     return [code isKindOfClass:[NSString class]] ? code : nil;
 }
 
-// Sends `sent` with the account's desktop web bearer. Exactly one of the two blocks runs, once,
+// Sends `sent` with the account's website bearer. Exactly one of the two blocks runs, once,
 // on the main thread: `answered` with Reddit's answer to that send, or `gaveUp` when it couldn't
 // be sent that way or Reddit refused the token (or still asked for the captcha).
 static void ApolloPostSubmitFailureSendWithWebToken(id client, NSString *username, NSURLRequest *sent, NSUInteger sendsLeft,
                                                     ApolloPostSubmitFailureTaskCompletion answered, void (^gaveUp)(NSString *why)) {
     // The bearer may need minting, which waits on the network.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *bearer = ApolloWebJSONDesktopWebBearer(username);
+        NSString *bearer = ApolloWebJSONKeylessOAuthBearer(username);
         dispatch_async(dispatch_get_main_queue(), ^{
             NSURLRequest *request = ApolloPostSubmitFailureWebTokenRequest(sent, bearer);
             SEL selector = @selector(dataTaskWithRequest:completionHandler:);
@@ -192,7 +192,7 @@ static void ApolloPostSubmitFailureSendWithWebToken(id client, NSString *usernam
                     // the post (a suspended account, say), and goes to Apollo below.
                     if (status == 401 || ApolloWebJSONRouteResponseIsBlockPage(response)) {
                         // Reddit refused the token itself; nothing was posted. The next bearer is another one.
-                        ApolloWebJSONInvalidateDesktopWebBearer(username, bearer);
+                        ApolloWebJSONInvalidateOAuthBearerForAccount(username, bearer);
                         if (sendsLeft > 1) {
                             ApolloLog(@"[PostSubmitFailure] oauth.reddit.com refused the website token (HTTP %ld) — sending once more with another", (long)status);
                             ApolloPostSubmitFailureSendWithWebToken(client, username, sent, sendsLeft - 1, answered, gaveUp);

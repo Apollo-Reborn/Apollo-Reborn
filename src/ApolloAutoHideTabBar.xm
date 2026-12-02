@@ -8,6 +8,7 @@
 #import "ApolloCommon.h"
 #import "ApolloTopBarScrollPresentation.h"
 #import "ApolloCompactTabBarView.h"
+#import <WebKit/WebKit.h>
 #import "ApolloListLayoutSupport.h"
 #import "ApolloState.h"
 #import "ApolloDuoRail.h"
@@ -2138,12 +2139,16 @@ static BOOL ApolloCachedScrollWantsNativeMinimize(
     return state.cachedMinimizeEligibility && ApolloDuoAllowsTabBarScrollHiding();
 }
 
+// A page's plain scroll view that stands in for Apollo's table (Traffic Stats).
+static char kApolloTabBarScrollParticipantKey;
+
 static BOOL ApolloTabBarScrollViewParticipates(UIScrollView *scrollView) {
     // Search's landing uses a plain scroll view in place of Apollo's table.
     // Keep its hide/reveal gestures eligible without admitting nested scrollers.
     return [scrollView isKindOfClass:UITableView.class] ||
            [scrollView isKindOfClass:UICollectionView.class] ||
-           [scrollView.accessibilityIdentifier isEqualToString:@"ApolloSearchLanding.Scroll"];
+           [scrollView.accessibilityIdentifier isEqualToString:@"ApolloSearchLanding.Scroll"] ||
+           objc_getAssociatedObject(scrollView, &kApolloTabBarScrollParticipantKey);
 }
 
 static void ApolloBeginTwoGestureRearm(ApolloTabBarScrollRuntimeState *scrollState) {
@@ -2269,6 +2274,130 @@ static BOOL ApolloBarSwipeGestureActive(UINavigationController *nav) {
         ApolloTopBarRestoreNavigationController(nav);
         [nav setNavigationBarHidden:NO animated:animated];
     }
+}
+
+%end
+
+// Friends keeps its three lists (Friends, Posts, Comments) as sibling tables
+// and hides the two that aren't selected. Apollo registers no content scroll
+// view there, so UIKit tracks the first table, the Friends list, even while
+// it's hidden, so scrolling Posts or Comments never minimizes the Left/Right
+// tab bar or the iPhone Duo's header (#1798). Point UIKit at the list that's
+// showing. The custom styles watch every table's pan and don't need this.
+static void ApolloFriendsRegisterVisibleList(UIViewController *controller) {
+    if (!ApolloSupportsNativeTabBarScrollBehavior() || !controller.isViewLoaded) return;
+    if (@available(iOS 15.0, *)) {
+        UIScrollView *visible = nil;
+        for (UIView *view in controller.view.subviews) {
+            if ([view isKindOfClass:UIScrollView.class] && !view.hidden) {
+                visible = (UIScrollView *)view;
+                break;
+            }
+        }
+        if (!visible || [controller contentScrollViewForEdge:NSDirectionalRectEdgeTop] == visible) return;
+        [controller setContentScrollView:visible
+                                 forEdge:NSDirectionalRectEdgeTop | NSDirectionalRectEdgeBottom];
+        ApolloLog(@"[AutoHideTabBarFix] Friends content scroll view -> %@ %p",
+                  NSStringFromClass(visible.class), visible);
+    }
+}
+
+%hook _TtC6Apollo21FriendsViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig(animated);
+    UIViewController *controller = (UIViewController *)self;
+    ApolloFriendsRegisterVisibleList(controller);
+    // The Friends/Posts/Comments strip sits under the header; hide it too.
+    if (ApolloSupportsNativeTabBarScrollBehavior()) {
+        ApolloTopBarSetHeaderAccessory(controller, ApolloObjectIvar(self, "segmentedControlToolbar"));
+        ApolloTopBarSyncHeaderAccessory(controller.navigationController, NO);
+    }
+}
+
+- (void)typeSegmentedControlValueChangedWithSender:(id)sender {
+    %orig(sender);
+    ApolloFriendsRegisterVisibleList((UIViewController *)self);
+}
+
+%end
+
+// Traffic Stats swaps between the Uniques and Views chart scroll views and the
+// Tables web view, built once the stats load. Like Friends, UIKit otherwise
+// tracks whichever came first, so point it at the one that's showing.
+static BOOL ApolloTrafficViewShowing(UIView *view, UIView *root) {
+    if (!view.window) return NO;
+    for (UIView *v = view; v && v != root; v = v.superview) {
+        if (v.hidden || v.alpha < 0.01) return NO;
+    }
+    return YES;
+}
+
+static void ApolloTrafficRegisterVisibleList(UIViewController *controller) {
+    if (!ApolloSupportsNativeTabBarScrollBehavior() || !controller.isViewLoaded) return;
+    if (@available(iOS 15.0, *)) {
+        UIView *root = controller.view;
+        WKWebView *tables = ApolloObjectIvar(controller, "tablesWebView");
+        UIScrollView *uniques = ApolloObjectIvar(controller, "uniquesScrollView");
+        UIScrollView *views = ApolloObjectIvar(controller, "viewsScrollView");
+        // The custom hide styles only follow tables; these lists count too.
+        for (id list in @[ uniques ?: NSNull.null, views ?: NSNull.null,
+                            tables.scrollView ?: NSNull.null ]) {
+            if ([list isKindOfClass:UIScrollView.class]) {
+                objc_setAssociatedObject(list, &kApolloTabBarScrollParticipantKey, @YES,
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+        UIScrollView *visible = nil;
+        if (ApolloTrafficViewShowing(uniques, root)) visible = uniques;
+        else if (ApolloTrafficViewShowing(views, root)) visible = views;
+        else if (ApolloTrafficViewShowing(tables, root)) visible = tables.scrollView;
+        if (!visible || [controller contentScrollViewForEdge:NSDirectionalRectEdgeTop] == visible) return;
+        [controller setContentScrollView:visible
+                                 forEdge:NSDirectionalRectEdgeTop | NSDirectionalRectEdgeBottom];
+        ApolloLog(@"[AutoHideTabBarFix] Traffic content scroll view -> %@ %p",
+                  NSStringFromClass(visible.class), visible);
+    }
+}
+
+@interface UIViewController (ApolloTrafficStats)
+- (void)apollo_trafficTypeChanged:(UISegmentedControl *)sender;
+@end
+
+%hook _TtC6Apollo30SubredditTrafficViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig(animated);
+    UIViewController *controller = (UIViewController *)self;
+    if (!ApolloSupportsNativeTabBarScrollBehavior()) return;
+    // The Uniques/Views/Tables strip sits under the header; hide it too.
+    UIView *strip = ApolloObjectIvar(self, "segmentedControlToolbar");
+    ApolloTopBarSetHeaderAccessory(controller, strip);
+    ApolloTopBarSyncHeaderAccessory(controller.navigationController, NO);
+    // Apollo's segment action isn't an ObjC method, so follow the control.
+    UISegmentedControl *segments = ApolloObjectIvar(self, "trafficTypeSegmentedControl");
+    [segments addTarget:self action:@selector(apollo_trafficTypeChanged:)
+       forControlEvents:UIControlEventValueChanged];
+    ApolloTrafficRegisterVisibleList(controller);
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    // The chart scroll views only exist once the stats load. Register outside
+    // the layout pass.
+    __weak UIViewController *weakSelf = (UIViewController *)self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApolloTrafficRegisterVisibleList(weakSelf);
+    });
+}
+
+%new
+- (void)apollo_trafficTypeChanged:(UISegmentedControl *)sender {
+    // Apollo's own action may run after this target, so wait a turn.
+    __weak UIViewController *weakSelf = (UIViewController *)self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApolloTrafficRegisterVisibleList(weakSelf);
+    });
 }
 
 %end
@@ -2943,11 +3072,30 @@ static void ApolloRevealBarsForScrollToTop(UIViewController *owner) {
 
 %end
 
+// iOS 27 (private): the bar reports here as it minimizes or restores the Duo
+// header, inside UIKit's own animation. A page's header accessory follows.
+%group ApolloDuoHeaderMinimizationHooks
+%hook UINavigationController
+- (void)_navigationBarDidUpdateMinimizationTopSafeAreaOffset:(id)bar {
+    %orig(bar);
+    if (ApolloDuoUsesAdaptiveBars()) ApolloTopBarSyncHeaderAccessory(self, YES);
+}
+%end
+%end
+
 %ctor {
     %init;
     Class platterClass = NSClassFromString(@"UIKit._UITabBarPlatterView");
     if (platterClass) {
         %init(ApolloMinimizePlatterGeometry, ApolloNativeTabBarPlatter = platterClass);
+    }
+    if (ApolloDeviceIsDuo()) {
+        // Without it, a page's header accessory stays put on the Duo.
+        BOOL minimization = class_getInstanceMethod(UINavigationController.class,
+            @selector(_navigationBarDidUpdateMinimizationTopSafeAreaOffset:)) != NULL;
+        if (minimization) %init(ApolloDuoHeaderMinimizationHooks);
+        ApolloLog(@"[AutoHideTopBar] Duo header minimization hook %@",
+                  minimization ? @"installed" : @"unavailable; header accessories stay in place");
     }
     sApolloNativeHideBarsOnScrollPreferenceEnabled =
         ApolloNativeHideBarsOnScrollPreferenceEnabled();

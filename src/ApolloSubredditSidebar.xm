@@ -456,7 +456,7 @@ static void ApolloSBFetchWidgets(NSString *subredditName, void (^completion)(NSD
                 dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
                 return;
             }
-            NSString *webBearer = username.length > 0 ? ApolloWebJSONDesktopWebBearer(username) : nil;
+            NSString *webBearer = username.length > 0 ? ApolloWebJSONKeylessOAuthBearer(username) : nil;
             if (webBearer.length > 0 && oauthURL) {
                 // Probe-marked so the transport doesn't reroute it or treat this
                 // bearer as Apollo's own.
@@ -470,7 +470,7 @@ static void ApolloSBFetchWidgets(NSString *subredditName, void (^completion)(NSD
                     // Reddit refused the bearer itself: the next open gets another
                     // one. A 403 is its answer about this subreddit (private,
                     // banned…), not about the bearer.
-                    ApolloWebJSONInvalidateDesktopWebBearer(username, webBearer);
+                    ApolloWebJSONInvalidateOAuthBearerForAccount(username, webBearer);
                 }
             }
             if (!root && !definitive) {

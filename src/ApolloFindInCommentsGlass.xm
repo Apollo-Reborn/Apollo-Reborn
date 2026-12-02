@@ -291,6 +291,12 @@ static CGFloat FGCountReservedWidth(UIView *field) {
     label.frame = CGRectMake(round(right - size.width),
                              round((CGRectGetHeight(self.bounds) - size.height) / 2.0),
                              size.width, size.height);
+    // UIKit fades the field's own views as the bar scrolls away, but not the
+    // count. Follow the text, not the magnifier: at accessibility text sizes
+    // UIKit hides the magnifier whenever the field has text.
+    UIView *text = self.textInputView;
+    CGFloat alpha = text ? text.alpha : 1.0;
+    if (label.alpha != alpha) label.alpha = alpha;
 }
 
 %end
@@ -416,8 +422,12 @@ static UIColor *FGAccent(UIViewController *vc) {
     return @[self.navigatorItem];
 }
 
+// Only the bridge places the navigator, so any write that keeps it is ours.
+// Other setter hooks may add their own items beside it (the Duo's layout
+// control); refusing those writes leaves the bar out of step with what they
+// expect, and they write again from inside the setter until the stack runs out.
 - (BOOL)itemsAreOurs:(NSArray<UIBarButtonItem *> *)items {
-    return self.navigatorItem && items.count == 1 && items[0] == self.navigatorItem;
+    return self.navigatorItem && [items indexOfObjectIdenticalTo:self.navigatorItem] != NSNotFound;
 }
 
 // Reflect Apollo's match state into the navigator: "n/m" (Apollo's own label
@@ -801,7 +811,8 @@ void ApolloFindInCommentsGlassViewWillAppear(UIViewController *vc) {
         if (bar && ![bar.text isEqualToString:field.text]) bar.text = field.text;
         [bridge installNavigator];
         [bridge updateNavigator];
-    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL)) {
+    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL) && !vc.navigationItem.searchController.active) {
+        // A cancelled forward swipe leaves an empty search open: keep its navigator.
         [bridge removeNavigator];
     }
 }

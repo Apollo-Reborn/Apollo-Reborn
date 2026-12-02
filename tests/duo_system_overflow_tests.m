@@ -24,8 +24,10 @@ static const NSUInteger UIControlEventTouchUpInside = 64, UIControlStateNormal =
     UIDeferredMenuElement *result = [self new]; result.provider = provider; return result;
 }
 @end
+@class UIButton;
 @interface UIView : NSObject
 @property(strong) id window;
+@property(strong) UIButton *more;
 @end
 @implementation UIView @end
 @interface UIViewController : NSObject
@@ -75,9 +77,13 @@ static UIMenu *ApolloNativeActionMenuBuildCaptured(__unused id captured) { retur
 @property(copy) NSString *accessibilityIdentifier;
 @property BOOL sharesBackground;
 @property BOOL hidesSharedBackground;
+@property(strong) UIView *customView;
 @end
 @implementation UIBarButtonItem @end
+static UIView *ApolloNavigationActionsContentView(UIBarButtonItem *item) { return item.customView; }
+static UIButton *ApolloActionsFindMore(UIView *root) { return root.more; }
 static char kNSBDuoTrailingControlsKey;
+static char kActionsDuoSourceButtonKey;
 // INCLUDE_PRODUCTION_HELPERS
 // INCLUDE_TRAILING_ITEMS_HELPER
 static unsigned checks;
@@ -96,6 +102,9 @@ int main(void) { @autoreleasepool {
     isDuo = YES; Check(ApolloActionsInstallSystemOverflow(item, button));
     provider = item.additionalOverflowItems;
     Check(ApolloActionsInstallSystemOverflow(item, button)); Check(provider == item.additionalOverflowItems);
+    ApolloActionsShowSystemOverflow(item, NO); Check(item.additionalOverflowItems == previous); // A paired thread hides More.
+    Check(ApolloActionsInstallSystemOverflow(item, button)); Check(item.additionalOverflowItems == previous); // Reinstall keeps it hidden.
+    ApolloActionsShowSystemOverflow(item, YES); Check(item.additionalOverflowItems == provider); // Back brings it back.
     button.menu = [UIMenu new]; button.showsMenuAsPrimaryAction = YES;
     button.menu.children = @[[UIMenuElement new]];
     provider.provider(^(NSArray *elements) { Check(elements.count == 2); Check(elements.lastObject == previous); });
@@ -106,6 +115,28 @@ int main(void) { @autoreleasepool {
     replacement = [UIDeferredMenuElement new]; item.additionalOverflowItems = replacement;
     ApolloActionsRemoveSystemOverflow(item); Check(item.additionalOverflowItems == replacement); // Don't overwrite another owner.
     Check(ApolloActionsInstallSystemOverflow(item, button)); provider = item.additionalOverflowItems;
+    // A mode that replaced the strip puts it back: the overflow returns from
+    // the composite's More button, once, and only on the Duo.
+    UIBarButtonItem *plain = [UIBarButtonItem new], *composite = [UIBarButtonItem new];
+    composite.customView = [UIView new]; composite.customView.more = button;
+    ApolloActionsRemoveSystemOverflow(item); Check(item.additionalOverflowItems == replacement);
+    ApolloActionsRestoreSystemOverflow(item, @[plain]); Check(item.additionalOverflowItems == replacement); // No More to restore from.
+    isDuo = NO; ApolloActionsRestoreSystemOverflow(item, @[plain, composite]); Check(item.additionalOverflowItems == replacement);
+    isDuo = YES; ApolloActionsRestoreSystemOverflow(item, @[plain, composite]);
+    provider = item.additionalOverflowItems; Check(provider != replacement);
+    ApolloActionsRestoreSystemOverflow(item, @[plain, composite]); Check(provider == item.additionalOverflowItems); // Already installed.
+    // The live model decides: a strip without mirrors (search) drops the
+    // overflow, and the cached mirrored strip republished as is (ending Find)
+    // brings it back.
+    UIBarButtonItem *mirror = [UIBarButtonItem new];
+    objc_setAssociatedObject(mirror, &kActionsDuoSourceButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray *cached = @[mirror, plain];
+    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite], NO); Check(item.additionalOverflowItems == replacement);
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite], NO); Check(item.additionalOverflowItems != replacement);
+    provider = item.additionalOverflowItems;
+    ApolloActionsSyncSystemOverflow(item, cached, @[plain, composite], NO); Check(provider == item.additionalOverflowItems);
+    ApolloActionsSyncSystemOverflow(item, @[plain], @[plain, composite], YES); Check(provider == item.additionalOverflowItems); // Paired thread: hide, keep.
+    cached = nil; mirror = nil;
     weakItem = item; weakButton = button; weakPage = page;
     item = nil; button = nil; page = nil;
     }
