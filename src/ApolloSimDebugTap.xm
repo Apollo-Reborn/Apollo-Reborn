@@ -2670,6 +2670,12 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
         ApolloWebJSONSimSetOAuthBlockedReads(on);
         return YES;
     }
+    // "routehealth" logs the API-Key-Free route health; "routehealth reset" clears it.
+    if ([contents hasPrefix:@"routehealth"]) {
+        if ([contents containsString:@"reset"]) ApolloWebJSONRouteHealthReset();
+        ApolloLog(@"[SimDebugTap] route health:\n%@", ApolloWebJSONRouteHealthDescription([NSDate timeIntervalSinceReferenceDate]));
+        return YES;
+    }
     // "suspension <days>|noend|off": Reddit's answer about the ACTIVE account,
     // for testing without a suspended one: suspended with that long left
     // (fractions work: 0.2 is under five hours), suspended with no end date, or
@@ -2695,12 +2701,6 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
         }
         BOOL changed = ApolloAccountSuspensionNoteUserData(username, user);
         ApolloLog(@"[SimDebugTap] suspension %@ for u/%@ -> %@", argument, username, changed ? @"changed" : @"no change");
-        return YES;
-    }
-    // "routehealth" logs the API-Key-Free route health; "routehealth reset" clears it.
-    if ([contents hasPrefix:@"routehealth"]) {
-        if ([contents containsString:@"reset"]) ApolloWebJSONRouteHealthReset();
-        ApolloLog(@"[SimDebugTap] route health:\n%@", ApolloWebJSONRouteHealthDescription([NSDate timeIntervalSinceReferenceDate]));
         return YES;
     }
     // "ratelimit <seconds>" holds the active account as a refused request does

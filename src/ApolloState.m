@@ -191,9 +191,9 @@ NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
 
 BOOL sWebJSONEnabled = NO;
+BOOL sSuspensionBannerEnabled = YES;
 BOOL sReduceRateLimiting = NO;
 BOOL sKeylessRouteUpdates = YES;
-BOOL sSuspensionBannerEnabled = YES;
 BOOL sPollsFeatureEnabled = NO;
 NSInteger sPollOptionAlignment = ApolloPollOptionAlignmentCenter;
 NSString *sWebSessionCookieHeader = nil;
