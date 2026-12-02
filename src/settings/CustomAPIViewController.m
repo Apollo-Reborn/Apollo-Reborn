@@ -3335,9 +3335,13 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         return ApolloShowHiddenHasChoices([NSUserDefaults standardUserDefaults]);
     };
 
-    return [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
-                                            footer:@"Posts you hid, and posts Reddit hides because you voted on them, show up again in subreddit feeds. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits."
-                                              rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
+    ApolloSettingsSection *section =
+        [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
+                                         footer:@"Posts you hid, and posts Reddit hides because you voted on them, show up again in subreddit feeds. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits."
+                                           rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
+    // Reddit ignores show=all for API-key-free accounts.
+    section.visible = ^BOOL { return !ApolloWebJSONHasUsableSession(); };
+    return section;
 }
 
 - (void)promptResetShowHiddenChoices {

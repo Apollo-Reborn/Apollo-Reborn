@@ -20,6 +20,7 @@
 #import "ApolloCommon.h"
 #import "ApolloShowHiddenPosts.h"
 #import "ApolloSwiftRuntime.h"
+#import "ApolloWebJSON.h"
 
 // Defined in ApolloSubredditHeaders.xm: the feed's PostsType case (0 is a
 // single subreddit; -1 when unreadable) and the slug it shows.
@@ -29,7 +30,9 @@ extern NSString *ApolloSubredditNameFromViewController(UIViewController *viewCon
 @interface RDKClient : NSObject
 @end
 
+// Reddit ignores show=all for API-key-free accounts on every route they use.
 static BOOL ApolloShowHiddenListingEnabled(NSString *subreddit) {
+    if (ApolloWebJSONHasUsableSession()) return NO;
     return ApolloShowHiddenEnabledForSubreddit(subreddit, [NSUserDefaults standardUserDefaults]);
 }
 
@@ -50,10 +53,11 @@ static BOOL ApolloShowHiddenListingEnabled(NSString *subreddit) {
 #pragma mark - ••• menu
 
 // The subreddit a feed's ••• sheet belongs to, when it is a single subreddit
-// and an account is signed in (signed out, nothing is hidden). Nil otherwise.
+// and an account with an API key is signed in. Nil otherwise: signed out,
+// nothing is hidden, and API-key-free accounts can't use show=all.
 static NSString *ApolloShowHiddenMenuSubreddit(id actionController) {
     if (![ApolloActionMenuContextForController(actionController) isEqualToString:ApolloActionMenuContextFeed]) return nil;
-    if (ApolloActiveAccountUsername().length == 0) return nil;
+    if (ApolloActiveAccountUsername().length == 0 || ApolloWebJSONHasUsableSession()) return nil;
     UIViewController *feed = ApolloActionMenuOwnerForController(actionController);
     // A Random feed names the community it shows, but loads r/random, which
     // the request hook leaves alone.
