@@ -1,11 +1,17 @@
 #import "ApolloTagFilterStore.h"
 
+#import "ApolloFilterText.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 
 NSString *const ApolloTagFiltersChangedNotification = @"ApolloTagFiltersChangedNotification";
 NSString *const ApolloTagFilterOverrideNSFWKey = @"nsfw";
 NSString *const ApolloTagFilterOverrideSpoilerKey = @"spoiler";
+
+// In a subreddit's override dictionary next to its values: the subreddit as the
+// user typed it, kept only when that has capitals the key does not. The feed
+// reads the value keys by name and never sees this one.
+static NSString *const kNameField = @"name";
 
 @implementation ApolloTagFilterStore
 
@@ -36,11 +42,15 @@ NSString *const ApolloTagFilterOverrideSpoilerKey = @"spoiler";
 #pragma mark - Per-subreddit overrides
 
 + (NSString *)normalizeSubreddit:(NSString *)raw {
-    if (![raw isKindOfClass:[NSString class]]) return @"";
-    NSString *name = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([name hasPrefix:@"r/"] || [name hasPrefix:@"R/"]) name = [name substringFromIndex:2];
-    if ([name hasPrefix:@"/"]) name = [name substringFromIndex:1];
-    return name.lowercaseString;
+    return ApolloFilterTypedSubreddit(raw).lowercaseString;
+}
+
+// `typed` as the name field of the subreddit stored under `key`: empty unless it
+// is a spelling of that subreddit that says more than the key does.
++ (NSDictionary *)nameFieldForKey:(NSString *)key typed:(id)typed {
+    NSString *name = ApolloFilterTypedSubreddit(typed);
+    BOOL saysMore = ![name isEqualToString:key] && [name.lowercaseString isEqualToString:key];
+    return saysMore ? @{ kNameField: name } : @{};
 }
 
 // Swaps the snapshot the feed reads (always an immutable copy), persists it, and broadcasts.
@@ -51,8 +61,18 @@ NSString *const ApolloTagFilterOverrideSpoilerKey = @"spoiler";
 }
 
 + (NSArray<NSString *> *)overrideSubreddits {
-    NSDictionary *all = sTagFilterSubredditOverrides ?: @{};
-    return [all.allKeys sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    // A key is its display name lowercased, so sorting the keys is sorting the names.
+    return ApolloFilterListSorted((sTagFilterSubredditOverrides ?: @{}).allKeys);
+}
+
++ (NSString *)displayNameForSubreddit:(NSString *)subreddit {
+    NSString *key = [self normalizeSubreddit:subreddit];
+    return [self nameFieldForKey:key typed:[self overrideForSubreddit:key][kNameField]][kNameField] ?: key;
+}
+
++ (BOOL)hasOverrideValuesForSubreddit:(NSString *)subreddit {
+    NSDictionary *override = [self overrideForSubreddit:subreddit];
+    return override.count > (override[kNameField] ? 1u : 0u);
 }
 
 + (NSDictionary *)overrideForSubreddit:(NSString *)subreddit {
@@ -79,17 +99,25 @@ NSString *const ApolloTagFilterOverrideSpoilerKey = @"spoiler";
 
 + (void)ensureOverrideForSubreddit:(NSString *)subreddit {
     NSString *name = [self normalizeSubreddit:subreddit];
-    if (name.length == 0 || (sTagFilterSubredditOverrides ?: @{})[name]) return;
+    if (name.length == 0) return;
+    BOOL listed = (sTagFilterSubredditOverrides ?: @{})[name] != nil;
+    // Listed already: its values stay, and the spelling just typed becomes its name.
+    NSDictionary *current = [self overrideForSubreddit:name];
+    NSMutableDictionary *updated = [current mutableCopy];
+    [updated removeObjectForKey:kNameField];
+    [updated addEntriesFromDictionary:[self nameFieldForKey:name typed:subreddit]];
+    if (listed && [updated isEqualToDictionary:current]) return;
     NSMutableDictionary *all = [(sTagFilterSubredditOverrides ?: @{}) mutableCopy];
-    all[name] = @{};
+    all[name] = [updated copy];
     [self persistOverrides:all];
 }
 
 + (void)resetOverrideForSubreddit:(NSString *)subreddit {
     NSString *name = [self normalizeSubreddit:subreddit];
-    if (name.length == 0 || [self overrideForSubreddit:name].count == 0) return;
+    if (name.length == 0 || ![self hasOverrideValuesForSubreddit:name]) return;
     NSMutableDictionary *all = [(sTagFilterSubredditOverrides ?: @{}) mutableCopy];
-    all[name] = @{};
+    id typed = [self overrideForSubreddit:name][kNameField];
+    all[name] = typed ? @{ kNameField: typed } : @{}; // still listed, under the same name
     [self persistOverrides:all];
 }
 

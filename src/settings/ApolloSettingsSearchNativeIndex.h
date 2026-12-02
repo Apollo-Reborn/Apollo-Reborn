@@ -237,6 +237,7 @@ static NSArray<NSArray *> *ApolloSettingsSearchNativeRows(void) {
             @[@"Add Subreddit Filter", @"Filters & Blocks → Subreddit-Specific Filters", @"Filters & Blocks", @NO],
             @[@"Subreddit Name Filters", @"Filters & Blocks", @"Filters & Blocks", @NO],
             @[@"Add Word", @"Filters & Blocks → Subreddit Name Filters", @"Filters & Blocks", @NO],
+            @[@"Sort Alphabetically", @"Filters & Blocks", @"Filters & Blocks", @NO],
             @[@"Left Short Swipe", @"Gestures → POSTS", @"Gestures", @NO],
             @[@"Left Long Swipe", @"Gestures → POSTS", @"Gestures", @NO],
             @[@"Right Short Swipe", @"Gestures → POSTS", @"Gestures", @NO],

@@ -1,13 +1,14 @@
 // ApolloFiltersBlocksInject
 //
 // Owns the layout of Apollo's native Filters & Blocks screen
-// (_TtC6Apollo29SettingsFiltersViewController). The screen shows six sections:
+// (_TtC6Apollo29SettingsFiltersViewController). The screen shows seven sections:
 //
 //   Filtered Keywords            Apollo's own list (native section 0)
 //   Filtered Subreddits          Apollo's own list (native section 1)
 //   Blocked Users                Apollo's own list (native section 2)
 //   Subreddit-Specific Filters   ours: subreddits with keyword / flair rules (ApolloPostFilterStore)
 //   Subreddit Name Filters       ours: words that hide any subreddit containing them
+//   Sort Alphabetically          ours: one switch for the order of Apollo's three lists
 //   Tag Filters                  ours: the master switch, NSFW / Spoiler, per-subreddit overrides
 //
 // Every list section has the same shape: a HEADING row (title, item count, a
@@ -19,6 +20,15 @@
 // has items and Done folds the ones it opened again. The Tag Filters
 // section follows the same idea: its heading row carries the master switch, and
 // the rows under it exist only while it is on.
+//
+// ORDER. Our own lists are always A-Z (the stores hand them over sorted). Apollo's
+// three are A-Z while Sort Alphabetically is on (the default) and in Apollo's own
+// order when it is off. Nothing of Apollo's is reordered: each native list gets a
+// display order (item shown i-th -> Apollo's row), worked out from the same model
+// Apollo's cellForRow reads, and the row mapping below goes through it. What a
+// row shows and what an action on it does both come from Apollo for that one
+// native row, so the order can only ever change where a row sits, never what a
+// delete removes.
 //
 // TWO ROW SPACES, ONE BOUNDARY
 // The table shows DISPLAY rows: [heading] [items, when open] [Add]. Apollo's
@@ -44,21 +54,31 @@
 // The class never inserts, deletes, reloads or moves individual rows, so the only
 // batch updates on this table are the ones below. cellForRow traps on a keyword
 // row past the model's end (0x100127be0), which is why a native row is checked
-// against Apollo's live count before it is forwarded.
+// against Apollo's list as it is right now before it is forwarded.
+// Where cellForRow (0x100127be0) reads each list, mirrored by -nativeTitlesInSection:
+//   keywords     "KeywordFilters" in the app group's defaults, else the app's (0x1000bca84)
+//   subreddits   currentUser.filteredSubreddits, then currentUser.locallyFilteredSubreddits
+//   users        currentUser.blockedUsers, each a dictionary shown by its "name"
+// with currentUser taken from the controller's temporaryPostingAccount (an
+// account picked from the title) or else the account manager's current account.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+#import "ApolloAccountCredentials.h"
 #import "ApolloCommon.h"
 #import "ApolloFilterAddPrompt.h"
+#import "ApolloFilterText.h"
 #import "ApolloPostFilterStore.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
 #import "ApolloSubredditFilterDetailViewController.h"
+#import "ApolloSwiftRuntime.h"
 #import "ApolloTagFilterStore.h"
 #import "ApolloThemeRuntime.h"
 #import "TagFiltersViewController.h"
+#import "UserDefaultConstants.h"
 #import "settings/ApolloSettingsTableViewController.h"
 
 @interface _TtC6Apollo29SettingsFiltersViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -73,12 +93,13 @@ typedef NS_ENUM(NSInteger, ApolloFBSection) {
     ApolloFBSectionBlockedUsers,
     ApolloFBSectionSubredditFilters,
     ApolloFBSectionNameFilters,
+    ApolloFBSectionListOrder,
     ApolloFBSectionTagFilters,
     ApolloFBSectionCount,
 };
 
 static const NSInteger kApolloFBNativeSectionCount = 3;                       // Apollo's own sections
-static const NSInteger kApolloFBListSectionCount = ApolloFBSectionTagFilters; // sections 0..4 are lists
+static const NSInteger kApolloFBListSectionCount = ApolloFBSectionListOrder;  // sections 0..4 are lists
 static const NSInteger kApolloFBAutoExpandMaxItems = 5;                       // longer lists start folded
 static const CGFloat kApolloFBSectionSpacing = 20.0;                          // sections have no header label
 
@@ -106,6 +127,8 @@ static NSString *ApolloFBOwnFooterText(NSInteger section) {
             return @"Exclude posts in one subreddit by keyword or post flair. Saved on this device.";
         case ApolloFBSectionNameFilters:
             return @"Exclude every subreddit whose name contains one of these words, in feeds and in search. For example, 'circlejerk' hides r/carscirclejerk. Saved on this device.";
+        case ApolloFBSectionListOrder:
+            return @"When off, keywords stay in the order you added them, and filtered subreddits and blocked users in Reddit's order.";
         default:
             return @"Cover NSFW and spoiler posts with a blur over the title and thumbnail. Tap the blur to reveal the post.";
     }
@@ -115,6 +138,7 @@ typedef NS_ENUM(NSInteger, ApolloFBRowKind) {
     ApolloFBRowHeading = 0,   // a list's heading: title, count, chevron
     ApolloFBRowItem,          // one list item (`item` = its index in the list)
     ApolloFBRowAdd,           // a list's Add row
+    ApolloFBRowSort,          // "Sort Alphabetically" + its switch
     ApolloFBRowTagMaster,     // "Tag Filters" + the master switch
     ApolloFBRowTagNSFW,
     ApolloFBRowTagSpoiler,
@@ -168,8 +192,8 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
 - (ApolloFBRow)rowAtIndexPath:(NSIndexPath *)indexPath;
 - (BOOL)shouldHighlightRow:(ApolloFBRow)row inSection:(NSInteger)section editing:(BOOL)editing;
 
-// Native rows. `nativeIndexPathForRow:` returns nil when the row is past the end
-// of Apollo's list as it is right now (the table is then behind; it is reloaded).
+// Native rows. `nativeIndexPathForRow:` returns nil for an item when Apollo's
+// list is no longer the one the table was built from (it is then reloaded).
 - (NSInteger)nativeItemCountInSection:(NSInteger)section;
 - (NSIndexPath *)nativeIndexPathForRow:(ApolloFBRow)row inSection:(NSInteger)section;
 - (NSIndexPath *)displayIndexPathForNativeIndexPath:(NSIndexPath *)nativeIndexPath;
@@ -253,6 +277,11 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
     ApolloFBExpansion _expansion[kApolloFBListSectionCount];
     BOOL _openedForEditing[kApolloFBListSectionCount];          // Edit opened it; Done folds it again
     ApolloFBExpansion _expansionBeforeEditing[kApolloFBListSectionCount];
+    // Apollo's own lists as they were when the table last asked for their rows.
+    NSArray<NSString *> *_nativeTitles[kApolloFBNativeSectionCount];   // in Apollo's order; nil = could not be read
+    NSArray<NSNumber *> *_nativeOrder[kApolloFBNativeSectionCount];    // item shown i-th -> Apollo's row; nil = Apollo's order
+    BOOL _nativeMismatchLogged[kApolloFBNativeSectionCount];
+    NSUserDefaults *_groupDefaults;
     BOOL _tagRowsShown;                                         // as last reported to the table
     BOOL _applyingOwnChange;                                    // our own store write: we update the rows ourselves
     BOOL _reloadScheduled;
@@ -317,15 +346,29 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
     }
     _itemCount[section] = itemCount;
     _open[section] = [self resolvedOpenStateForList:section];
+    if (ApolloFBIsNativeSection(section)) [self noteNativeListInSection:section];
     return 1 + (_open[section] ? _itemCount[section] : 0) + 1; // heading + items + Add
 }
 
+// Our own lists, A-Z from the stores. Items are what the stores take back
+// (a subreddit's key, a word); titles are what the rows show.
 - (NSArray<NSString *> *)ownItemsInSection:(NSInteger)section {
     return section == ApolloFBSectionSubredditFilters ? [ApolloPostFilterStore allSubreddits]
                                                       : [ApolloPostFilterStore nameSubstrings];
 }
 
+- (NSArray<NSString *> *)ownTitlesInSection:(NSInteger)section {
+    NSArray<NSString *> *items = [self ownItemsInSection:section];
+    if (section != ApolloFBSectionSubredditFilters) return items;
+    NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:items.count];
+    for (NSString *subreddit in items) {
+        [titles addObject:[@"r/" stringByAppendingString:[ApolloPostFilterStore displayNameForSubreddit:subreddit]]];
+    }
+    return titles;
+}
+
 - (NSInteger)displayRowCountForOwnSection:(NSInteger)section {
+    if (section == ApolloFBSectionListOrder) return 1;
     if (section == ApolloFBSectionTagFilters) {
         _tagRowsShown = sTagFilterEnabled;
         return _tagRowsShown ? 4 : 1;
@@ -347,6 +390,10 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
         }
         return row;
     }
+    if (section == ApolloFBSectionListOrder) {
+        row.kind = ApolloFBRowSort;
+        return row;
+    }
     switch (indexPath.row) {
         case 0: row.kind = ApolloFBRowTagMaster; break;
         case 1: row.kind = ApolloFBRowTagNSFW; break;
@@ -365,6 +412,7 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
         if (row.kind == ApolloFBRowItem && row.item < shown) return [NSIndexPath indexPathForRow:row.item + 1 inSection:section];
         return [NSIndexPath indexPathForRow:0 inSection:section];
     }
+    if (section != ApolloFBSectionTagFilters) return [NSIndexPath indexPathForRow:0 inSection:section];
     NSInteger index = _tagRowsShown ? MAX((NSInteger)0, MIN((NSInteger)3, (NSInteger)row.kind - ApolloFBRowTagMaster)) : 0;
     return [NSIndexPath indexPathForRow:index inSection:section];
 }
@@ -410,12 +458,88 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
     return MAX((NSInteger)0, rows - 1); // Apollo counts its Add row
 }
 
+// The account this screen lists subreddits and users for: the one picked from
+// its title, else the app's current one (the choice Apollo's cellForRow makes).
+- (id)listedAccountUser {
+    UIViewController *controller = self.controller;
+    id client = (controller ? ApolloObjectIvar(controller, "temporaryPostingAccount") : nil) ?: ApolloActiveAccountClient();
+    return [client respondsToSelector:@selector(currentUser)] ? [client valueForKey:@"currentUser"] : nil;
+}
+
+// What Apollo's list holds right now, one title per native row in Apollo's
+// order (see the header for where Apollo reads each list). Nil when the model
+// is not shaped the way this was written against; the list then simply stays in
+// Apollo's order.
+- (NSArray<NSString *> *)nativeTitlesInSection:(NSInteger)section {
+    if (section == ApolloFBSectionKeywords) {
+        static NSString *const kKeywordsKey = @"KeywordFilters";
+        if (!_groupDefaults) _groupDefaults = [[NSUserDefaults alloc] initWithSuiteName:@"group.com.christianselig.apollo"];
+        NSArray<NSString *> *keywords = [_groupDefaults stringArrayForKey:kKeywordsKey];
+        if (keywords.count == 0) keywords = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kKeywordsKey];
+        return keywords ?: @[];
+    }
+    id user = [self listedAccountUser];
+    if (!user) return @[]; // signed out: Apollo shows both lists empty
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    if (section == ApolloFBSectionSubreddits) {
+        for (NSString *list in @[@"filteredSubreddits", @"locallyFilteredSubreddits"]) {
+            if (![user respondsToSelector:NSSelectorFromString(list)]) return nil;
+            id names = [user valueForKey:list];
+            if (names && ![names isKindOfClass:[NSArray class]]) return nil;
+            for (id name in (NSArray *)names) {
+                if (![name isKindOfClass:[NSString class]]) return nil;
+                [titles addObject:name];
+            }
+        }
+        return titles;
+    }
+    if (![user respondsToSelector:@selector(blockedUsers)]) return nil;
+    id blocked = [user valueForKey:@"blockedUsers"];
+    if (blocked && ![blocked isKindOfClass:[NSArray class]]) return nil;
+    for (id entry in (NSArray *)blocked) {
+        if (![entry isKindOfClass:[NSDictionary class]]) return nil;
+        id name = ((NSDictionary *)entry)[@"name"];
+        [titles addObject:[name isKindOfClass:[NSString class]] ? name : @""];
+    }
+    return titles;
+}
+
+// Called as the table takes this list's row count: remember the list the rows
+// are being built from, and the order to show it in.
+- (void)noteNativeListInSection:(NSInteger)section {
+    NSArray<NSString *> *titles = [[self nativeTitlesInSection:section] copy];
+    if (titles && (NSInteger)titles.count != _itemCount[section]) {
+        // Our read of the model and Apollo's own count disagree: do not guess.
+        if (!_nativeMismatchLogged[section]) {
+            _nativeMismatchLogged[section] = YES;
+            ApolloLog(@"[FiltersBlocks] %@: read %lu items where Apollo has %ld; leaving the list in Apollo's order",
+                      ApolloFBListTitle(section), (unsigned long)titles.count, (long)_itemCount[section]);
+        }
+        titles = nil;
+    }
+    _nativeTitles[section] = titles;
+    _nativeOrder[section] = (titles && sFilterListsSortAlphabetically) ? ApolloFilterListSortedOrder(titles) : nil;
+}
+
+// YES when Apollo's list is no longer the one the table's rows were built from.
+// Apollo's lists only change together with a reloadData, except between the two
+// answers of one refresh (blocked users lands, the reload waits for the filtered
+// subreddits); a row taken from the old list could then be a different item.
+- (BOOL)nativeListChangedInSection:(NSInteger)section {
+    if ([self nativeItemCountInSection:section] != _itemCount[section]) return YES;
+    NSArray<NSString *> *known = _nativeTitles[section];
+    if (!known) return NO;
+    NSArray<NSString *> *titles = [self nativeTitlesInSection:section];
+    return !titles || ![titles isEqualToArray:known];
+}
+
 - (NSIndexPath *)nativeIndexPathForRow:(ApolloFBRow)row inSection:(NSInteger)section {
-    NSInteger live = [self nativeItemCountInSection:section];
-    if (live != _itemCount[section]) [self reloadSoon]; // Apollo's list changed under the table
-    if (row.kind == ApolloFBRowAdd) return [NSIndexPath indexPathForRow:live inSection:section];
-    if (row.kind == ApolloFBRowItem && row.item < live) return [NSIndexPath indexPathForRow:row.item inSection:section];
-    return nil;
+    BOOL changed = [self nativeListChangedInSection:section];
+    if (changed) [self reloadSoon];
+    if (row.kind == ApolloFBRowAdd) return [NSIndexPath indexPathForRow:[self nativeItemCountInSection:section] inSection:section];
+    if (row.kind != ApolloFBRowItem || changed || row.item < 0 || row.item >= _itemCount[section]) return nil;
+    NSArray<NSNumber *> *order = _nativeOrder[section];
+    return [NSIndexPath indexPathForRow:order ? order[(NSUInteger)row.item].integerValue : row.item inSection:section];
 }
 
 - (NSIndexPath *)displayIndexPathForNativeIndexPath:(NSIndexPath *)nativeIndexPath {
@@ -423,15 +547,17 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
     if (!ApolloFBIsNativeSection(section)) return nativeIndexPath;
     NSInteger shown = _open[section] ? _itemCount[section] : 0;
     if (nativeIndexPath.row >= _itemCount[section]) return [NSIndexPath indexPathForRow:shown + 1 inSection:section]; // Add
-    return _open[section] ? [NSIndexPath indexPathForRow:nativeIndexPath.row + 1 inSection:section] : nil;
+    if (!_open[section]) return nil;
+    NSArray<NSNumber *> *order = _nativeOrder[section];
+    NSUInteger item = order ? [order indexOfObject:@(nativeIndexPath.row)] : (NSUInteger)nativeIndexPath.row;
+    return item == NSNotFound ? nil : [NSIndexPath indexPathForRow:(NSInteger)item + 1 inSection:section];
 }
 
-// Apollo's lists only change together with a reloadData, except between the two
-// answers of one refresh (blocked users lands, the reload waits for the filtered
-// subreddits). A batch update in that gap would not add up, so it reloads instead.
+// A batch update while Apollo's lists are ahead of the table would not add up,
+// so the caller reloads instead.
 - (BOOL)nativeListsChangedSinceReload {
     for (NSInteger section = 0; section < kApolloFBNativeSectionCount; section++) {
-        if ([self nativeItemCountInSection:section] != _itemCount[section]) return YES;
+        if ([self nativeListChangedInSection:section]) return YES;
     }
     return NO;
 }
@@ -557,7 +683,8 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
     UISwitch *control = [[UISwitch alloc] init];
     control.on = on;
     control.tag = kind;
-    [control addTarget:self action:@selector(tagSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    SEL action = kind == ApolloFBRowSort ? @selector(sortSwitchChanged:) : @selector(tagSwitchChanged:);
+    [control addTarget:self action:action forControlEvents:UIControlEventValueChanged];
     return control;
 }
 
@@ -584,17 +711,23 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
             return cell;
         }
         case ApolloFBRowItem: {
-            NSArray<NSString *> *items = [self ownItemsInSection:section];
-            if ((NSUInteger)row.item >= items.count) return [self placeholderCellAtIndexPath:indexPath];
+            NSArray<NSString *> *titles = [self ownTitlesInSection:section];
+            if ((NSUInteger)row.item >= titles.count) return [self placeholderCellAtIndexPath:indexPath];
             UITableViewCell *cell = [self cellWithID:kApolloFBPlainCellID atIndexPath:indexPath];
             ApolloSpellingSetExcluded(cell.textLabel, YES);
+            cell.textLabel.text = titles[(NSUInteger)row.item];
             if (section == ApolloFBSectionSubredditFilters) {
-                cell.textLabel.text = [@"r/" stringByAppendingString:items[(NSUInteger)row.item]];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             } else {
-                cell.textLabel.text = items[(NSUInteger)row.item];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
+            return cell;
+        }
+        case ApolloFBRowSort: {
+            UITableViewCell *cell = [self cellWithID:kApolloFBPlainCellID atIndexPath:indexPath];
+            cell.textLabel.text = @"Sort Alphabetically";
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryView = [self switchWithValue:sFilterListsSortAlphabetically kind:row.kind];
             return cell;
         }
         case ApolloFBRowTagMaster: {
@@ -760,19 +893,21 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
 }
 
 // A change to one of our own lists: write through the store, then insert / delete
-// just the rows that differ (the items are unique strings in sorted order).
+// just the rows that differ. Rows are told apart by what they show (unique, and
+// sorted both before and after), so an entry added again with other capitals
+// swaps its row for the new spelling.
 - (void)changeOwnList:(NSInteger)section with:(void (NS_NOESCAPE ^)(void))write {
-    NSArray<NSString *> *before = _open[section] ? [self ownItemsInSection:section] : @[];
+    NSArray<NSString *> *before = _open[section] ? [self ownTitlesInSection:section] : @[];
     _applyingOwnChange = YES;
     @try {
         write();
     } @finally {
         _applyingOwnChange = NO;
     }
-    NSArray<NSString *> *items = [self ownItemsInSection:section];
-    _itemCount[section] = (NSInteger)items.count;
+    NSArray<NSString *> *titles = [self ownTitlesInSection:section];
+    _itemCount[section] = (NSInteger)titles.count;
     _open[section] = [self resolvedOpenStateForList:section];
-    NSArray<NSString *> *after = _open[section] ? items : @[];
+    NSArray<NSString *> *after = _open[section] ? titles : @[];
 
     NSMutableArray<NSIndexPath *> *deletes = [NSMutableArray array];
     NSMutableArray<NSIndexPath *> *inserts = [NSMutableArray array];
@@ -827,7 +962,8 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
         __typeof__(self) strongSelf = weakSelf;
         NSString *subreddit = [ApolloPostFilterStore normalizeSubreddit:text];
         if (!strongSelf || subreddit.length == 0) return;
-        [strongSelf changeOwnList:ApolloFBSectionSubredditFilters with:^{ [ApolloPostFilterStore ensureSubreddit:subreddit]; }];
+        // As typed: that is the spelling the subreddit's row and screen show.
+        [strongSelf changeOwnList:ApolloFBSectionSubredditFilters with:^{ [ApolloPostFilterStore ensureSubreddit:text]; }];
         [strongSelf openSubredditFilter:subreddit];
     });
 }
@@ -870,6 +1006,25 @@ static const NSInteger kApolloFBChevronTag = 0xFB01;
         default:
             break;
     }
+}
+
+// Only where Apollo's three lists sit changes, so the table is rebuilt in place
+// (every list keeps its open / folded state) with a short fade.
+- (void)sortSwitchChanged:(UISwitch *)sender {
+    if (sFilterListsSortAlphabetically == sender.on) return;
+    sFilterListsSortAlphabetically = sender.on;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:UDKeyFilterListsSortAlphabetically];
+    ApolloLog(@"[FiltersBlocks] sort alphabetically: %d", (int)sender.on);
+    UITableView *table = self.table;
+    if (!table.window) {
+        [table reloadData];
+        return;
+    }
+    [UIView transitionWithView:table duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [table reloadData];
+        [table layoutIfNeeded];
+    } completion:nil];
 }
 
 - (void)tagSwitchChanged:(UISwitch *)sender {

@@ -28,17 +28,22 @@ extern NSString *const ApolloTagFilterOverrideSpoilerKey;  // @"spoiler" -> NSNu
 + (void)setFiltersNSFW:(BOOL)on;
 + (void)setFiltersSpoilers:(BOOL)on;
 
-// Subreddit names are normalized the same way everywhere: trimmed, a leading
-// "r/" or "/" dropped, lowercased (the feed looks overrides up lowercased).
+// A subreddit's key: trimmed, a leading "r/" or "/" dropped, lowercased (the
+// feed looks overrides up lowercased). Every method below takes a subreddit in
+// any spelling.
 + (NSString *)normalizeSubreddit:(nullable NSString *)raw;
 
 // Per-subreddit overrides.
-+ (NSArray<NSString *> *)overrideSubreddits;                           // sorted
-+ (NSDictionary *)overrideForSubreddit:(NSString *)subreddit;          // @{} when none
++ (NSArray<NSString *> *)overrideSubreddits;                           // keys, A-Z
++ (NSString *)displayNameForSubreddit:(NSString *)subreddit;           // as typed when added, no "r/"
++ (NSDictionary *)overrideForSubreddit:(NSString *)subreddit;          // as stored; @{} when none
++ (BOOL)hasOverrideValuesForSubreddit:(NSString *)subreddit;           // anything set that Reset would drop
 // The value `key` has in `subreddit`: its override when one is stored, else the global switch.
 + (BOOL)effectiveValueForKey:(NSString *)key inSubreddit:(NSString *)subreddit;
 + (void)setOverrideValue:(BOOL)value forKey:(NSString *)key inSubreddit:(NSString *)subreddit;
-// Adds the subreddit with no stored values (it follows the global switches until one is set).
+// Adds the subreddit with no stored values (it follows the global switches until
+// one is set). The spelling passed in is the one its row shows; for a subreddit
+// that is already listed only that spelling changes.
 + (void)ensureOverrideForSubreddit:(NSString *)subreddit;
 // Drops the stored values but keeps the subreddit in the list.
 + (void)resetOverrideForSubreddit:(NSString *)subreddit;

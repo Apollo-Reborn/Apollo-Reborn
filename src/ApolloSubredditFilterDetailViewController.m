@@ -4,8 +4,10 @@
 #import "ApolloPostFilterStore.h"
 #import "ApolloSpelling.h"
 
-// Row identity. Item rows carry the stored text after the prefix, so editing
-// callbacks resolve a row to its keyword / flair without any index math.
+// Row identity. Item rows carry the text they show after the prefix (the keyword
+// or flair as the user typed it), so editing callbacks resolve a row to its
+// entry without any index math, and an entry added again with other capitals
+// swaps its row.
 static NSString *const kKeywordRowPrefix = @"keyword:";
 static NSString *const kFlairRowPrefix = @"flair:";
 static NSString *const kAddKeywordRowID = @"add.keyword";
@@ -29,7 +31,7 @@ static NSString *const kItemCellID = @"ApolloPFDetailItem";
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = [@"r/" stringByAppendingString:self.subredditName];
+    self.title = [@"r/" stringByAppendingString:[ApolloPostFilterStore displayNameForSubreddit:self.subredditName]];
     ApolloSpellingSetExcluded(self.navigationItem, YES); // a subreddit's name, not our text
     [self updateEditButtonAnimated:NO];
 }
@@ -60,7 +62,7 @@ static NSString *const kItemCellID = @"ApolloPFDetailItem";
 
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     __weak __typeof(self) weakSelf = self;
-    NSString *subreddit = self.subredditName;
+    NSString *subreddit = [ApolloPostFilterStore displayNameForSubreddit:self.subredditName];
 
     NSMutableArray<ApolloSettingsRow *> *keywordRows = [NSMutableArray array];
     for (NSString *keyword in [self keywords]) {
@@ -106,7 +108,7 @@ static NSString *const kItemCellID = @"ApolloPFDetailItem";
 - (void)promptForKeyword {
     __weak __typeof(self) weakSelf = self;
     ApolloFilterPresentAddPrompt(self, @"Add Keyword",
-                                 [NSString stringWithFormat:@"Posts in r/%@ with this keyword in their title or link are excluded.", self.subredditName],
+                                 [NSString stringWithFormat:@"Posts in r/%@ with this keyword in their title or link are excluded.", [ApolloPostFilterStore displayNameForSubreddit:self.subredditName]],
                                  @"Keyword", ^(NSString *text) {
         __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -118,7 +120,7 @@ static NSString *const kItemCellID = @"ApolloPFDetailItem";
 - (void)promptForFlair {
     __weak __typeof(self) weakSelf = self;
     ApolloFilterPresentAddPrompt(self, @"Add Post Flair",
-                                 [NSString stringWithFormat:@"Posts in r/%@ with this post flair are excluded.", self.subredditName],
+                                 [NSString stringWithFormat:@"Posts in r/%@ with this post flair are excluded.", [ApolloPostFilterStore displayNameForSubreddit:self.subredditName]],
                                  @"Post flair", ^(NSString *text) {
         __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -144,7 +146,7 @@ static NSString *const kItemCellID = @"ApolloPFDetailItem";
         return;
     }
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                   message:[NSString stringWithFormat:@"This removes every keyword and post flair saved for r/%@.", self.subredditName]
+                                                                   message:[NSString stringWithFormat:@"This removes every keyword and post flair saved for r/%@.", [ApolloPostFilterStore displayNameForSubreddit:self.subredditName]]
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak __typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"Remove Subreddit Filter" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {

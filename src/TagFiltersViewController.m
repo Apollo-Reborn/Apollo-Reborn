@@ -7,7 +7,7 @@
 static NSString *const kMasterRowID = @"tag.enabled";
 static NSString *const kNSFWRowID = @"tag.nsfw";
 static NSString *const kSpoilerRowID = @"tag.spoiler";
-static NSString *const kOverrideRowPrefix = @"override:"; // + the subreddit
+static NSString *const kOverrideRowPrefix = @"override:"; // + the subreddit as its row shows it
 static NSString *const kAddOverrideRowID = @"override.add";
 static NSString *const kResetRowID = @"override.reset";
 static NSString *const kRemoveRowID = @"override.remove";
@@ -32,7 +32,7 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = [@"r/" stringByAppendingString:self.subredditName];
+    self.title = [@"r/" stringByAppendingString:[ApolloTagFilterStore displayNameForSubreddit:self.subredditName]];
     ApolloSpellingSetExcluded(self.navigationItem, YES); // a subreddit's name, not our text
 }
 
@@ -54,7 +54,8 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
 
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     __weak __typeof(self) weakSelf = self;
-    NSString *subreddit = self.subredditName;
+    // The spelling the user typed, as in the title.
+    NSString *subreddit = [ApolloTagFilterStore displayNameForSubreddit:self.subredditName];
 
     ApolloSettingsRow *reset =
         [ApolloSettingsRow buttonRowWithID:kResetRowID title:@"Reset to Global Settings" action:^{
@@ -65,7 +66,7 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
     }];
     reset.enabled = ^BOOL {
         __typeof(self) strongSelf = weakSelf;
-        return strongSelf && [ApolloTagFilterStore overrideForSubreddit:strongSelf.subredditName].count > 0;
+        return strongSelf && [ApolloTagFilterStore hasOverrideValuesForSubreddit:strongSelf.subredditName];
     };
 
     // Destructive red, so not a buttonRow (those take the accent color).
@@ -136,7 +137,10 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
 // One subreddit with settings of its own: its name over a line saying what is set.
 - (ApolloSettingsRow *)overrideRowForSubreddit:(NSString *)subreddit {
     __weak __typeof(self) weakSelf = self;
-    return [ApolloSettingsRow customRowWithID:[kOverrideRowPrefix stringByAppendingString:subreddit]
+    // The row is identified by the spelling it shows, so a subreddit added again
+    // with other capitals swaps its row instead of keeping the old text.
+    NSString *name = [ApolloTagFilterStore displayNameForSubreddit:subreddit];
+    return [ApolloSettingsRow customRowWithID:[kOverrideRowPrefix stringByAppendingString:name]
                                          cell:^UITableViewCell *(UITableView *tableView, __unused ApolloSettingsRow *row) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:kOverrideCellID];
         if (!cell) {
@@ -144,7 +148,7 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             ApolloSpellingSetExcluded(cell.textLabel, YES); // a subreddit's name, not our text
         }
-        cell.textLabel.text = [@"r/" stringByAppendingString:subreddit];
+        cell.textLabel.text = [@"r/" stringByAppendingString:name];
         cell.detailTextLabel.text = [ApolloTagFilterStore summaryForSubreddit:subreddit];
         cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
         [weakSelf apollo_applyPrimaryTextColorToCell:cell];
@@ -220,7 +224,7 @@ static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
         __typeof(self) strongSelf = weakSelf;
         NSString *subreddit = [ApolloTagFilterStore normalizeSubreddit:text];
         if (!strongSelf || subreddit.length == 0) return;
-        [ApolloTagFilterStore ensureOverrideForSubreddit:subreddit];
+        [ApolloTagFilterStore ensureOverrideForSubreddit:text]; // as typed: that is the spelling its row shows
         [strongSelf rebuildSubredditList];
         [strongSelf openSubreddit:subreddit];
     });
