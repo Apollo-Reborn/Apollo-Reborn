@@ -1936,7 +1936,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                                       cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
             return [weakSelf switchCellWithIdentifier:@"Cell_API_SuspensionBanner"
                                                 label:@"Suspension Banner"
-                                               detail:@"Shows a red banner when Reddit has suspended the account you're using: once when it starts or changes, then a reminder once a day, or once a week if it's permanent. The banner's ••• button can hold back or stop the reminders for that account. Turn this off and on again to get them back."
+                                               detail:@"Shows a red banner when Reddit has suspended your account. Tap its ••• for fewer reminders."
                                                    on:sSuspensionBannerEnabled
                                                action:@selector(suspensionBannerSwitchToggled:)]
                 ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
