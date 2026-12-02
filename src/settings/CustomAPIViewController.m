@@ -78,6 +78,7 @@
 #import "settings/ApolloReportViewController.h"
 #import "crash/ApolloCrashManager.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
@@ -3722,7 +3723,20 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     crashReports.iconSystemName = @"bandage";
     crashReports.iconTileColor = [UIColor systemOrangeColor];
 
-    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil rows:@[ heartbeat, updateChecks, crashReports ]];
+    // What Apollo sends Reddit that is the same for every account on this
+    // install (src/ApolloRedditTracking.h).
+    ApolloSettingsRow *redditTracking =
+        [ApolloSettingsRow disclosureRowWithID:@"privacy.redditTracking"
+                                         title:@"Reddit Tracking"
+                                        detail:nil
+                                          push:^UIViewController * {
+            return [[ApolloRedditTrackingViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    redditTracking.iconSystemName = @"eye.slash";
+    redditTracking.iconTileColor = [UIColor systemIndigoColor];
+
+    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil
+                                              rows:@[ heartbeat, updateChecks, crashReports, redditTracking ]];
 }
 
 // An opt-in integration belongs near Setup, with its own explanation rather

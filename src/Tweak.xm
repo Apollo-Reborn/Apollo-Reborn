@@ -54,6 +54,7 @@
 #import "ApolloWebSessionLoginViewController.h"
 #import "ApolloMessageDraftStore.h"
 #import "ApolloAccountCredentials.h"
+#import "ApolloRedditTracking.h"
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloSubredditInfoCache.h"
@@ -3676,6 +3677,22 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
         return;
     }
 
+    // Reddit Tracking (ApolloRedditTracking.h): a Reddit request that carries an
+    // account's token must not also send, or store, the visitor cookies Reddit
+    // set on other requests, or the same cookie ends up on two accounts' calls.
+    // RedditKit's own requests already have cookie handling off, so this only
+    // changes the requests sent around it on a default session (nil = send as
+    // is). Upload tasks are left alone: swapping their request drops the body
+    // attached to the task (see the Imgur branch below).
+    if (![(id)self isKindOfClass:[NSURLSessionUploadTask class]]) {
+        NSURLRequest *cookieFreeRequest = ApolloRedditTrackingRequestWithoutSharedCookies(request);
+        if (cookieFreeRequest) {
+            [self setValue:cookieFreeRequest forKey:@"_originalRequest"];
+            [self setValue:cookieFreeRequest forKey:@"_currentRequest"];
+            request = cookieFreeRequest;
+        }
+    }
+
     // Redirect RapidAPI-proxied Imgur requests to direct Imgur API.
     // This handles upload tasks (where body data is attached to the task, not the request)
     // as well as any other Imgur requests not caught by NSURLSession data task hooks.
@@ -3784,6 +3801,13 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
 #if APOLLO_SIM_BUILD
         ApolloWebJSONSimBlockOAuthRead(mutableRequest);
 #endif
+
+        // Reddit Tracking again, on the request as it will be sent. The rule
+        // near the top of this hook only acts on a request that already
+        // carries a token, and the Recently Read reroute above adds one after
+        // it has looked. Does nothing when that rule already handled the
+        // request, or when Keep Reddit Cookies is on.
+        ApolloRedditTrackingWithholdSharedCookies(mutableRequest);
 
         [self setValue:mutableRequest forKey:@"_originalRequest"];
         [self setValue:mutableRequest forKey:@"_currentRequest"];
@@ -4259,6 +4283,8 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
+                                    UDKeySendRedditDeviceID: @NO,
+                                    UDKeyKeepRedditCookies: @NO,
                                     UDKeyTrendingSubredditsLimit: @"5",
                                     UDKeyRecentlyVisitedSubredditsLimit: @"5",
                                     UDKeySearchTabSectionOrder: @[@"trending", @"random", @"recent"],
@@ -4451,6 +4477,16 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sImageChestAPIToken = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyImageChestAPIToken] ?: @"" copy];
     sRedirectURI = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyRedirectURI] ?: @"" copy];
     sUserAgent = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyUserAgent] ?: @"" copy];
+    // A Safari user agent picked under Reddit Tracking names the iOS version;
+    // this rewrites it when that has changed since (one defaults read when
+    // Safari isn't the choice).
+    ApolloRedditTrackingRefreshSafariUserAgent();
+    sSendRedditDeviceID = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySendRedditDeviceID];
+    sKeepRedditCookies = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeepRedditCookies];
+    // Drops the Reddit cookies an earlier launch left in the app-wide jar,
+    // unless the setting keeps them or an account has a web sign-in stored.
+    // Off the main thread; see the header.
+    ApolloRedditTrackingForgetStoredCookies();
     sBlockAnnouncements = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyBlockAnnouncements];
     sShowDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments];
     sTapToRevealDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyTapToRevealDeletedComments];

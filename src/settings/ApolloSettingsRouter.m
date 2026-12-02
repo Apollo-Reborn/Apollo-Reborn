@@ -23,6 +23,7 @@
 #import "settings/ApolloHoustonSettingsViewController.h"
 #import "settings/InfoRowSettingsViewController.h"
 #import "settings/InlineMediaSettingsViewController.h"
+#import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
 #import "settings/ApolloSubredditSectionsViewController.h"
@@ -116,6 +117,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
             return [[ApolloLinkCompanionViewController alloc] init]; // hero page, not a table
         });
         add(@"crash-reports", @"Crash Reports", @"Apollo Reborn → Privacy", ApolloSettingsInsetGrouped([ApolloCrashReportsViewController class]));
+        add(@"reddit-tracking", @"Reddit Tracking", @"Apollo Reborn → Privacy", ApolloSettingsInsetGrouped([ApolloRedditTrackingViewController class]));
         add(@"keyless-route-status", @"Routes", @"Apollo Reborn → Accounts & API Keys", ApolloSettingsInsetGrouped([ApolloKeylessRouteStatusViewController class]));
         add(@"graphql", @"GraphQL (Beta)", @"Apollo Reborn → Accounts & API Keys → Routes", ApolloSettingsInsetGrouped([ApolloHoustonSettingsViewController class]));
         add(@"theme-manager", @"Theme Manager", @"Appearance", ^UIViewController *{
