@@ -67,6 +67,9 @@ KSCRASH_FILES := \
 # scrollViewShouldScrollToTop: and tab-reselect hooks are outermost: ScrollToTop
 # returns NO without %orig when it runs its own jump, which would skip ending
 # the landing hold.
+# ApolloInsetCardLists.xm must stay after ipad/ApolloPaneContent.xm so its ASTableView
+# constrainedSizeForNodeAtIndexPath: hook is outermost: PaneContent subtracts the safe
+# area from the width it gets, and a card's width already excludes it.
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloClasses.m \
     $(SRC_DIR)/ApolloFoundationModels.swift \
@@ -92,6 +95,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloDuoRailCore.m \
     $(SRC_DIR)/ApolloDuoNavigationGestures.m \
     $(SRC_DIR)/ApolloDuoSplitDivider.m \
+    $(SRC_DIR)/ApolloDuoFeedRail.m \
     $(SRC_DIR)/ApolloDuoRail.xm \
     $(SRC_DIR)/ApolloDuoSubsChrome.m \
     $(SRC_DIR)/ApolloDuoSubsChromeHooks.xm \
@@ -116,6 +120,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloAutomaticBackup.m \
     $(SRC_DIR)/settings/ApolloAutomaticBackupViewController.m \
     $(SRC_DIR)/settings/ApolloKeylessRouteStatusViewController.m \
+    $(SRC_DIR)/settings/ApolloHoustonSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloLocalBackupsViewController.m \
     $(SRC_DIR)/settings/ApolloBackupActionsCell.m \
     $(SRC_DIR)/settings/ApolloThanksToViewController.m \
@@ -181,6 +186,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloLinkedAlbumPostControls.xm \
     $(SRC_DIR)/ApolloFeedAlbumMenus.xm \
     $(SRC_DIR)/ApolloGalleryMenu.xm \
+    $(SRC_DIR)/ApolloForYouFeedModel.m \
+    $(SRC_DIR)/ApolloForYouFeed.xm \
     $(SRC_DIR)/ApolloGalleryOrientation.xm \
     $(SRC_DIR)/ApolloBannedProfile.xm \
     $(SRC_DIR)/ApolloImageUploadHost.xm \
@@ -264,6 +271,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ipad/ApolloPaneFocus.m \
     $(SRC_DIR)/ipad/ApolloPaneMenus.xm \
     $(SRC_DIR)/ipad/ApolloPaneContent.xm \
+    $(SRC_DIR)/ApolloInsetCardLists.xm \
     $(SRC_DIR)/ipad/ApolloPaneColumnHostViewController.m \
     $(SRC_DIR)/ipad/ApolloPaneRouting.m \
     $(SRC_DIR)/ipad/ApolloPaneForwardHistory.m \
@@ -304,6 +312,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloHostedVideo.m \
     $(SRC_DIR)/ApolloRedditVideoPlaylist.m \
     $(SRC_DIR)/ApolloRedditVideoPlaylistProtocol.xm \
+    $(SRC_DIR)/ApolloHouston.xm \
     $(SRC_DIR)/ApolloRedgifsTokenRefresh.m \
     $(SRC_DIR)/ApolloSportsClipResolver.m \
     $(SRC_DIR)/ApolloSportsClips.xm \
@@ -409,8 +418,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWebAuthViewController.m \
     $(SRC_DIR)/ApolloWebAuthPopupViewController.m \
     $(SRC_DIR)/ApolloWebJSON.m \
+    $(SRC_DIR)/ApolloRedditTokenMint.m \
     $(SRC_DIR)/ApolloReduceRateLimiting.m \
     $(SRC_DIR)/ApolloWebJSONWriteRepair.m \
+    $(SRC_DIR)/ApolloWebJSONFriends.m \
     $(SRC_DIR)/ApolloWebJSONRoutes.m \
     $(SRC_DIR)/ApolloWebJSONRouteUpdates.m \
     $(SRC_DIR)/ApolloWebJSONIdentity.xm \
@@ -538,6 +549,18 @@ ifeq ($(APOLLO_THEME_RE),1)
 ApolloReborn_FILES += $(SRC_DIR)/ApolloThemeRE.xm
 ApolloReborn_CFLAGS += -DAPOLLO_THEME_RE=1
 endif
+
+# Houston (modules/Houston submodule): the Swift library src/ApolloHouston.xm
+# uses to answer API-Key-Free accounts' /api/info.json from the GraphQL API.
+# Its sources compile into the tweak. To build against another Houston
+# checkout without bumping the submodule, set HOUSTON_DIR, e.g.
+#   HOUSTON_DIR=../Houston scripts/run-in-sim.sh
+HOUSTON_DIR ?= modules/Houston
+HOUSTON_SOURCES := $(shell find $(HOUSTON_DIR)/Sources/Houston -name '*.swift' 2>/dev/null | sort)
+ifeq ($(HOUSTON_SOURCES),)
+$(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
+endif
+ApolloReborn_FILES += $(HOUSTON_SOURCES)
 
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:

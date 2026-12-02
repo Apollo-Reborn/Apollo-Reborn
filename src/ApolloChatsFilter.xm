@@ -2307,10 +2307,9 @@ static BOOL sChatFilterActive = NO;
         objc_setAssociatedObject(self, &kInboxAllStatusObserverKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Logos hands hooked methods an __unsafe_unretained self, so a block
         // that names self does not keep this controller alive: popping All
-        // right after opening it can free it before these blocks run (the
+        // right after opening it can free it before this block runs (the
         // crash class behind #893/#943). Capture it weakly and skip once it
-        // is gone; a popped Inbox needs neither the switcher nor a WebKit
-        // Chat hub. Reload into a concretely typed local: __typeof__(self)
+        // is gone. Reload into a concretely typed local: __typeof__(self)
         // would carry the __unsafe_unretained along and own nothing.
         __weak UIViewController *weakInbox = (UIViewController *)self;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -2320,17 +2319,6 @@ static BOOL sChatFilterActive = NO;
                 return;
             }
             ApolloInstallInboxModeSwitcher(inbox);
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            UIViewController *inbox = weakInbox;
-            if (!inbox) {
-                ChatsFilterLog("Inbox (All) freed before its Chat hub preload ran; skipped");
-                return;
-            }
-            if (ApolloInboxControllerIsAll(inbox) && ApolloModernChatShouldOpen()) {
-                ApolloEnsureInboxChatHub(inbox);
-            }
         });
     }
 }
@@ -2343,6 +2331,9 @@ static BOOL sChatFilterActive = NO;
     // directory so a tapped chat mirror can open its room without waiting.
     ApolloChatUnreadPollerKick();
     ApolloChatRoomDirectoryPrefetch();
+    // Preload the Chat hub once the Inbox is shown, not in viewDidLoad: Apollo
+    // creates this controller at launch, and the hub loads www.reddit.com/chat
+    // with all of Reddit's page scripts.
     if (ApolloInboxControllerIsAll(self) && ApolloModernChatShouldOpen() &&
         !objc_getAssociatedObject(self, &kInboxAllChatHubKey)) {
         // Weak for the same reason as in viewDidLoad (#893/#943): a quick pop
@@ -2382,7 +2373,8 @@ static BOOL sChatFilterActive = NO;
 // Chat hub is seeded with one account's cookies, so it must be destroyed at
 // this exact moment — keeping it would show (and compose as) the previous
 // account. The switcher install below re-derives ShouldOpen for the new
-// account, and the ensure re-preloads a hub with the new identity.
+// account, and the ensure re-preloads a hub with the new identity if the
+// Inbox is on screen.
 - (void)redditAccountChangedWithNotification:(id)notification {
     %orig;
     if (!ApolloInboxControllerIsAll(self)) return;
@@ -2397,7 +2389,9 @@ static BOOL sChatFilterActive = NO;
             return;
         }
         ApolloInstallInboxModeSwitcher(inbox);
-        if (ApolloModernChatShouldOpen()) {
+        // Rebuild right away only while the Inbox is on screen; otherwise
+        // viewWillAppear: preloads it the next time the Inbox is shown.
+        if (ApolloModernChatShouldOpen() && inbox.viewIfLoaded.window) {
             ApolloEnsureInboxChatHub(inbox);
         }
     });

@@ -91,6 +91,10 @@ static NSString *const UDKeyHideRPopularRedditList = @"HideRPopularRedditList";
 static NSString *const UDKeyHideRAllRedditList = @"HideRAllRedditList";
 static NSString *const UDKeyHideModeratorRedditList = @"HideModeratorRedditList";
 static NSString *const ApolloFeedShortcutsChangedNotification = @"ApolloFeedShortcutsChangedNotification";
+// Home shows Reddit's personalized "For You" feed instead of the account's
+// subscriptions (ApolloForYouFeed.xm). Picked from Home's "Sort by..." menu;
+// choosing any native sort turns it off again. Default NO.
+static NSString *const UDKeyHomeFeedForYou = @"HomeFeedForYou";
 // Keep an independent FavoriteSubreddits list for each Reddit account. Opt-in:
 // default NO via registerDefaults. ApolloPerAccountFavorites projects the active
 // account's bucket back through Apollo's native FavoriteSubreddits key so every
@@ -390,6 +394,15 @@ static NSString *const UDKeyDuoUnfoldedFeedLayout = @"DuoLandscapeFeedLayout";
 // Open Duo subreddit panel appearance: NO = Standard
 // (default), YES = Liquid Glass. The panel keeps the same size and navigation.
 static NSString *const UDKeyDuoSubredditPanelGlassEnabled = @"DuoSubredditPanelGlassEnabled";
+// The feed sidebar beside Posts on the open Duo in landscape: NO = the List
+// button (default), YES = the sidebar.
+static NSString *const UDKeyDuoFeedSidebarEnabled = @"DuoFeedSidebarEnabled";
+// The feed sidebar's look: ApolloDuoFeedSidebarStyle (0 = Liquid Glass, a
+// rounded glass panel; 1 = Standard, a solid column edge to edge, default).
+static NSString *const UDKeyDuoFeedSidebarStyle = @"DuoFeedSidebarStyle";
+// What the feed sidebar lists under Subreddits: ApolloDuoFeedSidebarContent
+// (0 = Favorites, default; 1 = Multireddits; 2 = Both).
+static NSString *const UDKeyDuoFeedSidebarContent = @"DuoFeedSidebarContent";
 // Subreddit quick-switcher (feed title tap, Posts tab long press): YES = the
 // tweak's Modern search sheet (default on Duo), NO = Apollo's Classic inline popup
 // (default elsewhere; it doesn't carry over a Duo unfold).
@@ -669,6 +682,10 @@ static NSString *const UDKeyReduceRateLimitingOffered = @"ReduceRateLimitingOffe
 // which reddit.com routes blocked API-key-free reads take without a release.
 // Off uses only the routes built into the tweak. Default YES.
 static NSString *const UDKeyKeylessRouteUpdates = @"KeylessRouteUpdates";
+// Use GraphQL (Beta), under Accounts & API Keys → Routes: Houston answers
+// API-key-free accounts' /api/info.json lookups from Reddit's GraphQL API,
+// falling back to the usual route (ApolloHouston.h). Default NO.
+static NSString *const UDKeyHoustonEnabled = @"HoustonEnabled";
 // Reddit's modern web Chat, for API-key and API-key-free accounts alike. Off
 // means Apollo's own Direct Chat, which needs Reddit API credentials.
 static NSString *const UDKeyUseModernRedditChat = @"UseModernRedditChat";

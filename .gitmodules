@@ -14,3 +14,6 @@
 [submodule "modules/KSCrash"]
 	path = modules/KSCrash
 	url = https://github.com/kstenerud/KSCrash.git
+[submodule "modules/Houston"]
+	path = modules/Houston
+	url = https://github.com/Apollo-Reborn/Houston.git

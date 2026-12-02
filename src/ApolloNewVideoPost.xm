@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import "ApolloCommon.h"
 #import "ApolloClasses.h"
+#import "ApolloHouston.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloNewVideoPost.h"
 #import "Tweak.h"
@@ -279,6 +280,9 @@ static void ApolloNewVideoPostFetchLink(NSString *bareID, void (^completion)(id 
         return;
     }
     NSString *fullName = [@"t3_" stringByAppendingString:bareID];
+    // Houston keeps a post for 30 s; without this every check after the first
+    // would get the first check's copy, still without its video.
+    ApolloHoustonForgetForActiveAccount(@[ fullName ]);
     [(RDKClient *)client thingsByFullNames:@[ fullName ] completion:^(NSArray *things, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             id link = nil;
