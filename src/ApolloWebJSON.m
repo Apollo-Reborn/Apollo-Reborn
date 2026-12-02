@@ -1255,6 +1255,9 @@ static void ApolloWebJSONMergeSetCookiesFromResponse(NSString *username, NSHTTPU
 // on. Lowercased username -> epoch seconds the hold lasts until, guarded by the
 // expiry lock like the rest of the per-account state.
 static NSMutableDictionary<NSString *, NSNumber *> *sRateLimitedUntilByUser;
+// Lowercased username -> epoch seconds its current hold began at (the refusal
+// that started it; later refusals only move the end). Same lock.
+static NSMutableDictionary<NSString *, NSNumber *> *sRateLimitedSinceByUser;
 
 // Seconds from a header Reddit sends as a decimal string ("412", "412.0").
 // NAN when absent or not a number (an HTTP-date Retry-After, say).
@@ -1286,6 +1289,10 @@ static void ApolloWebJSONRecordRateLimit(NSString *username, NSURLRequest *reque
         NSTimeInterval until = sRateLimitedUntilByUser[key].doubleValue;
         newlyLimited = until <= now;
         sRateLimitedUntilByUser[key] = @(MAX(until, now + wait));
+        if (newlyLimited) {
+            if (!sRateLimitedSinceByUser) sRateLimitedSinceByUser = [NSMutableDictionary dictionary];
+            sRateLimitedSinceByUser[key] = @(now);
+        }
     }
     if (!newlyLimited) return;
     ApolloLog(@"[WebJSON] Reddit rate-limited u/%@ (HTTP 429 on %@ %@); pausing optional lookups for %.0fs",
@@ -1310,6 +1317,59 @@ NSTimeInterval ApolloWebJSONOptionalReadBackoff(NSString *username) {
     }
     return MAX(0.0, until - [[NSDate date] timeIntervalSince1970]);
 }
+
+BOOL ApolloWebJSONTaskHitRateLimitStart(NSURLSessionTask *task, NSTimeInterval sentAt, NSString **outUsername) {
+    if (outUsername) *outUsername = nil;
+    if (!sWebJSONEnabled || !task) return NO;
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)task.response;
+    if (![http isKindOfClass:[NSHTTPURLResponse class]] || http.statusCode != 429) return NO;
+    // The request as sent and the account it was sent as, read the way
+    // ApolloWebJSONNoteResponse reads them to start the hold. A bearer route's
+    // 429 isn't the cookie session's and starts no hold there either.
+    NSURLRequest *sent = task.originalRequest ?: task.currentRequest;
+    NSInteger route = ApolloWebJSONRouteFromURL(sent.URL);
+    if (route >= 0 && ApolloWebJSONRouteGetAuth((ApolloWebJSONRoute)route) == ApolloWebJSONRouteAuthBearer) return NO;
+    if ([sent valueForHTTPHeaderField:@"Cookie"].length == 0) return NO;
+    NSString *key = ApolloWebJSONAccountFromURL(sent.URL).lowercaseString;
+    if (key.length == 0) return NO;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval until, since;
+    @synchronized (ApolloWebJSONExpiryLock()) {
+        until = sRateLimitedUntilByUser[key].doubleValue;
+        since = sRateLimitedSinceByUser[key].doubleValue;
+    }
+    // Held now, by a hold that began after this request went out.
+    if (until <= now || since <= 0 || since < sentAt) return NO;
+    if (outUsername) *outUsername = key;
+    return YES;
+}
+
+#if APOLLO_SIM_BUILD
+void ApolloWebJSONSimSetRateLimit(NSString *username, NSTimeInterval seconds) {
+    NSString *key = username.lowercaseString;
+    if (key.length == 0) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    BOOL newlyLimited;
+    @synchronized (ApolloWebJSONExpiryLock()) {
+        if (!sRateLimitedUntilByUser) sRateLimitedUntilByUser = [NSMutableDictionary dictionary];
+        newlyLimited = seconds > 0 && sRateLimitedUntilByUser[key].doubleValue <= now;
+        if (seconds > 0) sRateLimitedUntilByUser[key] = @(now + seconds);
+        else [sRateLimitedUntilByUser removeObjectForKey:key];
+        if (newlyLimited) {
+            if (!sRateLimitedSinceByUser) sRateLimitedSinceByUser = [NSMutableDictionary dictionary];
+            sRateLimitedSinceByUser[key] = @(now);
+        }
+    }
+    if (!newlyLimited) return;
+    // As ApolloWebJSONRecordRateLimit announces a real one.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![ApolloActiveWebSessionUsername().lowercaseString isEqualToString:key]) return;
+        [[NSNotificationCenter defaultCenter] postNotificationName:ApolloWebJSONSessionRateLimitedNotification
+                                                            object:nil
+                                                          userInfo:@{@"username": key, @"seconds": @(seconds)}];
+    });
+}
+#endif
 
 #pragma mark - Duplicate account reads
 
