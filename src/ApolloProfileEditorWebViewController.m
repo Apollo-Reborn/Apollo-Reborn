@@ -1164,10 +1164,10 @@ void ApolloProfileEditorDebugEvaluateJS(NSString *js) {
 
 #pragma mark - Entry point
 
-void ApolloProfileEditorOpenFromViewController(UIViewController *viewController) {
-    NSURL *editorURL = ApolloProfileEditorURL();
+// Pushes `pageURL` as a signed-in page of the active account, or hands it to
+// the system where that can't work. Returns whether it opened in Apollo.
+static BOOL ApolloProfileEditorPushPage(UINavigationController *navigationController, NSURL *pageURL) {
     NSString *username = ApolloActiveAccountUsername();
-    UINavigationController *navigationController = viewController.navigationController;
     BOOL modernWeb = NO;
     // iOS 14/15 WebKit can't render modern reddit.com (the floor Chat, Modmail
     // and the web sign-in keep too), so those keep the old hand-off, as do the
@@ -1175,12 +1175,25 @@ void ApolloProfileEditorOpenFromViewController(UIViewController *viewController)
     if (@available(iOS 16.0, *)) modernWeb = YES;
     if (!modernWeb || !navigationController || username.length == 0) {
         ApolloLog(@"[ProfileEditor] Handing %@ to the system (modern web=%d nav=%d account=%d)",
-                  kApolloProfileEditorURLString, modernWeb, navigationController != nil, username.length > 0);
-        ApolloProfileEditorOpenInSystem(editorURL);
-        return;
+                  pageURL.absoluteString, modernWeb, navigationController != nil, username.length > 0);
+        ApolloProfileEditorOpenInSystem(pageURL);
+        return NO;
     }
-    ApolloLog(@"[ProfileEditor] Opening the profile editor in Apollo for u/%@", username);
-    ApolloProfileEditorWebViewController *editor =
-        [[ApolloProfileEditorWebViewController alloc] initWithUsername:username pageURL:editorURL];
-    [navigationController pushViewController:editor animated:YES];
+    ApolloLog(@"[ProfileEditor] Opening %@ in Apollo for u/%@", pageURL.path, username);
+    ApolloProfileEditorWebViewController *page =
+        [[ApolloProfileEditorWebViewController alloc] initWithUsername:username pageURL:pageURL];
+    [navigationController pushViewController:page animated:YES];
+    return YES;
+}
+
+void ApolloProfileEditorOpenFromViewController(UIViewController *viewController) {
+    ApolloProfileEditorPushPage(viewController.navigationController, ApolloProfileEditorURL());
+}
+
+BOOL ApolloRedditWebPageOpenOnNavigationController(UINavigationController *navigationController, NSURL *pageURL) {
+    if (!ApolloProfileEditorIsPageURL(pageURL)) {
+        ApolloLog(@"[ProfileEditor] Not a Reddit page to open: %@", pageURL.host ?: @"(no host)");
+        return NO;
+    }
+    return ApolloProfileEditorPushPage(navigationController, pageURL);
 }

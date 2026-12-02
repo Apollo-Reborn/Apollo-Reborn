@@ -29,6 +29,7 @@
 #import "settings/ApolloAISettingsViewController.h"
 #import "ApolloWebSessionStore.h"
 #import "ApolloReduceRateLimiting.h"
+#import "ApolloSuspensionBanner.h"
 #import "ApolloWebJSONRouteUpdates.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "ApolloKagiSearch.h"         // Kagi Session Link (Search tab's Kagi mode)
@@ -1921,6 +1922,27 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Experimental"
                                             footer:@"Sign in to reddit.com instead of using API keys."
                                               rows:@[ webJSON, webSessionLogin, reduceRateLimiting, routeStatus, modernChat, modernModmail ]];
+}
+
+// Reddit's red bar for a suspended account, as Apollo's banner
+// (ApolloSuspensionBanner.h). App-wide and shown whatever way the account
+// signs in, so it has a section of its own rather than a place among the
+// API-Key-Free rows. The same detail-carrying switch cell as this screen's
+// other switches.
+- (ApolloSettingsSection *)buildAPIKeysSuspensionSection {
+    __weak typeof(self) weakSelf = self;
+    ApolloSettingsRow *banner =
+        [ApolloSettingsRow customRowWithID:@"api.suspensionBanner"
+                                      cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
+            return [weakSelf switchCellWithIdentifier:@"Cell_API_SuspensionBanner"
+                                                label:@"Suspension Banner"
+                                               detail:@"Shows a red banner when Reddit has suspended your account. Tap its ••• for fewer reminders."
+                                                   on:sSuspensionBannerEnabled
+                                               action:@selector(suspensionBannerSwitchToggled:)]
+                ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        }
+                                  onSelect:nil];
+    return [ApolloSettingsSection sectionWithTitle:@"Suspended Accounts" footer:nil rows:@[ banner ]];
 }
 
 - (ApolloSettingsSection *)buildAPIKeysExtrasSection {
@@ -5082,6 +5104,12 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     ApolloReduceRateLimitingSetEnabled(sender.isOn);
 }
 
+- (void)suspensionBannerSwitchToggled:(UISwitch *)sender {
+    sSuspensionBannerEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeySuspensionBannerEnabled];
+    ApolloSuspensionBannerSettingDidChange();
+}
+
 // Modern Chat / Modmail are a plain app-wide choice for every account.
 - (void)modernRedditChatSwitchToggled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyUseModernRedditChat];
@@ -5663,6 +5691,7 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     return @[ [self buildAPIKeysDefaultSection],
               [self buildAPIKeysKagiSection],
               [self buildAPIKeysSignInSection],
+              [self buildAPIKeysSuspensionSection],
               [self buildAPIKeysExperimentalSection],
               [self buildAPIKeysExtrasSection] ];
 }

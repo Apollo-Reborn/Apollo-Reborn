@@ -420,6 +420,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWebJSON.m \
     $(SRC_DIR)/ApolloRedditTokenMint.m \
     $(SRC_DIR)/ApolloReduceRateLimiting.m \
+    $(SRC_DIR)/ApolloAccountSuspension.m \
+    $(SRC_DIR)/ApolloSuspensionBanner.m \
     $(SRC_DIR)/ApolloWebJSONWriteRepair.m \
     $(SRC_DIR)/ApolloWebJSONFriends.m \
     $(SRC_DIR)/ApolloWebJSONRoutes.m \
