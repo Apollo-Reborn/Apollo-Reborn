@@ -3337,7 +3337,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
     ApolloSettingsSection *section =
         [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
-                                         footer:@"Posts you hid, and posts Reddit hides because you voted on them, show up again in subreddit feeds. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits."
+                                         footer:@"Posts you hid show up again in subreddit feeds. That includes posts hidden by Hide Read Posts, Auto Hide Read Posts and Reddit's \"hide posts I voted on\" options. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits."
                                            rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
     // Reddit ignores show=all for API-key-free accounts.
     section.visible = ^BOOL { return !ApolloWebJSONHasUsableSession(); };
