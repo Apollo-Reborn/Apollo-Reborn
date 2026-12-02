@@ -23,6 +23,9 @@
 static const CGFloat kApolloFriendsListTopGap = 12.0;
 // Text inset inside a card, as Apollo's own rows use.
 static const CGFloat kApolloInsetCardCellMargin = 16.0;
+// Card inset from the screen edge: UIKit's inset-grouped tables (Settings,
+// Friends, Removal Reasons) sit 20pt in on every iOS 26 iPhone.
+static const CGFloat kApolloInsetCardSideMargin = 20.0;
 static char kApolloInsetCardListKey;
 
 static BOOL ApolloInsetCardListAdopt(UITableView *table, CGFloat topGap, NSString *screen) {
@@ -42,6 +45,12 @@ static BOOL ApolloInsetCardListAdopt(UITableView *table, CGFloat topGap, NSStrin
     // margins, which put the cards nearly at the screen edge. Take the page's
     // margins, as UIKit's own inset-grouped table does in these screens.
     table.preservesSuperviewLayoutMargins = YES;
+    // A Texture list is its screen's root view, so it otherwise gets the
+    // screen's 16pt minimum. Ask for UIKit's 20pt; the larger margin wins.
+    NSDirectionalEdgeInsets margins = table.directionalLayoutMargins;
+    margins.leading = kApolloInsetCardSideMargin;
+    margins.trailing = kApolloInsetCardSideMargin;
+    table.directionalLayoutMargins = margins;
     objc_setAssociatedObject(table, &kApolloInsetCardListKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (topGap > 0.0 && !table.tableHeaderView) {
         table.tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, topGap)];
