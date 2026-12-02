@@ -136,9 +136,9 @@ NSString *ApolloWebJSONKeylessOAuthBearer(NSString *username);
 // Fetch-outcome feedback for ApolloWebJSONKeylessOAuthBearer callers: report a
 // bearer Reddit refused (a 401, or its 403 block page; a 403 with a JSON body
 // is an answer about the thing asked for, not about the bearer). A minted one
-// is dropped and its account backs off instead of re-minting a doomed token
-// every attempt; a token_v2 is no longer offered. No-op for a bearer that's
-// already been replaced. nil/empty `username` means the active account.
+// is dropped, so the next call mints another; a token_v2 is no longer offered.
+// No-op for a bearer that's already been replaced. nil/empty `username` means
+// the active account.
 void ApolloWebJSONInvalidateOAuthBearerForAccount(NSString *username, NSString *bearer);
 
 // YES for the moderator endpoints Reddit serves to OAuth bearers only (a

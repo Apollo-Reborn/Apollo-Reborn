@@ -3330,8 +3330,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
         ApolloLog(@"[RedditUpload] Leasing media under u/%@'s own web bearer", sessionUsername);
         // A minted bearer is unproven until a fetch succeeds with it — a dead
         // session yields an anonymous token that the lease 401/403s. Report
-        // that outcome (drops the mint + arms the backoff) and retry once
-        // through the cookie web lease so single-image uploads still work.
+        // that outcome (drops the mint) and retry once through the cookie web
+        // lease so single-image uploads still work.
         ApolloRedditMediaUploadCompletion bearerOutcomeCompletion = ^(NSURL *mediaURL, NSString *assetID, NSString *webSocketURL, NSError *error) {
             BOOL authRejected = error && [error.domain isEqualToString:@"ApolloRedditMediaUpload"] && (error.code == 401 || error.code == 403);
             if (authRejected && !ApolloRedditNativeUploadAttemptIsCancelled(attempt, @"keyless-bearer-rejected")) {

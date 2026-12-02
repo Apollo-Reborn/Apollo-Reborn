@@ -60,8 +60,8 @@ static NSString *const kApolloPostSubmitFailureRDKErrorDomain = @"RDKClientError
 // +[RDKClient invalidCaptchaError]: json.errors code containing BAD_CAPTCHA.
 static const NSInteger kApolloPostSubmitFailureInvalidCaptchaCode = 201;
 static NSString *const kApolloPostSubmitFailureCaptchaIssue = @"BAD_CAPTCHA";
-// Sends with the website bearer per submit: the second one follows a refused token (a stale
-// token_v2 is replaced by a minted bearer, ApolloWebJSONInvalidateOAuthBearerForAccount).
+// Sends with the website bearer per submit: the second one follows a refused token, with the
+// bearer that replaces it (ApolloWebJSONInvalidateOAuthBearerForAccount).
 static const NSUInteger kApolloPostSubmitFailureWebTokenSends = 2;
 
 // The task -postPath: returned for a submit, for its completion to read the request back from.
