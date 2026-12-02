@@ -18,8 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 //   suspension_expiration_utc   epoch seconds, or null when it has no end date
 // No end date is a permanent suspension: for an account that answers
 // is_suspended true with a null end, Reddit's website bar reads "This account
-// has been permanently banned" (checked 2026-11-29 on two accounts, hours
-// after their 7-day suspensions ran out and Reddit made them permanent).
+// has been permanently banned".
 // That object comes back from GET api/v1/me (API-key accounts), from
 // api/me.json (the API-Key-Free session check) and from the account's own
 // user/<name>/about, all of which Apollo or the tweak already request. This
@@ -83,24 +82,66 @@ typedef NS_ENUM(NSInteger, ApolloSuspensionBannerOccasion) {
     ApolloSuspensionBannerOccasionBackDuringLimit,
 };
 
-// An unprompted banner is kept to once per account in this long.
-extern const NSTimeInterval ApolloSuspensionBannerQuietPeriod;
-// A reminder on coming back during a limit isn't repeated within this long.
+// An unprompted banner is a reminder, and it is kept to once per account in
+// this long: a day while the suspension has an end date (the days left on it
+// change daily), a week once it is permanent (nothing about it changes).
+extern const NSTimeInterval ApolloSuspensionBannerQuietPeriodTemporary;
+extern const NSTimeInterval ApolloSuspensionBannerQuietPeriodPermanent;
+// A banner that went up within this long is still the notice on screen, or
+// just was: a limit starting then is added to it.
 extern const NSTimeInterval ApolloSuspensionBannerReminderGap;
+// How long "Remind Me in a Week" on the banner holds it back.
+extern const NSTimeInterval ApolloSuspensionBannerSnoozeLength;
 
-// Whether one account's banner is due. Every time is in seconds on one clock;
-// 0 means "never": `lastShownAt` is when its banner last went up,
-// `limitEndsAt` when Reddit's limit on it resets (0 or a past time: it isn't
-// limited), and `announcedLimitEndsAt` the reset time of the limit its banner
-// last named.
-//   Unprompted          once per ApolloSuspensionBannerQuietPeriod.
-//   LimitStarted        once per limit: a limit whose banner has already been
-//                       up isn't announced again while it lasts, however often
-//                       a request is refused or the app comes forward.
-//   BackDuringLimit     only while the limit lasts, and not within
-//                       ApolloSuspensionBannerReminderGap of the last banner.
+// Whether one account's banner is due. Every time is in epoch seconds; 0 means
+// "never": `lastShownAt` is when its banner last went up, `quietPeriod` how
+// long an unprompted one waits after that, `limitEndsAt` when Reddit's limit
+// on it resets (0 or a past time: it isn't limited), and `announcedLimitEndsAt`
+// the reset time of the limit its banner last named.
+//   Unprompted          once per `quietPeriod`. A `lastShownAt` later than
+//                       `now` (the clock was set back) counts as never.
+//   LimitStarted        when a reminder is due by that same rule, or the
+//                       banner went up within ApolloSuspensionBannerReminderGap
+//                       (it is then put up again naming the limit, in place of
+//                       a second notice), and never for a limit whose banner
+//                       has already been up, however often a request is
+//                       refused or the app comes forward. A suspended
+//                       API-Key-Free account is limited in most sessions, so a
+//                       banner for every limit was a banner on every launch.
+//   BackDuringLimit     only while the limit lasts, and only when a reminder
+//                       is due.
+// A limit the banner isn't due for gets the ordinary rate-limit notice
+// (ApolloSuspensionBannerShowForRateLimit returns NO).
 BOOL ApolloSuspensionBannerIsDue(ApolloSuspensionBannerOccasion occasion, NSTimeInterval now, NSTimeInterval lastShownAt,
-                                 NSTimeInterval limitEndsAt, NSTimeInterval announcedLimitEndsAt);
+                                 NSTimeInterval quietPeriod, NSTimeInterval limitEndsAt, NSTimeInterval announcedLimitEndsAt);
+
+// What is remembered about one account's banner, for the suspension the
+// account has now. Stored with the suspension itself, so it survives a
+// relaunch: iOS ends the app in the background all the time, and a banner that
+// only remembered its last showing in memory came back on every fresh launch.
+// All of it is dropped when Reddit's answer about the account changes (the
+// suspension ends, starts again, or gets another end date, such as a 7-day one
+// turning permanent): that is news, and it is shown once whatever was chosen
+// for the suspension before it. Each call is a no-op (or 0 / NO) for an
+// account that isn't suspended.
+
+// When the account's banner last went up, in epoch seconds; 0 for never.
+NSTimeInterval ApolloAccountSuspensionBannerLastShown(NSString *_Nullable username);
+// The banner has just gone up.
+void ApolloAccountSuspensionBannerNoteShown(NSString *_Nullable username);
+// ApolloSuspensionBannerQuietPeriodPermanent or ...Temporary, by the
+// suspension the account has now.
+NSTimeInterval ApolloAccountSuspensionBannerQuietPeriod(NSString *_Nullable username);
+// "Remind Me in a Week" on the banner: no banner for the account for
+// ApolloSuspensionBannerSnoozeLength.
+void ApolloAccountSuspensionBannerSnooze(NSString *_Nullable username);
+// "Don't Remind Me Again" on the banner: no banner for this suspension again.
+void ApolloAccountSuspensionBannerSilence(NSString *_Nullable username);
+// Whether one of those two choices is holding the account's banner back now.
+BOOL ApolloAccountSuspensionBannerIsSilenced(NSString *_Nullable username);
+// Undoes both choices for every account, keeping when each banner was last up
+// (the Settings switch turned back on: the way to get the reminders back).
+void ApolloAccountSuspensionBannerForgetChoices(void);
 
 // Tests only: a fixed clock (epoch seconds; 0 restores the real one), and a
 // reload of the stored state.

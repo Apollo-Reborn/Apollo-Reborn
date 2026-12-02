@@ -677,6 +677,10 @@ extern BOOL sWebJSONEnabled;
 // active account is API-key-free; read it through
 // ApolloReduceRateLimitingActive() (ApolloReduceRateLimiting.h). Default NO.
 extern BOOL sReduceRateLimiting;
+// Suspension Banner (UDKeySuspensionBannerEnabled): the red banner that says
+// Reddit has suspended the account in use (ApolloSuspensionBanner.h).
+// Default YES.
+extern BOOL sSuspensionBannerEnabled;
 // Use Route Updates (UDKeyKeylessRouteUpdates): keyless-routes.json may adjust
 // the API-Key-Free route table (ApolloWebJSONRouteUpdates.h). Default YES.
 extern BOOL sKeylessRouteUpdates;

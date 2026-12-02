@@ -1,5 +1,5 @@
 #import "ApolloAccountSuspension.h"
-#import "UserDefaultConstants.h" // UDKeyAccountSuspensions
+#import "UserDefaultConstants.h" // UDKeyAccountSuspensions, UDKeyAccountSuspensionReminders
 
 NSString *const ApolloAccountSuspensionDidChangeNotification = @"ApolloAccountSuspensionDidChangeNotification";
 
@@ -20,6 +20,19 @@ static NSObject *ApolloAccountSuspensionLock(void) {
 
 // Guarded by ApolloAccountSuspensionLock. nil until first use.
 static NSMutableDictionary<NSString *, NSNumber *> *sApolloAccountSuspensions;
+
+// Stored under UDKeyAccountSuspensionReminders (standard defaults): lowercased
+// username -> what is remembered about that account's banner for the
+// suspension it has now (ApolloAccountSuspension.h):
+//   shown        epoch seconds its banner last went up
+//   quietUntil   epoch seconds a "Remind Me in a Week" holds it back until
+//   silenced     YES after "Don't Remind Me Again"
+// An account's entry goes whenever its suspension entry above changes or goes.
+// Guarded by ApolloAccountSuspensionLock. nil until first use.
+static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *sApolloAccountSuspensionReminders;
+static NSString *const kApolloSuspensionReminderShown = @"shown";
+static NSString *const kApolloSuspensionReminderQuietUntil = @"quietUntil";
+static NSString *const kApolloSuspensionReminderSilenced = @"silenced";
 
 static NSTimeInterval ApolloAccountSuspensionNow(void) {
     return sApolloAccountSuspensionTestNow > 0 ? sApolloAccountSuspensionTestNow : [[NSDate date] timeIntervalSince1970];
@@ -52,6 +65,45 @@ static void ApolloAccountSuspensionsPersistLocked(void) {
     } else {
         [defaults removeObjectForKey:UDKeyAccountSuspensions];
     }
+}
+
+// Call with the lock held.
+static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *ApolloAccountSuspensionRemindersLocked(void) {
+    if (sApolloAccountSuspensionReminders) return sApolloAccountSuspensionReminders;
+    sApolloAccountSuspensionReminders = [NSMutableDictionary dictionary];
+    NSDictionary *stored = [[NSUserDefaults standardUserDefaults] dictionaryForKey:UDKeyAccountSuspensionReminders];
+    for (id name in stored) {
+        NSString *key = ApolloAccountSuspensionKey(name);
+        NSDictionary *entry = stored[name];
+        if (!key || ![entry isKindOfClass:[NSDictionary class]]) continue;
+        // Numbers only: anything else in there isn't ours.
+        NSMutableDictionary<NSString *, NSNumber *> *clean = [NSMutableDictionary dictionary];
+        for (NSString *field in @[ kApolloSuspensionReminderShown, kApolloSuspensionReminderQuietUntil, kApolloSuspensionReminderSilenced ]) {
+            id value = entry[field];
+            if ([value isKindOfClass:[NSNumber class]]) clean[field] = value;
+        }
+        if (clean.count > 0) sApolloAccountSuspensionReminders[key] = clean;
+    }
+    return sApolloAccountSuspensionReminders;
+}
+
+// Call with the lock held.
+static void ApolloAccountSuspensionRemindersPersistLocked(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (sApolloAccountSuspensionReminders.count > 0) {
+        [defaults setObject:[sApolloAccountSuspensionReminders copy] forKey:UDKeyAccountSuspensionReminders];
+    } else {
+        [defaults removeObjectForKey:UDKeyAccountSuspensionReminders];
+    }
+}
+
+// Call with the lock held. The account's suspension changed or is over, so
+// what was remembered about its banner was about another suspension.
+static void ApolloAccountSuspensionRemindersDropLocked(NSString *key) {
+    NSMutableDictionary *reminders = ApolloAccountSuspensionRemindersLocked();
+    if (!reminders[key]) return;
+    [reminders removeObjectForKey:key];
+    ApolloAccountSuspensionRemindersPersistLocked();
 }
 
 static void ApolloAccountSuspensionPostChange(NSString *key) {
@@ -87,7 +139,10 @@ BOOL ApolloAccountSuspensionNoteUserData(NSString *username, NSDictionary *userD
             [all removeObjectForKey:key];
             changed = YES;
         }
-        if (changed) ApolloAccountSuspensionsPersistLocked();
+        if (changed) {
+            ApolloAccountSuspensionsPersistLocked();
+            ApolloAccountSuspensionRemindersDropLocked(key);
+        }
     }
     if (changed) ApolloAccountSuspensionPostChange(key);
     return changed;
@@ -154,6 +209,7 @@ static BOOL ApolloAccountSuspensionActiveLocked(NSString *key, NSTimeInterval *o
     if (until > 0 && until <= ApolloAccountSuspensionNow()) {
         [all removeObjectForKey:key];
         ApolloAccountSuspensionsPersistLocked();
+        ApolloAccountSuspensionRemindersDropLocked(key);
         return NO;
     }
     if (outUntil) *outUntil = until;
@@ -215,29 +271,150 @@ void ApolloAccountSuspensionKeepOnly(NSSet<NSString *> *usernames) {
         for (NSString *key in all) {
             if (![keep containsObject:key]) [gone addObject:key];
         }
-        if (gone.count == 0) return;
-        [all removeObjectsForKeys:gone];
-        ApolloAccountSuspensionsPersistLocked();
+        if (gone.count > 0) {
+            [all removeObjectsForKeys:gone];
+            ApolloAccountSuspensionsPersistLocked();
+        }
+        // And what was remembered about their banners. Checked on its own: an
+        // entry here always has a suspension entry beside it, but nothing
+        // should depend on that to leave nothing behind.
+        NSMutableDictionary *reminders = ApolloAccountSuspensionRemindersLocked();
+        NSMutableArray<NSString *> *goneReminders = [NSMutableArray array];
+        for (NSString *key in reminders) {
+            if (![keep containsObject:key] || !all[key]) [goneReminders addObject:key];
+        }
+        if (goneReminders.count > 0) {
+            [reminders removeObjectsForKeys:goneReminders];
+            ApolloAccountSuspensionRemindersPersistLocked();
+        }
     }
 }
 
-const NSTimeInterval ApolloSuspensionBannerQuietPeriod = 6.0 * 60.0 * 60.0;
+const NSTimeInterval ApolloSuspensionBannerQuietPeriodTemporary = 24.0 * 60.0 * 60.0;
+const NSTimeInterval ApolloSuspensionBannerQuietPeriodPermanent = 7.0 * 24.0 * 60.0 * 60.0;
 const NSTimeInterval ApolloSuspensionBannerReminderGap = 60.0;
+const NSTimeInterval ApolloSuspensionBannerSnoozeLength = 7.0 * 24.0 * 60.0 * 60.0;
 
 BOOL ApolloSuspensionBannerIsDue(ApolloSuspensionBannerOccasion occasion, NSTimeInterval now, NSTimeInterval lastShownAt,
-                                 NSTimeInterval limitEndsAt, NSTimeInterval announcedLimitEndsAt) {
+                                 NSTimeInterval quietPeriod, NSTimeInterval limitEndsAt, NSTimeInterval announcedLimitEndsAt) {
     BOOL limited = limitEndsAt > now;
+    // A showing dated after now is a clock that was set back; waiting for the
+    // clock to catch up with it could take any length of time.
+    BOOL reminderDue = lastShownAt <= 0 || lastShownAt > now || now - lastShownAt >= quietPeriod;
     switch (occasion) {
         case ApolloSuspensionBannerOccasionUnprompted:
-            return lastShownAt <= 0 || now - lastShownAt >= ApolloSuspensionBannerQuietPeriod;
+            return reminderDue;
         case ApolloSuspensionBannerOccasionLimitStarted:
             // The limit a banner already named is still running: this is the
             // same one (a later refusal only moves its end), not news.
-            return announcedLimitEndsAt <= now;
+            if (announcedLimitEndsAt > now) return NO;
+            // A suspended API-Key-Free account runs into a limit in most
+            // sessions, so a banner per limit is a banner per launch. The
+            // banner speaks for a limit when a reminder is due anyway, or when
+            // it went up moments ago without naming one (a launch: the
+            // reminder, then Reddit's first refusal a second later), so the
+            // limit is added to that banner instead of a second notice
+            // landing on top of it. Any other limit gets the ordinary
+            // rate-limit notice.
+            return reminderDue || now - lastShownAt < ApolloSuspensionBannerReminderGap;
         case ApolloSuspensionBannerOccasionBackDuringLimit:
-            return limited && (lastShownAt <= 0 || now - lastShownAt >= ApolloSuspensionBannerReminderGap);
+            return limited && reminderDue;
     }
     return NO;
+}
+
+// Call with the lock held. The account's reminder entry, or nil when it isn't
+// suspended (which also drops an entry whose suspension has just run out).
+static NSDictionary<NSString *, NSNumber *> *ApolloAccountSuspensionReminderLocked(NSString *key, BOOL *outSuspended) {
+    BOOL suspended = ApolloAccountSuspensionActiveLocked(key, NULL);
+    if (outSuspended) *outSuspended = suspended;
+    return suspended ? ApolloAccountSuspensionRemindersLocked()[key] : nil;
+}
+
+// Call with the lock held, for a suspended account.
+static void ApolloAccountSuspensionReminderSetLocked(NSString *key, NSString *field, NSNumber *value) {
+    NSMutableDictionary *reminders = ApolloAccountSuspensionRemindersLocked();
+    NSMutableDictionary<NSString *, NSNumber *> *entry = [reminders[key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    entry[field] = value;
+    reminders[key] = [entry copy];
+    ApolloAccountSuspensionRemindersPersistLocked();
+}
+
+NSTimeInterval ApolloAccountSuspensionBannerLastShown(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return 0;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        NSTimeInterval shown = ApolloAccountSuspensionReminderLocked(key, NULL)[kApolloSuspensionReminderShown].doubleValue;
+        return shown > 0 ? shown : 0;
+    }
+}
+
+void ApolloAccountSuspensionBannerNoteShown(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        BOOL suspended = NO;
+        ApolloAccountSuspensionReminderLocked(key, &suspended);
+        if (suspended) ApolloAccountSuspensionReminderSetLocked(key, kApolloSuspensionReminderShown, @(ApolloAccountSuspensionNow()));
+    }
+}
+
+NSTimeInterval ApolloAccountSuspensionBannerQuietPeriod(NSString *username) {
+    return ApolloAccountSuspensionIsPermanent(username) ? ApolloSuspensionBannerQuietPeriodPermanent
+                                                        : ApolloSuspensionBannerQuietPeriodTemporary;
+}
+
+void ApolloAccountSuspensionBannerSnooze(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        BOOL suspended = NO;
+        ApolloAccountSuspensionReminderLocked(key, &suspended);
+        if (suspended) {
+            ApolloAccountSuspensionReminderSetLocked(key, kApolloSuspensionReminderQuietUntil,
+                                                     @(ApolloAccountSuspensionNow() + ApolloSuspensionBannerSnoozeLength));
+        }
+    }
+}
+
+void ApolloAccountSuspensionBannerSilence(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        BOOL suspended = NO;
+        ApolloAccountSuspensionReminderLocked(key, &suspended);
+        if (suspended) ApolloAccountSuspensionReminderSetLocked(key, kApolloSuspensionReminderSilenced, @YES);
+    }
+}
+
+BOOL ApolloAccountSuspensionBannerIsSilenced(NSString *username) {
+    NSString *key = ApolloAccountSuspensionKey(username);
+    if (!key) return NO;
+    @synchronized (ApolloAccountSuspensionLock()) {
+        NSDictionary<NSString *, NSNumber *> *entry = ApolloAccountSuspensionReminderLocked(key, NULL);
+        if (entry[kApolloSuspensionReminderSilenced].boolValue) return YES;
+        NSTimeInterval quietUntil = entry[kApolloSuspensionReminderQuietUntil].doubleValue;
+        NSTimeInterval now = ApolloAccountSuspensionNow();
+        // Held back until then, but never for longer than a snooze lasts: with
+        // the clock set back months it would otherwise stay away that long.
+        return quietUntil > now && quietUntil - now <= ApolloSuspensionBannerSnoozeLength;
+    }
+}
+
+void ApolloAccountSuspensionBannerForgetChoices(void) {
+    @synchronized (ApolloAccountSuspensionLock()) {
+        NSMutableDictionary *reminders = ApolloAccountSuspensionRemindersLocked();
+        BOOL changed = NO;
+        for (NSString *key in reminders.allKeys) {
+            NSDictionary<NSString *, NSNumber *> *entry = reminders[key];
+            if (!entry[kApolloSuspensionReminderQuietUntil] && !entry[kApolloSuspensionReminderSilenced]) continue;
+            NSNumber *shown = entry[kApolloSuspensionReminderShown];
+            if (shown) reminders[key] = @{ kApolloSuspensionReminderShown: shown };
+            else [reminders removeObjectForKey:key];
+            changed = YES;
+        }
+        if (changed) ApolloAccountSuspensionRemindersPersistLocked();
+    }
 }
 
 void ApolloAccountSuspensionSetNowForTesting(NSTimeInterval now) {
@@ -247,5 +424,6 @@ void ApolloAccountSuspensionSetNowForTesting(NSTimeInterval now) {
 void ApolloAccountSuspensionReloadForTesting(void) {
     @synchronized (ApolloAccountSuspensionLock()) {
         sApolloAccountSuspensions = nil;
+        sApolloAccountSuspensionReminders = nil;
     }
 }

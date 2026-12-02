@@ -5,6 +5,7 @@
 #import "ApolloAccountCredentials.h"
 #import "ApolloCommon.h"
 #import "ApolloProfileEditorWebViewController.h" // ApolloRedditWebPageOpenOnNavigationController
+#import "ApolloState.h" // sSuspensionBannerEnabled
 #import "ApolloThemeRuntime.h"
 #import "ApolloWebJSON.h" // ApolloWebJSONOptionalReadBackoff
 #import "UserDefaultConstants.h" // UDKeyAccountSuspensions
@@ -16,11 +17,16 @@ static UIColor *ApolloSuspensionBannerRed(void) {
 }
 
 // How often the banner may go up is ApolloSuspensionBannerIsDue's call
-// (ApolloAccountSuspension.h): an unprompted one (launch, a return to the app,
-// an account switch) once per account every six hours, with Reddit's answer
-// about the account changing starting that over; a limit once when it starts,
-// and once more on coming back to the app after a while away during it.
-// The banner goes in the app's window, under anything presented over it (the
+// (ApolloAccountSuspension.h): once per account a day, or a week when the
+// suspension is permanent, with Reddit's answer about the account changing
+// starting that over. That holds for an unprompted banner (launch, a return to
+// the app, an account switch) and for one that names a limit Reddit has just
+// put on the account; a limit that starts in between gets the ordinary
+// rate-limit notice. When it last went up is stored, so a fresh
+// launch doesn't start the count again. The banner's ••• button holds it back
+// for a week or stops it for that suspension, and the Suspension Banner switch
+// (Accounts & API Keys) turns it off for every account.
+// The banner goes over the app's root screen, under anything presented over it (the
 // What's New sheet at launch, the account switcher, a composer, an alert) and
 // under the Touch ID & Passcode lock. A request made while the screen is
 // covered waits for it to clear, checking this often, for at most this many
@@ -28,10 +34,43 @@ static UIColor *ApolloSuspensionBannerRed(void) {
 static const NSTimeInterval kApolloSuspensionBannerCoveredCheckInterval = 0.75;
 static const NSUInteger kApolloSuspensionBannerCoveredChecks = 400;
 
-@interface ApolloSuspensionBannerView : UIView
+// The ••• at the banner's trailing edge. A tap opens its menu (UIButton's own,
+// showsMenuAsPrimaryAction); the banner needs to know while it is open so it
+// doesn't leave from under it.
+@interface ApolloSuspensionBannerMenuButton : UIButton
+@property (nonatomic, copy) void (^menuOpenChanged)(BOOL open);
+@end
+
+@implementation ApolloSuspensionBannerMenuButton
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
+                           animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willDisplayMenuForConfiguration:configuration animator:animator];
+    if (self.menuOpenChanged) self.menuOpenChanged(YES);
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+        willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                       animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    if (self.menuOpenChanged) self.menuOpenChanged(NO);
+}
+
+@end
+
+@interface ApolloSuspensionBannerView : UIView <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *account;            // lowercased username it was shown for
 @property (nonatomic, copy) dispatch_block_t tapHandler;
 @property (nonatomic, copy) dispatch_block_t dismissHandler;
+@property (nonatomic, weak) UIButton *menuButton;
+// Its reminder menu is open: it stays until that closes.
+@property (nonatomic, assign) BOOL menuOpen;
+// On its way out: nothing brings it back or takes it down twice.
+@property (nonatomic, assign) BOOL leaving;
+// Each scheduled leave carries the count it was scheduled at; a later one, or
+// the menu opening, makes it a no-op.
+@property (nonatomic, assign) NSUInteger leaveGeneration;
 @end
 
 @implementation ApolloSuspensionBannerView
@@ -41,11 +80,20 @@ static const NSUInteger kApolloSuspensionBannerCoveredChecks = 400;
     if (self) {
         UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(apollo_swipedUp:)];
         swipe.direction = UISwipeGestureRecognizerDirectionUp;
+        swipe.delegate = self;
         [self addGestureRecognizer:swipe];
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(apollo_tapped:)];
+        tap.delegate = self;
         [self addGestureRecognizer:tap];
     }
     return self;
+}
+
+// A touch on the ••• button is the button's: it must not also open Reddit's
+// notice or flick the banner away.
+- (BOOL)gestureRecognizer:(__unused UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    UIButton *button = self.menuButton;
+    return !(button && [touch.view isDescendantOfView:button]);
 }
 
 - (void)apollo_swipedUp:(__unused UISwipeGestureRecognizer *)recognizer {
@@ -67,10 +115,10 @@ static const NSUInteger kApolloSuspensionBannerCoveredChecks = 400;
 
 // Main thread only, like everything below.
 static __weak ApolloSuspensionBannerView *sApolloSuspensionBanner = nil;
-// Lowercased username -> when its banner last went up (timeIntervalSinceReferenceDate).
-static NSMutableDictionary<NSString *, NSNumber *> *sApolloSuspensionBannerShownAt = nil;
-// Lowercased username -> when the limit its banner last named resets (same
-// clock), so that limit is announced once.
+// Lowercased username -> when the limit its banner last named resets (epoch
+// seconds), so that limit is announced once. In memory: a limit lasts ten
+// minutes at most. When a banner last went up is stored
+// (ApolloAccountSuspensionBannerLastShown).
 static NSMutableDictionary<NSString *, NSNumber *> *sApolloSuspensionBannerAnnouncedLimitEnd = nil;
 
 static UIWindow *ApolloSuspensionBannerWindow(void) {
@@ -84,9 +132,14 @@ static UIWindow *ApolloSuspensionBannerWindow(void) {
 
 static void ApolloSuspensionBannerDismiss(ApolloSuspensionBannerView *banner, BOOL animated) {
     if (!banner || banner.superview == nil) return;
+    if (sApolloSuspensionBanner == banner) sApolloSuspensionBanner = nil;
+    if (banner.leaving && animated) return;
+    banner.leaving = YES;
+    banner.leaveGeneration++;
     banner.tapHandler = nil;
     banner.dismissHandler = nil;
-    if (sApolloSuspensionBanner == banner) sApolloSuspensionBanner = nil;
+    // Its menu goes with it, rather than being left open over nothing.
+    [banner.menuButton.contextMenuInteraction dismissMenu];
     if (!animated) {
         [banner removeFromSuperview];
         return;
@@ -111,8 +164,7 @@ static NSString *ApolloSuspensionBannerActiveAccount(void);
 // (www.reddit.com/notifications/a/ann_...), which is where the website's own
 // red bar sends people ("Visit inbox"). It isn't a private message:
 // message/inbox and message/messages don't list it, so Apollo's Inbox never
-// shows it (checked 2026-11-29 on two suspended accounts that each had a
-// 7-day and a permanent notice). A tap opens that page in Apollo, signed in
+// shows it. A tap opens that page in Apollo, signed in
 // as the account, on the stack of the tab that's showing.
 static NSString *const kApolloSuspensionNoticeURLString = @"https://www.reddit.com/notifications";
 
@@ -136,6 +188,47 @@ static void ApolloSuspensionBannerOpenNotice(UIWindow *window, NSString *account
     ApolloLog(@"[Suspension] banner tapped; Reddit's notifications %@", inApollo ? @"opened in Apollo" : @"handed to the system");
 }
 
+// Takes the banner away `after` seconds from now, unless its menu is open then
+// or something scheduled a later leave.
+static void ApolloSuspensionBannerLeaveAfter(ApolloSuspensionBannerView *banner, NSTimeInterval after) {
+    if (!banner || banner.leaving) return;
+    NSUInteger generation = ++banner.leaveGeneration;
+    __weak ApolloSuspensionBannerView *weakBanner = banner;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloSuspensionBannerView *strongBanner = weakBanner;
+        if (!strongBanner || strongBanner.leaveGeneration != generation || strongBanner.menuOpen) return;
+        ApolloSuspensionBannerDismiss(strongBanner, YES);
+    });
+}
+
+// Whether a week from now the account will still be suspended, so "Remind Me
+// in a Week" has something to remind of.
+static BOOL ApolloSuspensionBannerOutlastsSnooze(NSString *account) {
+    if (ApolloAccountSuspensionIsPermanent(account)) return YES;
+    NSDate *end = ApolloAccountSuspensionEnd(account);
+    return end && [end timeIntervalSinceNow] > ApolloSuspensionBannerSnoozeLength;
+}
+
+// What the ••• button and VoiceOver's actions offer, as title, SF Symbol and
+// what to do. Both choices are about this account's suspension only.
+static NSArray<NSArray *> *ApolloSuspensionBannerReminderChoices(NSString *account, ApolloSuspensionBannerView *banner) {
+    __weak ApolloSuspensionBannerView *weakBanner = banner;
+    NSMutableArray<NSArray *> *choices = [NSMutableArray array];
+    if (ApolloSuspensionBannerOutlastsSnooze(account)) {
+        [choices addObject:@[ @"Remind Me in a Week", @"clock", ^{
+            ApolloAccountSuspensionBannerSnooze(account);
+            ApolloLog(@"[Suspension] banner for u/%@ held back for a week", account);
+            ApolloSuspensionBannerDismiss(weakBanner, YES);
+        } ]];
+    }
+    [choices addObject:@[ @"Don't Remind Me Again", @"bell.slash", ^{
+        ApolloAccountSuspensionBannerSilence(account);
+        ApolloLog(@"[Suspension] banner for u/%@ turned off for this suspension", account);
+        ApolloSuspensionBannerDismiss(weakBanner, YES);
+    } ]];
+    return choices;
+}
+
 static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NSString *detail, UIWindow *window) {
     ApolloSuspensionBannerDismiss(sApolloSuspensionBanner, NO);
 
@@ -153,7 +246,15 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
     banner.accessibilityTraits = UIAccessibilityTraitButton;
     banner.accessibilityLabel = detail.length > 0 ? [NSString stringWithFormat:@"%@. %@", title, detail] : title;
     banner.accessibilityHint = @"Opens Reddit's notice";
-    [window addSubview:banner];
+    // In the root view controller's view rather than in the window itself:
+    // the ••• button's menu is presented from the nearest view controller
+    // above the button, and a view that sits straight in the window has none
+    // (UIKit then logs "Failed to find a presenting view controller" and
+    // nothing opens). It is the same place on screen, and still under
+    // whatever gets presented.
+    UIView *host = window.rootViewController.viewIfLoaded;
+    if (host.window != window) host = window;
+    [host addSubview:banner];
     sApolloSuspensionBanner = banner;
 
     UIImageSymbolConfiguration *glyphConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
@@ -193,6 +294,39 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
     row.userInteractionEnabled = NO;
     [banner addSubview:row];
 
+    // Fewer reminders, from the banner itself: seeing it again is what
+    // prompts the wish, and Settings is a long way from here.
+    NSArray<NSArray *> *choices = ApolloSuspensionBannerReminderChoices(account, banner);
+    ApolloSuspensionBannerMenuButton *menuButton = [ApolloSuspensionBannerMenuButton buttonWithType:UIButtonTypeSystem];
+    menuButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [menuButton setImage:[UIImage systemImageNamed:@"ellipsis.circle" withConfiguration:glyphConfiguration] forState:UIControlStateNormal];
+    menuButton.tintColor = UIColor.whiteColor;
+    menuButton.accessibilityLabel = @"Reminders";
+    NSMutableArray<UIMenuElement *> *menuItems = [NSMutableArray array];
+    NSMutableArray<UIAccessibilityCustomAction *> *accessibilityActions = [NSMutableArray array];
+    for (NSArray *choice in choices) {
+        NSString *choiceTitle = choice[0];
+        dispatch_block_t choose = choice[2];
+        [menuItems addObject:[UIAction actionWithTitle:choiceTitle
+                                                 image:[UIImage systemImageNamed:choice[1]]
+                                            identifier:nil
+                                               handler:^(__unused UIAction *action) { choose(); }]];
+        // The banner is one VoiceOver element, so the button inside it isn't
+        // reachable there: the same choices as its actions.
+        [accessibilityActions addObject:[[UIAccessibilityCustomAction alloc] initWithName:choiceTitle
+                                                                            actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
+            choose();
+            return YES;
+        }]];
+    }
+    // No account name in the title: the banner right beside it names the
+    // account, and a long one wrapped the title mid-name.
+    menuButton.menu = [UIMenu menuWithTitle:@"Suspension Reminders" children:menuItems];
+    menuButton.showsMenuAsPrimaryAction = YES;
+    banner.accessibilityCustomActions = accessibilityActions;
+    [banner addSubview:menuButton];
+    banner.menuButton = menuButton;
+
     UILayoutGuide *safe = window.safeAreaLayoutGuide;
     // As wide as the screen allows up to a comfortable reading width, centered
     // in the safe area (clear of the Duo's side rail and the notch in landscape).
@@ -202,7 +336,12 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
         [row.topAnchor constraintEqualToAnchor:banner.topAnchor constant:11.0],
         [row.bottomAnchor constraintEqualToAnchor:banner.bottomAnchor constant:-11.0],
         [row.leadingAnchor constraintEqualToAnchor:banner.leadingAnchor constant:14.0],
-        [row.trailingAnchor constraintEqualToAnchor:banner.trailingAnchor constant:-14.0],
+        [row.trailingAnchor constraintEqualToAnchor:menuButton.leadingAnchor constant:-4.0],
+        // A full-height, 44-point-wide target at the trailing edge.
+        [menuButton.topAnchor constraintEqualToAnchor:banner.topAnchor],
+        [menuButton.bottomAnchor constraintEqualToAnchor:banner.bottomAnchor],
+        [menuButton.trailingAnchor constraintEqualToAnchor:banner.trailingAnchor constant:-4.0],
+        [menuButton.widthAnchor constraintEqualToConstant:44.0],
         [banner.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6.0],
         [banner.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
         [banner.widthAnchor constraintLessThanOrEqualToConstant:560.0],
@@ -240,10 +379,16 @@ static void ApolloSuspensionBannerPresent(NSString *account, NSString *title, NS
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, banner.accessibilityLabel);
 
     // Two lines to read, and it explains something the user didn't expect.
-    NSTimeInterval visible = UIAccessibilityIsVoiceOverRunning() ? 12.0 : 8.0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(visible * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        ApolloSuspensionBannerDismiss(weakBanner, YES);
-    });
+    ApolloSuspensionBannerLeaveAfter(banner, UIAccessibilityIsVoiceOverRunning() ? 12.0 : 8.0);
+    // It waits while its menu is open, and for a little after one that was
+    // closed without a choice.
+    menuButton.menuOpenChanged = ^(BOOL open) {
+        ApolloSuspensionBannerView *strongBanner = weakBanner;
+        if (!strongBanner || strongBanner.leaving) return;
+        strongBanner.menuOpen = open;
+        if (open) strongBanner.leaveGeneration++;
+        else ApolloSuspensionBannerLeaveAfter(strongBanner, 4.0);
+    };
 }
 
 // The active account as Reddit spells it, for the title; `fallback` otherwise.
@@ -347,33 +492,50 @@ static void ApolloSuspensionBannerWaitForScreen(NSString *reason, ApolloSuspensi
                    dispatch_get_main_queue(), ^{ ApolloSuspensionBannerCheckPending(generation); });
 }
 
+// Takes down whatever banner is up or waiting for the screen.
+static void ApolloSuspensionBannerStandDown(void) {
+    sApolloSuspensionBannerPending = NO;
+    sApolloSuspensionBannerPendingOccasion = ApolloSuspensionBannerOccasionUnprompted;
+    sApolloSuspensionBannerPendingReason = nil;
+    ApolloSuspensionBannerView *visible = sApolloSuspensionBanner;
+    if (visible) ApolloSuspensionBannerDismiss(visible, YES);
+}
+
 // Shows the banner for the active account when it's suspended and one is due
 // (ApolloSuspensionBannerIsDue), now or once the screen is clear. Returns
-// whether that account is suspended (shown, waiting to be shown, or not due).
+// whether the banner speaks for that account: YES when it's suspended (shown,
+// waiting to be shown, or not due), NO when it isn't, or when the banner has
+// been turned off for it (the switch in Settings, or a choice from its menu).
 static BOOL ApolloSuspensionBannerShow(NSString *reason, ApolloSuspensionBannerOccasion occasion) {
     NSString *account = ApolloSuspensionBannerActiveAccount();
     ApolloSuspensionBannerView *visible = sApolloSuspensionBanner;
-    if (account.length == 0 || !ApolloAccountIsSuspended(account)) {
-        // Whatever is up or waiting belongs to another account, or to a
-        // suspension that ended.
-        sApolloSuspensionBannerPending = NO;
-        sApolloSuspensionBannerPendingOccasion = ApolloSuspensionBannerOccasionUnprompted;
-        sApolloSuspensionBannerPendingReason = nil;
-        if (visible) ApolloSuspensionBannerDismiss(visible, YES);
+    // Off in Settings, an account that isn't suspended (whatever is up or
+    // waiting belongs to another account, or to a suspension that ended), or
+    // one whose banner was held back or stopped from its menu.
+    if (!sSuspensionBannerEnabled || account.length == 0 || !ApolloAccountIsSuspended(account) ||
+        ApolloAccountSuspensionBannerIsSilenced(account)) {
+        ApolloSuspensionBannerStandDown();
         return NO;
     }
     if (visible && ![visible.account isEqualToString:account]) ApolloSuspensionBannerDismiss(visible, NO);
 
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (!sApolloSuspensionBannerShownAt) sApolloSuspensionBannerShownAt = [NSMutableDictionary dictionary];
+    // Wall-clock time: when a banner last went up is kept across launches.
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (!sApolloSuspensionBannerAnnouncedLimitEnd) sApolloSuspensionBannerAnnouncedLimitEnd = [NSMutableDictionary dictionary];
     // While Reddit is refusing the account's requests the banner says that and
     // for how long; read now, since the banner may have waited for the screen.
     NSTimeInterval limited = ApolloWebJSONOptionalReadBackoff(account);
     NSTimeInterval limitEndsAt = limited > 0 ? now + limited : 0;
-    if (!ApolloSuspensionBannerIsDue(occasion, now, sApolloSuspensionBannerShownAt[account].doubleValue, limitEndsAt,
-                                     sApolloSuspensionBannerAnnouncedLimitEnd[account].doubleValue)) {
-        return YES;
+    NSTimeInterval announcedLimitEndsAt = sApolloSuspensionBannerAnnouncedLimitEnd[account].doubleValue;
+    if (!ApolloSuspensionBannerIsDue(occasion, now, ApolloAccountSuspensionBannerLastShown(account),
+                                     ApolloAccountSuspensionBannerQuietPeriod(account), limitEndsAt, announcedLimitEndsAt)) {
+        // Nothing to show. For a limit that is YES only while the banner has
+        // already named that same limit; a limit it hasn't named and isn't due
+        // for (its reminder went up earlier today, or this week when the
+        // suspension is permanent) is the caller's to announce, with the
+        // ordinary rate-limit notice.
+        if (occasion == ApolloSuspensionBannerOccasionUnprompted) return YES;
+        return occasion == ApolloSuspensionBannerOccasionLimitStarted && announcedLimitEndsAt > now;
     }
 
     UIWindow *window = ApolloSuspensionBannerWindow();
@@ -381,7 +543,7 @@ static BOOL ApolloSuspensionBannerShow(NSString *reason, ApolloSuspensionBannerO
         ApolloSuspensionBannerWaitForScreen(reason, occasion);
         return YES;
     }
-    sApolloSuspensionBannerShownAt[account] = @(now);
+    ApolloAccountSuspensionBannerNoteShown(account);
     // Whatever brought it up, a banner that names the limit has announced it.
     if (limited > 0) sApolloSuspensionBannerAnnouncedLimitEnd[account] = @(limitEndsAt);
 
@@ -412,6 +574,19 @@ BOOL ApolloSuspensionBannerShowForRateLimit(BOOL backAfterAway) {
                          : ApolloSuspensionBannerShow(@"rate limit", ApolloSuspensionBannerOccasionLimitStarted);
 }
 
+void ApolloSuspensionBannerSettingDidChange(void) {
+    if (!NSThread.isMainThread) return;
+    if (sSuspensionBannerEnabled) {
+        // Back on: with every "Remind Me in a Week" and "Don't Remind Me
+        // Again" undone, which is the way to get those reminders back.
+        ApolloAccountSuspensionBannerForgetChoices();
+        ApolloLog(@"[Suspension] banner turned on; reminder choices cleared");
+    } else {
+        ApolloSuspensionBannerStandDown();
+        ApolloLog(@"[Suspension] banner turned off");
+    }
+}
+
 void ApolloSuspensionBannerInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -426,9 +601,9 @@ void ApolloSuspensionBannerInstall(void) {
                       ApolloAccountIsSuspended(username)
                           ? [NSString stringWithFormat:@"suspended by Reddit (%@)", ApolloAccountSuspensionTimeLeftText(username) ?: @"permanently"]
                           : @"not suspended any more");
-            // News about the account, so the quiet period since its last
-            // banner doesn't apply.
-            if ([username isKindOfClass:[NSString class]]) [sApolloSuspensionBannerShownAt removeObjectForKey:username];
+            // News about the account: what was remembered about its banner
+            // went with the old answer (ApolloAccountSuspension.m), so neither
+            // the wait since its last banner nor a choice from its menu applies.
             ApolloSuspensionBannerShow(@"suspension changed", ApolloSuspensionBannerOccasionUnprompted);
         }];
         // Launch and every return to the app, from what the last launch stored.
