@@ -55,7 +55,7 @@ static char kActionsChromeKey;
 static char kActionsBlueDoneKey;
 static char kActionsNativeEditAccentKey;
 static char kActionsAccentSubmitKey;
-static char kActionsApprovedLayoutKey;
+static char kActionsModeratorListLayoutKey;
 static char kActionsDuoOriginalItemsKey;
 static char kActionsDuoNativeItemsKey;
 static char kActionsDuoSourceButtonKey;
@@ -199,19 +199,31 @@ static BOOL ApolloActionsUsesAccentSubmitStyle(UIBarButtonItem *item) {
         [targetClass isEqualToString:@"ApolloPollComposeViewController"];
 }
 
-static void ApolloActionsPrepareApprovedContent(UIView *content) {
-    if (!content || objc_getAssociatedObject(content, &kActionsApprovedLayoutKey)) return;
+// Bans, Mutes, Approved Submitters and the classic Modmail inbox each build one
+// two-button view, spaced for bars without a glass platter. Give each button an
+// equal, centered slot whose icon sits 22pt from the glass edge, like a native
+// 44pt button: a plain item's platter adds 4pt a side, so it takes 36pt slots,
+// while the ••• strip adds none and keeps ••• 22pt from its right edge, so 44pt.
+static void ApolloActionsPrepareModeratorButtons(UIView *content, CGFloat slotWidth) {
+    if (!content) return;
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
     for (UIView *child in content.subviews) {
         if ([child isKindOfClass:UIButton.class]) [buttons addObject:(UIButton *)child];
     }
     if (buttons.count != 2) return;
+    // UIKit's custom-view adaptor can put Apollo's own size back after this has
+    // run (on a device as Modmail first opens, and after each sort change), so
+    // lay the slots out again whenever the container no longer matches them.
+    CGSize size = CGSizeMake(buttons.count * slotWidth, 44);
+    if (objc_getAssociatedObject(content, &kActionsModeratorListLayoutKey)
+        && CGSizeEqualToSize(content.bounds.size, size)) {
+        return;
+    }
     [buttons sortUsingComparator:^NSComparisonResult(UIButton *a, UIButton *b) {
         return CGRectGetMinX(a.frame) < CGRectGetMinX(b.frame) ? NSOrderedAscending : NSOrderedDescending;
     }];
     // Apollo's compact legacy frames put the plus below its 24pt container.
     // Keep the original controls/actions, with equal centered glass slots.
-    const CGFloat slotWidth = 36.0;
     for (NSUInteger index = 0; index < buttons.count; index++) {
         UIButton *button = buttons[index];
         button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
@@ -221,10 +233,20 @@ static void ApolloActionsPrepareApprovedContent(UIView *content) {
         button.frame = CGRectMake(index * slotWidth, 0, slotWidth, 44);
     }
     CGRect frame = content.frame;
-    frame.size = CGSizeMake(buttons.count * slotWidth, 44);
+    frame.size = size;
     content.frame = frame;
-    content.bounds = CGRectMake(0, 0, frame.size.width, 44);
-    objc_setAssociatedObject(content, &kActionsApprovedLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    content.bounds = CGRectMake(0, 0, size.width, size.height);
+    objc_setAssociatedObject(content, &kActionsModeratorListLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The slot width for the pages above, or 0 where Apollo's own layout stays.
+static CGFloat ApolloActionsModeratorSlotWidth(UIViewController *controller) {
+    if ([controller isKindOfClass:ApolloClassModeratorApprovedSubmittersViewController]
+        || [controller isKindOfClass:ApolloClassModeratorBannedUsersViewController]
+        || [controller isKindOfClass:ApolloClassModeratorMutedUsersViewController]) {
+        return 36.0;
+    }
+    return [controller isKindOfClass:ApolloClassModmailInboxViewController] ? 44.0 : 0.0;
 }
 
 static void ApolloActionsApplyChromeToView(UIView *view, BOOL blueDone) {
@@ -346,6 +368,7 @@ static void ApolloActionsApplyChromeToView(UIView *view, BOOL blueDone) {
 - (BOOL)collapseEnabled;
 - (void)prepareItems:(NSArray<UIBarButtonItem *> *)items;
 - (BOOL)deferGeometryUpdate;
+- (void)adoptRebuiltContentDuringNativeMenu;
 - (void)publishExpandedState;
 - (void)settleAnimationIfNeeded;
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated;
@@ -1702,6 +1725,52 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     }
     return NO;
 }
+// A menu row can make Apollo rebuild its button view, moving the same buttons
+// into a new one (each classic Modmail sort change does). Waiting for the menu
+// to settle leaves UIKit showing that bare view in a narrower plain pill for
+// about a second: the title shifts and the menu's glass returns to an empty
+// strip beside it. Move the new view into the strip as soon as its item is
+// installed, without touching the strip's own geometry, which stays frozen.
+- (void)adoptRebuiltContentDuringNativeMenu {
+    ApolloNavigationActionsControllerBox *box = objc_getAssociatedObject(self.item, &kActionsControllerKey);
+    CGFloat slotWidth = ApolloActionsModeratorSlotWidth(box.controller);
+    for (UIBarButtonItem *item in self.item.rightBarButtonItems) {
+        UIView *source = item.customView;
+        if (!source || [source isKindOfClass:ApolloNavigationActionsStrip.class]) continue;
+        UIButton *more = ApolloActionsFindMore(source);
+        if (!more || ApolloActionsControlCount(source) < 2) continue;
+        ApolloNavigationActionsStrip *strip = nil;
+        for (ApolloNavigationActionsStrip *existing in self.strips) {
+            if (existing.more == more) { strip = existing; break; }
+        }
+        if (!strip) continue;
+        if (slotWidth > 0.0) ApolloActionsPrepareModeratorButtons(source, slotWidth);
+        if (ApolloDuoSplitIsUnfoldedPortrait()) {
+            // The Duo host sizes the trailing region from the item's first width.
+            item.width = strip.intrinsicContentSize.width;
+            if (@available(iOS 27.1, *)) item.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
+        }
+        [strip.content removeFromSuperview];
+        strip.content = source;
+        strip.originalAccessibilityHidden = source.accessibilityElementsHidden;
+        source.accessibilityElementsHidden = strip.expanded ? strip.originalAccessibilityHidden : YES;
+        strip.barItem = item;
+        item.customView = strip;
+        // setCustomView: detaches the old view even if reparented; adopt it afterward.
+        [strip.surface.contentView addSubview:source];
+        // Where the strip's frozen layout keeps •••, 22pt from the glass's right edge.
+        CGRect moreFrame = [more convertRect:more.bounds toView:source];
+        CGSize size = source.bounds.size;
+        source.frame = CGRectMake(CGRectGetWidth(strip.surface.bounds) - 22.0 - CGRectGetMidX(moreFrame),
+                                  (44.0 - size.height) / 2.0, size.width, size.height);
+        if (@available(iOS 26.0, *)) {
+            item.hidesSharedBackground = YES;
+            if (!item.identifier) item.identifier = @"ApolloReborn.navigation-actions";
+        }
+        ApolloLog(@"[NavigationActions] Moved rebuilt buttons into the menu-owned strip on %@",
+                  NSStringFromClass(self.controller.class));
+    }
+}
 - (void)prepareItems:(NSArray<UIBarButtonItem *> *)items {
     if (self.preparing) return;
     // Search and the host's List/Split/Layout buttons are independent native
@@ -1710,7 +1779,10 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     BOOL collapse = [self collapseEnabled];
     // Freeze all geometry and icon cleanup while UIKit owns the surface,
     // including late action insertion and overlapping menu sessions.
-    if ([self deferGeometryUpdate]) return;
+    if ([self deferGeometryUpdate]) {
+        [self adoptRebuiltContentDuringNativeMenu];
+        return;
+    }
     // A collapsed native Duo group intentionally publishes only its More
     // item. Lifecycle refreshes must not mistake that presentation model for
     // a replacement and discard the retained actions needed to expand again.
@@ -1741,7 +1813,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     NSMutableArray *strips = [NSMutableArray array];
     ApolloNavigationActionsControllerBox *controllerBox = objc_getAssociatedObject(self.item, &kActionsControllerKey);
     NSString *controllerClass = NSStringFromClass(controllerBox.controller.class);
-    BOOL approvedSubmitters = [controllerClass isEqualToString:@"Apollo.ModeratorApprovedSubmittersViewController"];
+    CGFloat moderatorSlotWidth = ApolloActionsModeratorSlotWidth(controllerBox.controller);
     BOOL blueDone = controllerBox.controller.isEditing &&
         ([controllerClass isEqualToString:@"Apollo.RedditListViewController"] ||
          [controllerClass isEqualToString:@"ApolloSettingsShortcutsViewController"]);
@@ -1792,7 +1864,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
         }
         if (image != item.image) item.image = image;
         UIView *source = ApolloNavigationActionsContentView(item);
-        if (approvedSubmitters) ApolloActionsPrepareApprovedContent(source);
+        if (moderatorSlotWidth > 0.0) ApolloActionsPrepareModeratorButtons(source, moderatorSlotWidth);
         ApolloActionsApplyChromeToView(source, blueDone);
         ApolloNavigationActionsStrip *strip = [item.customView isKindOfClass:ApolloNavigationActionsStrip.class]
             ? (id)item.customView : nil;

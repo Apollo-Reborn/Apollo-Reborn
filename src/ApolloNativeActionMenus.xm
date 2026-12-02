@@ -2458,7 +2458,7 @@ static BOOL ApolloLegacyBannedUserActionMenuPresent(id presenter,
     UIViewController *content = [host isKindOfClass:[UINavigationController class]]
         ? ((UINavigationController *)host).topViewController
         : host;
-    if (![content isKindOfClass:objc_getClass("_TtC6Apollo34ModeratorBannedUsersViewController")]) return NO;
+    if (![content isKindOfClass:ApolloClassModeratorBannedUsersViewController]) return NO;
     if (ApolloReadBoolIvar(actionController, "showKeyboardOnAppearanceForTextEntryView", NO)) return NO;
     if (ApolloNativeActionMenuActionControllerHasCustomHeader(actionController)) return NO;
 

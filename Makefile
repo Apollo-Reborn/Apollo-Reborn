@@ -67,6 +67,9 @@ KSCRASH_FILES := \
 # scrollViewShouldScrollToTop: and tab-reselect hooks are outermost: ScrollToTop
 # returns NO without %orig when it runs its own jump, which would skip ending
 # the landing hold.
+# ApolloInsetCardLists.xm must stay after ipad/ApolloPaneContent.xm so its ASTableView
+# constrainedSizeForNodeAtIndexPath: hook is outermost: PaneContent subtracts the safe
+# area from the width it gets, and a card's width already excludes it.
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloClasses.m \
     $(SRC_DIR)/ApolloFoundationModels.swift \
@@ -267,6 +270,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ipad/ApolloPaneFocus.m \
     $(SRC_DIR)/ipad/ApolloPaneMenus.xm \
     $(SRC_DIR)/ipad/ApolloPaneContent.xm \
+    $(SRC_DIR)/ApolloInsetCardLists.xm \
     $(SRC_DIR)/ipad/ApolloPaneColumnHostViewController.m \
     $(SRC_DIR)/ipad/ApolloPaneRouting.m \
     $(SRC_DIR)/ipad/ApolloPaneForwardHistory.m \
