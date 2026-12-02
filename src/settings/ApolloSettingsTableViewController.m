@@ -47,6 +47,29 @@ UIFont *ApolloSettingsFont(UIFontTextStyle style, UITraitCollection *traits) {
               compatibleWithTraitCollection:ApolloSettingsTextTraits(traits)];
 }
 
+// UIKit's standard row height for the system text size (38pt at Extra Small,
+// 44 at Large, 52 at XXL), which Apollo's own rows never go below. Measured
+// from a plain cell once per size.
+static CGFloat ApolloSettingsClassicMinimumRowHeight(UITraitCollection *traits) {
+    static NSMutableDictionary<NSString *, NSNumber *> *heights;
+    NSString *category = traits.preferredContentSizeCategory ?: UIContentSizeCategoryLarge;
+    NSNumber *cached = heights[category];
+    if (cached) return cached.doubleValue;
+    __block CGFloat height = 44.0;
+    [traits performAsCurrentTraitCollection:^{
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                       reuseIdentifier:nil];
+        cell.textLabel.text = @"A";
+        height = [cell systemLayoutSizeFittingSize:CGSizeMake(320.0, 0.0)
+                     withHorizontalFittingPriority:UILayoutPriorityRequired
+                           verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+    }];
+    if (height < 1.0) height = 44.0;
+    if (!heights) heights = [NSMutableDictionary dictionary];
+    heights[category] = @(height);
+    return height;
+}
+
 CGFloat ApolloSettingsClassicRowHeight(UITableView *table, NSString *title, NSString *detail,
                                       BOOL hasIcon, CGFloat accessoryWidth) {
     UIFont *font = ApolloSettingsFont(UIFontTextStyleBody, table.traitCollection);
@@ -64,7 +87,11 @@ CGFloat ApolloSettingsClassicRowHeight(UITableView *table, NSString *title, NSSt
                                            options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
                                         attributes:@{NSFontAttributeName: font}
                                            context:nil].size.height;
-    return MAX(44.0, ceil(MAX(font.lineHeight, textHeight)) + 22.0);
+    // Apollo's rows pad their text by one line height, which also covers
+    // Apollo's own Text Size slider when it's larger than the system's.
+    CGFloat lines = MAX(1.0, round(textHeight / font.lineHeight));
+    return MAX(ApolloSettingsClassicMinimumRowHeight(table.traitCollection),
+               ceil((lines + 1.0) * font.lineHeight));
 }
 
 static UIFont *ApolloSettingsSectionHeaderFont(UITraitCollection *traits) {
