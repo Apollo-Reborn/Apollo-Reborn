@@ -3801,6 +3801,13 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
         ApolloWebJSONSimBlockOAuthRead(mutableRequest);
 #endif
 
+        // Reddit Tracking again, on the request as it will be sent. The rule
+        // near the top of this hook only acts on a request that already
+        // carries a token, and the Recently Read reroute above adds one after
+        // it has looked. Does nothing when that rule already handled the
+        // request, or when Keep Reddit Cookies is on.
+        ApolloRedditTrackingWithholdSharedCookies(mutableRequest);
+
         [self setValue:mutableRequest forKey:@"_originalRequest"];
         [self setValue:mutableRequest forKey:@"_currentRequest"];
     } else if (sProxyImgurDDG
@@ -4467,6 +4474,10 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sImageChestAPIToken = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyImageChestAPIToken] ?: @"" copy];
     sRedirectURI = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyRedirectURI] ?: @"" copy];
     sUserAgent = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyUserAgent] ?: @"" copy];
+    // A Safari user agent picked under Reddit Tracking names the iOS version;
+    // this rewrites it when that has changed since (one defaults read when
+    // Safari isn't the choice).
+    ApolloRedditTrackingRefreshSafariUserAgent();
     sSendRedditDeviceID = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySendRedditDeviceID];
     sKeepRedditCookies = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeepRedditCookies];
     // Drops the Reddit cookies an earlier launch left in the app-wide jar,

@@ -57,6 +57,10 @@ static NSString *const UDKeySendRedditDeviceID = @"SendRedditDeviceID";
 // ON lets Reddit requests that sign in as an account keep using the app-wide
 // cookie jar (the old behaviour); OFF keeps Reddit's visitor cookies off them.
 static NSString *const UDKeyKeepRedditCookies = @"KeepRedditCookies";
+// The Safari user agent the screen's User Agent row wrote into UDKeyUserAgent
+// (NSString), kept so launch can rewrite it for a new iOS version. Absent when
+// Safari isn't the choice; ignored once UDKeyUserAgent holds anything else.
+static NSString *const UDKeyUserAgentSafariPreset = @"UserAgentSafariPreset";
 // Report IDs (NSArray<NSNumber>) the relaunch prompt has already been shown
 // for. A "Not Now" must never re-nag on every launch of a persistently
 // crashing build; the pending report stays reachable under Settings instead.

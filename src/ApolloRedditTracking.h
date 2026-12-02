@@ -52,6 +52,12 @@ BOOL ApolloRedditTrackingHostIsReddit(NSString * _Nullable host);
 // travels with an account's token says nothing about that account.
 NSURLRequest * _Nullable ApolloRedditTrackingRequestWithoutSharedCookies(NSURLRequest * _Nullable request);
 
+// The same rule on a request that is already a mutable copy: turns cookie
+// handling off on it in place. YES when it did. For a hook that gives a request
+// its token itself (the Recently Read reroute in Tweak.xm), after the call
+// above has already looked at that request without one.
+BOOL ApolloRedditTrackingWithholdSharedCookies(NSMutableURLRequest * _Nullable request);
+
 // Deletes the Reddit cookies already in the app-wide jar, off the calling
 // thread. They may have travelled with an account's token before this existed
 // (or while Keep Reddit Cookies was on). Does nothing while Keep Reddit Cookies
@@ -59,6 +65,26 @@ NSURLRequest * _Nullable ApolloRedditTrackingRequestWithoutSharedCookies(NSURLRe
 // Chat/Modmail/Polls sign-in): that login's own cookies must not be at risk.
 // Called at launch and when the switch is turned off.
 void ApolloRedditTrackingForgetStoredCookies(void);
+
+// The Safari choice on the screen's User Agent row.
+//
+// The row writes the user agent as text into the field Accounts & API Keys
+// edits (sUserAgent / UDKeyUserAgent), and Safari's has the iOS version in it,
+// so after an iOS update the stored text would be the last version's. The
+// choice is therefore saved next to it, as the text it wrote
+// (UDKeyUserAgentSafariPreset), and brought up to date at launch. It only
+// counts while the field still holds exactly that text: typing another user
+// agent, or restoring a backup that has one, ends the choice without either
+// having to know about this key.
+
+// Stores the row's pick and updates sUserAgent: this device's Safari user
+// agent, or none (the built-in default).
+void ApolloRedditTrackingChooseSafariUserAgent(BOOL safari);
+
+// Call once at launch, after sUserAgent is read. While the Safari choice
+// stands, rewrites the stored user agent for the iOS version now running; when
+// the field no longer holds what the choice wrote, forgets the choice.
+void ApolloRedditTrackingRefreshSafariUserAgent(void);
 
 #ifdef __cplusplus
 }

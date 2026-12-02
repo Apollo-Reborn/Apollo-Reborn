@@ -101,9 +101,9 @@ typedef NS_ENUM(NSInteger, ApolloUserAgentChoice) {
     ApolloSettingsPresentPicker(self, [self cellForRowID:@"tracking.userAgent"], @"User Agent",
                                 titles, (NSInteger)current, ^(NSInteger pickedIndex) {
         if (pickedIndex == ApolloUserAgentChoiceCustom) return;
-        sUserAgent = pickedIndex == ApolloUserAgentChoiceSafari ? [ApolloScrapeSafariUserAgent() copy] : @"";
-        [NSUserDefaults.standardUserDefaults setObject:sUserAgent forKey:UDKeyUserAgent];
-        ApolloLog(@"[RedditTracking] User agent set to %@", pickedIndex == ApolloUserAgentChoiceSafari ? @"Safari for this device" : @"the default");
+        // Saved as a choice as well as text, so launch can rewrite the text
+        // after an iOS update (ApolloRedditTracking.h).
+        ApolloRedditTrackingChooseSafariUserAgent(pickedIndex == ApolloUserAgentChoiceSafari);
         [weakSelf reloadRowWithID:@"tracking.userAgent"];
     });
 }

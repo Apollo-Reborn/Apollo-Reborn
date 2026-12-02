@@ -1,6 +1,7 @@
 #import "ApolloRedditTracking.h"
 
 #import "ApolloCommon.h"
+#import "ApolloScrapeWebView.h"
 #import "ApolloState.h"
 #import "ApolloWebSessionStore.h"
 #import "UserDefaultConstants.h"
@@ -46,15 +47,26 @@ static void ApolloRedditTrackingLogWithheldOnce(NSURL *url) {
     ApolloLog(@"[RedditTracking] Keeping the app-wide Reddit cookies off %@ requests (they carry an account's token)", kind);
 }
 
-NSURLRequest *ApolloRedditTrackingRequestWithoutSharedCookies(NSURLRequest *request) {
-    if (sKeepRedditCookies || !request.HTTPShouldHandleCookies) return nil;
-    if (!ApolloRedditTrackingHostIsReddit(request.URL.host)) return nil;
-    if ([request valueForHTTPHeaderField:@"Authorization"].length == 0) return nil;
+// The rule itself: a Reddit request that names who is asking and would still
+// use the app-wide jar.
+static BOOL ApolloRedditTrackingRuleApplies(NSURLRequest *request) {
+    if (sKeepRedditCookies || !request.HTTPShouldHandleCookies) return NO;
+    if (!ApolloRedditTrackingHostIsReddit(request.URL.host)) return NO;
+    return [request valueForHTTPHeaderField:@"Authorization"].length > 0;
+}
 
+NSURLRequest *ApolloRedditTrackingRequestWithoutSharedCookies(NSURLRequest *request) {
+    if (!ApolloRedditTrackingRuleApplies(request)) return nil;
     NSMutableURLRequest *cookieFree = [request mutableCopy];
-    cookieFree.HTTPShouldHandleCookies = NO;
-    ApolloRedditTrackingLogWithheldOnce(request.URL);
+    ApolloRedditTrackingWithholdSharedCookies(cookieFree);
     return cookieFree;
+}
+
+BOOL ApolloRedditTrackingWithholdSharedCookies(NSMutableURLRequest *request) {
+    if (!ApolloRedditTrackingRuleApplies(request)) return NO;
+    request.HTTPShouldHandleCookies = NO;
+    ApolloRedditTrackingLogWithheldOnce(request.URL);
+    return YES;
 }
 
 void ApolloRedditTrackingForgetStoredCookies(void) {
@@ -81,4 +93,35 @@ void ApolloRedditTrackingForgetStoredCookies(void) {
             ApolloLog(@"[RedditTracking] Removed %lu Reddit cookies from the app-wide cookie jar", (unsigned long)removed);
         }
     });
+}
+
+void ApolloRedditTrackingChooseSafariUserAgent(BOOL safari) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    sUserAgent = safari ? [ApolloScrapeSafariUserAgent() copy] : @"";
+    [defaults setObject:sUserAgent forKey:UDKeyUserAgent];
+    if (safari) {
+        [defaults setObject:sUserAgent forKey:UDKeyUserAgentSafariPreset];
+    } else {
+        [defaults removeObjectForKey:UDKeyUserAgentSafariPreset];
+    }
+    ApolloLog(@"[RedditTracking] User agent set to %@", safari ? @"Safari for this device" : @"the default");
+}
+
+void ApolloRedditTrackingRefreshSafariUserAgent(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *written = [defaults stringForKey:UDKeyUserAgentSafariPreset];
+    if (written.length == 0) return;
+    if (![written isEqual:sUserAgent]) {
+        // The field holds something else now (typed over, cleared, or a
+        // restored backup's): that is the user's, so the choice is over.
+        [defaults removeObjectForKey:UDKeyUserAgentSafariPreset];
+        ApolloLog(@"[RedditTracking] The user agent was changed after Safari was picked; leaving it as it is");
+        return;
+    }
+    NSString *current = ApolloScrapeSafariUserAgent();
+    if ([current isEqualToString:written]) return;
+    sUserAgent = [current copy];
+    [defaults setObject:sUserAgent forKey:UDKeyUserAgent];
+    [defaults setObject:sUserAgent forKey:UDKeyUserAgentSafariPreset];
+    ApolloLog(@"[RedditTracking] Safari user agent rewritten for this iOS version");
 }
