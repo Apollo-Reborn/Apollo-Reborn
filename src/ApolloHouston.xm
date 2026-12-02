@@ -82,6 +82,8 @@ static NSString *const kApolloHoustonInfoEndpoint = @"/api/info.json";
 static NSString *const kApolloHoustonMoreChildrenEndpoint = @"/api/morechildren.json";
 static NSString *const kApolloHoustonSubredditListingEndpoint = @"/r/<sub>/<sort>.json";
 static NSString *const kApolloHoustonPopularEndpoint = @"/r/popular/hot.json";
+static NSString *const kApolloHoustonThreadEndpoint = @"/comments/<post>.json";
+static NSString *const kApolloHoustonSingleThreadEndpoint = @"/comments/<post>/_/<comment>.json";
 
 // A request path as Houston takes it: the legacy path ending in ".json", from
 // the forms Apollo and the tweak send it in ("/api/info", "/api/info.json" and
@@ -135,10 +137,10 @@ static NSString *ApolloHoustonEndpoint(NSString *method, NSString *legacyPath) {
     if (!isGet) return nil;
 
     if ([first isEqualToString:@"comments"]) {
-        if (segments.count == 2 && ApolloHoustonStringIsOnly(segments[1], idCharacters)) return @"/comments/<post>.json";
+        if (segments.count == 2 && ApolloHoustonStringIsOnly(segments[1], idCharacters)) return kApolloHoustonThreadEndpoint;
         if (segments.count == 4 && ApolloHoustonStringIsOnly(segments[1], idCharacters) && [segments[2] isEqualToString:@"_"] &&
             ApolloHoustonStringIsOnly(segments[3], idCharacters)) {
-            return @"/comments/<post>/_/<comment>.json";
+            return kApolloHoustonSingleThreadEndpoint;
         }
         return nil;
     }
@@ -287,11 +289,15 @@ static NSString *ApolloHoustonAccountForRequest(NSURLRequest *request, BOOL log)
 }
 
 static void ApolloHoustonNoteWrite(NSURLRequest *request);
+static void ApolloHoustonNoteUnclaimed(NSURLRequest *request);
 
 NSURLRequest *ApolloHoustonClaimRequest(NSURLRequest *request) {
     ApolloHoustonNoteWrite(request);
     NSString *username = ApolloHoustonAccountForRequest(request, YES);
-    if (!username) return nil;
+    if (!username) {
+        ApolloHoustonNoteUnclaimed(request);
+        return nil;
+    }
     ApolloLog(@"[Houston] claiming %@ %@ (query keys: %@)", request.URL.host, ApolloHoustonEndpointForRequest(request),
               [[ApolloHoustonQuery(request.URL) allKeys] componentsJoinedByString:@","]);
     // A POST's form goes along as a property: NSURLSession hands a URL
@@ -525,9 +531,9 @@ NSString *ApolloHoustonStatusSummary(void) {
 
 // MARK: - Lists Houston is answering
 
-// Listings whose last request Houston answered, as "<account> <legacy path>",
-// lowercased. A decline takes the listing out again, so a list here is one
-// whose pages are coming from the GraphQL API right now
+// Listings and threads whose last request Houston answered, as "<account>
+// <legacy path>", lowercased. A decline takes one out again, so a list here is
+// one whose pages are coming from the GraphQL API right now
 // (ApolloHoustonAnswersListing). In memory only, and a path in it is never
 // logged. Every access holds @synchronized on the set.
 static NSMutableSet<NSString *> *ApolloHoustonAnsweredListings(void) {
@@ -537,18 +543,25 @@ static NSMutableSet<NSString *> *ApolloHoustonAnsweredListings(void) {
     return listings;
 }
 
-// More listings than anyone opens in a launch; past it the record starts over,
-// and the lists it forgets wait for a rate limit like any other.
+// More listings and threads than anyone opens in a launch; past it the record
+// starts over, and the lists it forgets wait for a rate limit like any other.
 static const NSUInteger kApolloHoustonMaxAnsweredListings = 256;
 
-// The record's key for a listing Houston has an endpoint for, or nil. `path`
-// in any form a request or RedditKit writes it ("/r/apple/hot.json",
-// "r/apple/hot").
+// The record's key for a listing or a thread Houston has an endpoint for, or
+// nil. `path` in any form a request or RedditKit writes it
+// ("/r/apple/hot.json", "r/apple/hot", "comments/abc123.json"). A thread is
+// keyed by its post, whether it was asked for whole or at one comment.
 static NSString *ApolloHoustonListingKey(NSString *username, NSString *path) {
     if (username.length == 0 || path.length == 0) return nil;
     NSString *legacyPath = ApolloHoustonNormalizedPath([path hasPrefix:@"/"] ? path : [@"/" stringByAppendingString:path]);
     NSString *endpoint = legacyPath ? ApolloHoustonEndpoint(@"GET", legacyPath) : nil;
-    if (![endpoint isEqualToString:kApolloHoustonSubredditListingEndpoint] && ![endpoint isEqualToString:kApolloHoustonPopularEndpoint]) return nil;
+    if ([endpoint isEqualToString:kApolloHoustonThreadEndpoint] || [endpoint isEqualToString:kApolloHoustonSingleThreadEndpoint]) {
+        // "/comments/<post>.json" or "/comments/<post>/_/<comment>.json"
+        NSArray<NSString *> *segments = [[legacyPath stringByDeletingPathExtension] componentsSeparatedByString:@"/"];
+        legacyPath = [NSString stringWithFormat:@"/comments/%@.json", segments[2]];
+    } else if (![endpoint isEqualToString:kApolloHoustonSubredditListingEndpoint] && ![endpoint isEqualToString:kApolloHoustonPopularEndpoint]) {
+        return nil;
+    }
     return [NSString stringWithFormat:@"%@ %@", username.lowercaseString, legacyPath.lowercaseString];
 }
 
@@ -556,8 +569,7 @@ static NSString *ApolloHoustonListingKey(NSString *username, NSString *path) {
 // (`declineCode` nil) or declined. A `rate-limited` or `stale-hash` decline is
 // about Houston, not the listing: it pauses or stops Houston, which
 // ApolloHoustonAnswersListing reads for itself, and the record stays for when
-// Houston is back. It stays through Use GraphQL being switched off too, for
-// the same reason. Requests ending out of order can leave the older one's
+// Houston is back. Requests ending out of order can leave the older one's
 // outcome; the next request for the listing corrects it.
 static void ApolloHoustonNoteListing(NSString *username, NSString *legacyPath, NSString *declineCode) {
     if ([declineCode isEqualToString:@"rate-limited"] || [declineCode isEqualToString:@"stale-hash"]) return;
@@ -572,6 +584,26 @@ static void ApolloHoustonNoteListing(NSString *username, NSString *legacyPath, N
         if (listings.count >= kApolloHoustonMaxAnsweredListings) [listings removeAllObjects];
         [listings addObject:key];
     }
+}
+
+// A listing or thread request Houston isn't taking (Use GraphQL off, paused or
+// stopped) goes out by its usual route, so what's on screen for it afterwards
+// isn't Houston's: a thread loaded that way has Reddit's own "load more"
+// stubs, which only the cookie can ask for. Take it out of the record. Not for
+// a request Houston declined and sent on (marked to bypass it): the decline
+// already decided that (ApolloHoustonNoteListing). Called for every request
+// the resume hook doesn't claim, so it leaves on the first thing that rules
+// one out, and does nothing until Houston has answered something.
+static void ApolloHoustonNoteUnclaimed(NSURLRequest *request) {
+    if (!sHoustonHasRun || !request.URL) return;
+    if (![request.URL.host isEqualToString:@"oauth.reddit.com"] && ![request.URL.host isEqualToString:@"www.reddit.com"]) return;
+    if ([NSURLProtocol propertyForKey:kApolloHoustonBypassKey inRequest:request]) return;
+    NSString *endpoint = ApolloHoustonEndpointForRequest(request);
+    if (![endpoint isEqualToString:kApolloHoustonSubredditListingEndpoint] && ![endpoint isEqualToString:kApolloHoustonPopularEndpoint] &&
+        ![endpoint isEqualToString:kApolloHoustonThreadEndpoint] && ![endpoint isEqualToString:kApolloHoustonSingleThreadEndpoint]) return;
+    if (ApolloWebJSONRequestIsInternal(request.URL)) return;
+    NSString *username = ApolloWebJSONWebSessionUsernameForBearer(ApolloHoustonBearerFromRequest(request));
+    ApolloHoustonNoteListing(username, request.URL.path, @"unclaimed");
 }
 
 BOOL ApolloHoustonAnswersListing(NSString *path, NSString *username) {

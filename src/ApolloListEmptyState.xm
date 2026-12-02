@@ -64,11 +64,11 @@
 // request, not from its text or the time. See "Next pages wait for the rate
 // limit" and "The banner for a page the limit began with" below.
 //
-// A list Houston is answering (ApolloHouston.h: a subreddit's posts, with Use
-// GraphQL on) doesn't wait. Its pages come from Reddit's GraphQL API, which is
-// counted apart from the cookie Reddit is refusing, so they keep loading
-// through a limit. If Houston declines one of that list's pages, the list
-// waits like the others.
+// A list Houston is answering (ApolloHouston.h: a subreddit's posts or a
+// thread, with Use GraphQL on) doesn't wait. Its pages come from Reddit's
+// GraphQL API, which is counted apart from the cookie Reddit is refusing, so
+// they keep loading through a limit. If Houston declines one of that list's
+// pages, the list waits like the others.
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -490,12 +490,33 @@ static NSString *ApolloListNextPageAccount(UITableView *table) {
     return ApolloListNextPageAccountFor(state, ApolloListLiveAccount(), ApolloActiveWebSessionUsername().lowercaseString);
 }
 
+// The controller a table's ListAdapter belongs to, or nil.
+static id ApolloListControllerForTable(UITableView *table) {
+    id adapter = table ? ApolloListAdapterForTableView(table) : nil;
+    return adapter && class_getInstanceVariable(object_getClass(adapter), "viewController")
+        ? ApolloReadSwiftWeakObjectIvar(adapter, "viewController") : nil;
+}
+
 // What a table lists, for the log: its ListAdapter's controller.
 static NSString *ApolloListNextPageName(UITableView *table) {
-    id adapter = ApolloListAdapterForTableView(table);
-    id controller = adapter && class_getInstanceVariable(object_getClass(adapter), "viewController")
-        ? ApolloReadSwiftWeakObjectIvar(adapter, "viewController") : nil;
+    id controller = ApolloListControllerForTable(table);
     return controller ? NSStringFromClass([controller class]) : @"a list";
+}
+
+// Where `table`'s next page is asked from, as a legacy path
+// (ApolloHoustonAnswersListing takes it), or nil when that isn't known. For a
+// list tracked here it's the listing its first page went to. For a thread it's
+// the thread itself: what CommentsViewController batch-fetches at its end is
+// the "load more" for the post it shows.
+static NSString *ApolloListNextPagePath(UITableView *table) {
+    ApolloListLoadState *state = table ? ApolloListStateFor(ApolloListAdapterForTableView(table)) : nil;
+    if (state.path.length > 0) return state.path;
+    id controller = ApolloListControllerForTable(table);
+    if (!controller || !ApolloClassCommentsViewController || ![controller isKindOfClass:ApolloClassCommentsViewController]) return nil;
+    id link = ApolloObjectIvar(controller, "link");
+    NSString *identifier = [link respondsToSelector:@selector(identifier)] ? ((id (*)(id, SEL))objc_msgSend)(link, @selector(identifier)) : nil;
+    if (![identifier isKindOfClass:NSString.class] || identifier.length == 0) return nil;
+    return [NSString stringWithFormat:@"comments/%@.json", identifier];
 }
 
 // That account while Reddit is refusing it, with the seconds left in
@@ -507,16 +528,17 @@ static NSString *ApolloListNextPageName(UITableView *table) {
 // lookup.
 //
 // Nil as well for a list Houston is answering (ApolloHoustonAnswersListing):
-// its next page goes to the listing its first page named, and Houston answers
-// that one from the GraphQL API, which Reddit counts apart from the cookie it
-// is refusing. Should Houston decline that page, the usual route sends it,
-// Reddit refuses it, and from then on the list waits like any other.
+// its next page goes to the listing its first page named, or for a thread to
+// the thread's own "load more", and Houston answers that from the GraphQL API,
+// which Reddit counts apart from the cookie it is refusing. Should Houston
+// decline a feed's page, the usual route sends it, Reddit refuses it, and from
+// then on the list waits like any other.
 static NSString *ApolloListNextPageHeldAccount(UITableView *table, NSTimeInterval *outHold) {
     NSString *account = ApolloListNextPageAccount(table);
     NSTimeInterval hold = account.length > 0 ? ApolloWebJSONOptionalReadBackoff(account) : 0;
     if (hold <= 0 || ![ApolloWebSessionUsernames() containsObject:account]) return nil;
-    ApolloListLoadState *state = table ? ApolloListStateFor(ApolloListAdapterForTableView(table)) : nil;
-    if (state.path.length > 0 && ApolloHoustonAnswersListing(state.path, account)) {
+    NSString *path = ApolloListNextPagePath(table);
+    if (path.length > 0 && ApolloHoustonAnswersListing(path, account)) {
         NSTimeInterval until = ApolloListWallClockNow() + hold;
         NSNumber *logged = objc_getAssociatedObject(table, &kApolloListNextPageHoustonKey);
         if (!logged || fabs(logged.doubleValue - until) > 5.0) {
