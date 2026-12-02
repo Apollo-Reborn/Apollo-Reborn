@@ -7,6 +7,7 @@
 #import "ApolloState.h"
 #import "ApolloDuoRail.h"
 #import "ApolloSpelling.h"
+#import "ApolloWebJSON.h"
 #import "settings/ApolloSettingsForm.h"
 #import "settings/ApolloSettingsRouter.h"
 #import "settings/ApolloSetupAssistant.h"
@@ -303,6 +304,17 @@ static NSArray<ApolloSettingsSearchEntry *> *ApolloSettingsSearchBuildIndex(UITr
     stickiedMarkRead.nativePath = @[ @"General", @"Mark Read / Hiding Posts" ];
     stickiedMarkRead.rowTitle = @"Mark Stickied Posts Read";
     [entries addObject:stickiedMarkRead];
+
+    // Appended to Mark Read / Hiding Posts by ApolloShowHiddenPostsSettings.xm,
+    // which leaves the section out for API-key-free accounts.
+    for (NSString *title in ApolloWebJSONHasUsableSession() ? @[] : @[ @"Show Hidden Posts", @"Remember Per Subreddit" ]) {
+        ApolloSettingsSearchEntry *entry = [[ApolloSettingsSearchEntry alloc] init];
+        entry.title = title;
+        entry.breadcrumb = @"General → Mark Read / Hiding Posts → Subreddit Feeds";
+        entry.nativePath = @[ @"General", @"Mark Read / Hiding Posts" ];
+        entry.rowTitle = title;
+        [entries addObject:entry];
+    }
 
     // Resolve a leading icon for every result so the list is visually uniform:
     //   own row icon (captured above) → the parent screen/section's icon (by

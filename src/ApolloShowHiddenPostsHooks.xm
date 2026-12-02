@@ -7,9 +7,10 @@
 // pages and later pages alike, so the parameter is added there, for single
 // subreddits only. Home, Popular, All and multireddits keep hiding.
 //
-// Settings > Features > Subreddits sets the default. A subreddit's ••• menu
-// flips it for that subreddit until the app quits, or for good with Remember
-// Per Subreddit (choices are kept in ApolloShowHiddenPosts.m).
+// Settings > General > Mark Read / Hiding Posts sets the default
+// (ApolloShowHiddenPostsSettings.xm). A subreddit's ••• menu flips it for that
+// subreddit until the app quits, or for good with Remember Per Subreddit
+// (choices are kept in ApolloShowHiddenPosts.m).
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
