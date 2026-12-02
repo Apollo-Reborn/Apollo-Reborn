@@ -680,6 +680,10 @@ extern BOOL sReduceRateLimiting;
 // Use Route Updates (UDKeyKeylessRouteUpdates): keyless-routes.json may adjust
 // the API-Key-Free route table (ApolloWebJSONRouteUpdates.h). Default YES.
 extern BOOL sKeylessRouteUpdates;
+// Use GraphQL (UDKeyHoustonEnabled): Houston may answer API-key-free reads
+// (ApolloHouston.h). Read for every request, so a change applies to the next
+// one. Default NO.
+extern BOOL sHoustonEnabled;
 // Native Polls (ApolloPollVoting.xm / ApolloPollCompose.xm): master gate for
 // the experimental poll voting + creation feature. Default NO. Cached here (not
 // re-read from NSUserDefaults per call) because the poll node's layoutSubviews

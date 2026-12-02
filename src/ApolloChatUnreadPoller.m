@@ -10,6 +10,7 @@
 #import "ApolloBarkNotifications.h"
 #import "ApolloCommon.h"
 #import "ApolloDirectChatWeb.h"
+#import "ApolloRedditTokenMint.h"
 #import "ApolloWebSessionLoginViewController.h"
 #import "ApolloWebSessionStore.h"
 #import "UserDefaultConstants.h"
@@ -196,8 +197,8 @@ static NSMutableSet *ApolloChatPollActiveMinters(void) {
 
 @end
 
-static void ApolloChatPollMintBearer(NSString *username, NSString *cookieHeader,
-                                     void (^completion)(NSString *bearer)) {
+static void ApolloChatPollMintBearerViaWebView(NSString *username, NSString *cookieHeader,
+                                                void (^completion)(NSString *bearer)) {
     // Under the debug homeserver override, mint against the mock too so the
     // whole poller pipeline (including this path) is testable offline.
     NSString *mintBase = [[NSUserDefaults standardUserDefaults] stringForKey:UDKeyChatPollerHomeserverOverride];
@@ -253,6 +254,31 @@ static void ApolloChatPollMintBearer(NSString *username, NSString *cookieHeader,
             if (--remaining == 0) loadWhenSeeded();
         }];
     }
+}
+
+// A new bearer for `username`. token_v2 is the website client's token, so
+// first ask accounts.reddit.com for one with a single POST (the shared mint,
+// which Houston uses too). Only when that fails, load the homepage in the
+// offscreen web view. Main queue in and out.
+static void ApolloChatPollMintBearer(NSString *username, NSString *cookieHeader,
+                                     void (^completion)(NSString *bearer)) {
+    NSString *override = [[NSUserDefaults standardUserDefaults] stringForKey:UDKeyChatPollerHomeserverOverride];
+    if ([override isKindOfClass:[NSString class]] && [override hasPrefix:@"http"]) {
+        ApolloChatPollMintBearerViaWebView(username, cookieHeader, completion);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *token = ApolloRedditToken(username, ApolloRedditTokenClientWeb, 10);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (token.length > 0 && ![token isEqualToString:sChatPollRejectedBearer] &&
+                ApolloChatPollJWTExpiry(token) - [NSDate date].timeIntervalSince1970 > kChatPollBearerSlack) {
+                ApolloLog(@"[ChatPoller] Using a website token from accounts.reddit.com for u/%@", username);
+                completion(token);
+                return;
+            }
+            ApolloChatPollMintBearerViaWebView(username, cookieHeader, completion);
+        });
+    });
 }
 
 // Resolve a usable bearer for `username`: cached, straight from the stored
@@ -565,6 +591,7 @@ static void ApolloChatPollRunSync(NSString *username, NSString *bearer, BOOL isR
             }
 
             if (statusCode == 401 || statusCode == 403) {
+                ApolloRedditTokenRejected(username, ApolloRedditTokenClientWeb, bearer, NO);
                 sChatPollRejectedBearer = [bearer copy];
                 sChatPollBearer = nil;
                 sChatPollBearerExpiry = 0;
@@ -591,8 +618,10 @@ static void ApolloChatPollRunSync(NSString *username, NSString *bearer, BOOL isR
                 ApolloWebSessionEntry *entry = ApolloWebSessionPollFor(username);
                 if (entry.cookieHeader.length == 0) { ApolloChatPollFinish(); return; }
                 // Skip the stored-cookie shortcut: it just produced this 401.
+                // Retry with the web view's token_v2, not another token from
+                // the shared mint, which may be what was just refused.
                 if (sChatPollMintBlockedUntil > [NSDate date].timeIntervalSince1970) { ApolloChatPollFinish(); return; }
-                ApolloChatPollMintBearer(username, entry.cookieHeader, ^(NSString *fresh) {
+                ApolloChatPollMintBearerViaWebView(username, entry.cookieHeader, ^(NSString *fresh) {
                     if (fresh.length == 0) {
                         sChatPollMintBlockedUntil = [NSDate date].timeIntervalSince1970 + kChatPollMintBackoff;
                         ApolloChatPollFinish();
@@ -766,6 +795,9 @@ void ApolloChatPollNoteBearerRejected(NSString *bearer) {
     if (bearer.length == 0) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![bearer isEqualToString:sChatPollBearer]) return;
+        if (sChatPollUsername.length > 0) {
+            ApolloRedditTokenRejected(sChatPollUsername, ApolloRedditTokenClientWeb, bearer, NO);
+        }
         sChatPollRejectedBearer = [bearer copy];
         sChatPollBearer = nil;
         sChatPollBearerExpiry = 0;

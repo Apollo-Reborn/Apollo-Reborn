@@ -46,6 +46,7 @@
 #import "settings/ApolloSettingsRouter.h"
 #import "ApolloToast.h"
 #import "ApolloWebJSON.h"
+#import "ApolloHouston.h"
 #import "ApolloWebJSONRoutes.h"
 #import "ApolloWebSessionStore.h"
 #import "ApolloReduceRateLimiting.h"
@@ -3719,6 +3720,18 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
             return;
         }
 
+        // Houston trial (ApolloHouston.h): an API-Key-Free account's
+        // /api/info lookup goes out unchanged, for ApolloHoustonProtocol,
+        // which answers it from the GraphQL API or sends it again through the
+        // rewrite below. nil when Houston isn't built in or doesn't take it.
+        NSURLRequest *houstonRequest = ApolloHoustonClaimRequest(request);
+        if (houstonRequest) {
+            [self setValue:houstonRequest forKey:@"_originalRequest"];
+            [self setValue:houstonRequest forKey:@"_currentRequest"];
+            %orig;
+            return;
+        }
+
         // Web JSON spike: when the flag is on, whitelisted listing reads are
         // re-pointed at cookie-authenticated www.reddit.com/...json instead of
         // the oauth host (see ApolloWebJSON.m). Returns nil when off/not
@@ -4408,6 +4421,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyWebJSONEnabled: @NO,
                                     UDKeyReduceRateLimiting: @NO,
                                     UDKeyKeylessRouteUpdates: @YES,
+                                    UDKeyHoustonEnabled: @NO,
                                     UDKeyReduceRateLimitingOffered: @NO,
                                     UDKeyAllPlusNSFWEnabled: @NO,
                                     UDKeyAllPlusNSFWBoost: @0.0,
@@ -4828,6 +4842,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sWebJSONEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyWebJSONEnabled];
     sReduceRateLimiting = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyReduceRateLimiting];
     sKeylessRouteUpdates = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeylessRouteUpdates];
+    sHoustonEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHoustonEnabled];
     sPollsFeatureEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPollsEnabled];
     sPollOptionAlignment = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPollOptionAlignment];
     if (sPollOptionAlignment != ApolloPollOptionAlignmentCenter && sPollOptionAlignment != ApolloPollOptionAlignmentLeft) {

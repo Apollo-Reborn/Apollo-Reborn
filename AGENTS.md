@@ -183,6 +183,7 @@ Testing: with FLEX debugging enabled, Settings → Privacy → Crash Reports gai
 | `modules/ZipArchive/` | SSZipArchive for settings backup/restore zip export |
 | `modules/KSCrash/` | KSCrash 2.5.1 (git submodule, pinned) — recording modules only; see Crash Reporting section |
 | `modules/FLEXing/` | FLEX debugging tools (git submodule) |
+| `modules/Houston/` | Houston: legacy Reddit API → GraphQL translation library used by `src/ApolloHouston.xm` (git submodule; Swift sources compile into the tweak, `HOUSTON_DIR` overrides the checkout) |
 
 ### Reference & Build
 
