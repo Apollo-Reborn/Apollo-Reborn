@@ -4,6 +4,7 @@
 #import "ApolloState.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloWebJSON.h"
+#import "ApolloWebJSONRoutes.h"
 
 // Soft cap on total items pulled per source so a prolific account can't turn
 // one tap into thousands of requests; truncation is logged, not silent.
@@ -294,6 +295,33 @@ static void ApolloHiddenContentFetchArcticItems(NSString *username, ApolloHidden
 
 #pragma mark - Classification (batched /api/info)
 
+// Since about 10-29 oauth.reddit.com answers some API keys' /api/info with
+// Reddit's block page, while its /.json form still answers (issue #1687,
+// ApolloWebJSONRoutes.h). The request chokepoint sends later lookups by that
+// form once one was refused this launch, but not the refused one itself, so
+// when Hidden & Deleted's lookup is the first, it's sent once more here by the
+// path ApolloOAuthReadPathAfterResponse gives. That's nil for anything but an
+// API key's read refused on oauth: an API-Key-Free read moves on by its own
+// route table, and a refused /.json form isn't sent again.
+static void ApolloHiddenContentSendInfoRequest(NSURLRequest *request, BOOL mayResend,
+                                               void (^completion)(NSData * _Nullable data, NSHTTPURLResponse * _Nullable http, NSError * _Nullable error)) {
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        NSString *resendPath = mayResend && http ? ApolloOAuthReadPathAfterResponse(@"GET", http.URL.path ?: @"/", http, NULL) : nil;
+        NSURLComponents *components = resendPath ? [NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO] : nil;
+        components.path = resendPath;
+        if (components.URL) {
+            ApolloLog(@"[HiddenContent] oauth.reddit.com sent Reddit's block page for %@; sending it again as %@", http.URL.path, resendPath);
+            NSMutableURLRequest *resend = [request mutableCopy];
+            resend.URL = components.URL;
+            ApolloHiddenContentSendInfoRequest(resend, NO, completion);
+            return;
+        }
+        completion(data, http, error);
+    }];
+    [task resume];
+}
+
 // Asks /api/info which candidates still resolve live, keyed by fullname to the
 // full child object -- ApolloHiddenContentResolveReason needs the live
 // author/selftext/body, not just presence. A chunk whose request itself failed
@@ -327,8 +355,7 @@ static void ApolloHiddenContentClassify(NSArray<NSString *> *candidateFullNames,
             [NSURLQueryItem queryItemWithName:@"raw_json" value:@"1"],
         ];
         NSURLRequest *request = ApolloHiddenContentAuthedRequest(components.URL, bearerToken);
-        NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        ApolloHiddenContentSendInfoRequest(request, YES, ^(NSData *data, NSHTTPURLResponse *http, NSError *error) {
             BOOL failed = error || !data.length || (http && (http.statusCode < 200 || http.statusCode >= 300));
             if (failed) {
                 ApolloLogError(@"[HiddenContent] /api/info chunk of %lu id(s) failed (status=%ld error=%@) -- excluding those item(s) from results this pass",
@@ -353,8 +380,7 @@ static void ApolloHiddenContentClassify(NSArray<NSString *> *candidateFullNames,
                 if (progress) progress(0.75 + 0.24 * completedChunks / chunks.count, @"Checking archived items");
                 dispatch_group_leave(group);
             });
-        }];
-        [task resume];
+        });
     }
 
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
@@ -710,10 +736,14 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
         }
         ApolloHiddenContentClassify(lookupNames.array, bearerToken, progress, ^(NSDictionary<NSString *, NSDictionary *> *liveChildrenByFullName, NSSet<NSString *> *unresolvableFullNames) {
             NSMutableArray<ApolloHiddenContentItem *> *results = [NSMutableArray array];
+            NSUInteger unresolvedCandidates = 0;
             for (NSDictionary *raw in candidates) {
                 NSString *rawID = [raw[@"id"] isKindOfClass:[NSString class]] ? raw[@"id"] : nil;
                 NSString *name = [raw[@"name"] isKindOfClass:[NSString class]] ? raw[@"name"] : (rawID.length > 0 ? [prefix stringByAppendingString:rawID] : nil);
-                if ([unresolvableFullNames containsObject:name]) continue;
+                if ([unresolvableFullNames containsObject:name]) {
+                    unresolvedCandidates++;
+                    continue;
+                }
 
                 ApolloHiddenContentReason reason;
                 NSString *removalDetail;
@@ -748,7 +778,14 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
                       (unsigned long)hiddenCount, (unsigned long)removedCount, (unsigned long)deletedCount,
                       (unsigned long)unresolvableFullNames.count);
 
-            finish(results, !liveIncomplete && !arcticIncomplete && unresolvableFullNames.count == 0);
+            // Reddit couldn't be asked about any of them: say so rather than
+            // "nothing hidden or deleted" (issue #1687).
+            if (results.count == 0 && unresolvedCandidates > 0) {
+                completion(nil, @"Couldn't check the archived posts/comments with Reddit. Try again.");
+                return;
+            }
+
+            finish(results,!liveIncomplete && !arcticIncomplete && unresolvableFullNames.count == 0);
         });
     };
     dispatch_block_t fetchFinished = ^{
