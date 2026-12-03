@@ -1610,7 +1610,10 @@ void ApolloWebJSONNoteResponse(NSURLRequest *request, NSURLResponse *response) {
             NSString *authorization = [request valueForHTTPHeaderField:@"Authorization"];
             NSRange bearerRange = [authorization rangeOfString:@"Bearer " options:NSCaseInsensitiveSearch | NSAnchoredSearch];
             NSString *bearer = bearerRange.location != NSNotFound ? [authorization substringFromIndex:NSMaxRange(bearerRange)] : nil;
-            ApolloWebJSONInvalidateOAuthBearerForAccount(username.lowercaseString, bearer);
+            // The bearer routes' own token (ApolloWebJSONReadyRouteBearer), not
+            // the website client's that ApolloWebJSONInvalidateOAuthBearerForAccount
+            // answers for.
+            ApolloRedditTokenRejected(username, ApolloRedditTokenClientAndroidApp, bearer, YES);
             ApolloLog(@"[WebJSON] Route %@ refused u/%@'s minted bearer (HTTP 401) on %@",
                       ApolloWebJSONRouteName((ApolloWebJSONRoute)route), username, url.path);
         }
@@ -2308,11 +2311,12 @@ BOOL ApolloWebJSONShouldStubInvitedModerators(NSURLResponse *response) {
 // 404s on www at its bare path, but www answers the cookie at the ".json" path
 // (checked live 2026-11-16), so the classifier sends it there like a listing.
 // Should www still fail, the serializer tries oauth.reddit.com with a
-// web-session bearer (ApolloWebJSONRescueFlairList below; as of 2026-11-16
-// oauth answers that bearer with its HTML block page) and stubs an empty list
-// when that fails too — no flair choices, but the Submit drawer still loads
-// instead of hanging. user_flair(_v2) gets the same treatment. OAuth accounts
-// untouched (session gate).
+// web-session bearer (ApolloWebJSONRescueFlairList below: the website
+// client's, since oauth answers one minted for the Android app client with its
+// HTML block page, seen 2026-11-16 and again 2026-11-25) and stubs an empty
+// list when that fails too — no flair choices, but the Submit drawer still
+// loads instead of hanging. user_flair(_v2) gets the same treatment. OAuth
+// accounts untouched (session gate).
 BOOL ApolloWebJSONShouldStubFlairList(NSURLResponse *response) {
     if (!ApolloWebJSONHasUsableSession()) return NO;
     if (![response isKindOfClass:[NSHTTPURLResponse class]]) return NO;
@@ -2394,26 +2398,61 @@ static BOOL ApolloWebJSONMintFailedRecentlyForUser(NSString *username) {
     return ApolloRedditTokenFailedRecently(username, ApolloRedditTokenClientAndroidApp);
 }
 
+// token_v2 values Reddit refused, so the next request mints instead of offering
+// the same one again (it stays in the stored cookie until it ages out). Mint
+// state lock.
+static NSMutableSet<NSString *> *sRefusedTokenV2;
+
+// The session's token_v2 while it's fresh and Reddit hasn't refused it.
+static NSString *ApolloWebJSONOfferableTokenV2ForSession(ApolloWebSessionEntry *session) {
+    NSString *tokenV2 = ApolloWebJSONUsableTokenV2ForSession(session);
+    if (tokenV2.length == 0) return nil;
+    @synchronized (ApolloWebJSONMintStateLock()) {
+        return [sRefusedTokenV2 containsObject:tokenV2] ? nil : tokenV2;
+    }
+}
+
+// The website client's token both ways: token_v2 is issued to that client, and
+// the mint that replaces a stale one asks for the same client's
+// (ApolloRedditTokenClientWeb). One minted for Reddit's Android app client,
+// which this used to fall back to, is no stand-in: oauth.reddit.com answered it
+// with its 403 block page on every endpoint tried (flair lists, the flair
+// selector, widgets, modmail, the moderator lists, submit, the media lease)
+// while taking the website client's on each (checked 2026-11-25 on a
+// two-day-old account). Post search is the reverse, so the bearer routes below
+// keep the Android app client's.
 NSString *ApolloWebJSONKeylessOAuthBearer(NSString *username) {
     NSString *user = username.length ? username : ApolloActiveWebSessionUsername();
     if (user.length == 0) return nil;
+    // The API-Key-Free session only. ApolloRedditToken alone would also mint
+    // from the session an API-key account keeps for Reddit's web features.
     ApolloWebSessionEntry *session = ApolloWebSessionFor(user);
     if (session.cookieHeader.length == 0) return nil;
-    // token_v2 while it's still fresh, else a minted bearer (see the mint's note).
-    return ApolloWebJSONUsableTokenV2ForSession(session) ?: ApolloWebJSONMintWebBearerForAccount(user);
+    return ApolloWebJSONOfferableTokenV2ForSession(session) ?: ApolloRedditToken(user, ApolloRedditTokenClientWeb, 3);
 }
 
-// Fetch-outcome feedback for ApolloWebJSONKeylessOAuthBearer callers: a 401/403
-// with a minted bearer is the signature of a dead session having been handed an
-// anonymous token (the mint itself can't tell). Drop it and back off, so the
-// next attempt doesn't mint another doomed token right away. token_v2 bearers
-// have nothing to drop; they age out of the stored cookie header on their own.
-// nil/empty username means the active account, matching
-// ApolloWebJSONKeylessOAuthBearer.
+// Fetch-outcome feedback for ApolloWebJSONKeylessOAuthBearer callers: Reddit
+// refused the bearer itself (a 401, or its 403 block page). A minted one is
+// dropped, so the next attempt mints another. No back-off on top: Houston and
+// Chat use the same token and don't ask for one either, a refusal here doesn't
+// say the session is dead, and a dead session's mint backs off by itself (it
+// gets a signed-out token). A token_v2 stays in the stored cookie until it
+// ages out, so it's remembered here and no longer offered. nil/empty username
+// means the active account, matching ApolloWebJSONKeylessOAuthBearer.
 void ApolloWebJSONInvalidateOAuthBearerForAccount(NSString *username, NSString *bearer) {
     NSString *user = username.length ? username : ApolloActiveWebSessionUsername();
     if (user.length == 0 || bearer.length == 0) return;
-    ApolloRedditTokenRejected(user, ApolloRedditTokenClientAndroidApp, bearer, YES);
+    if (ApolloRedditTokenRejected(user, ApolloRedditTokenClientWeb, bearer, NO)) return;
+    // Not the cached mint: the session's token_v2, or a minted token another
+    // request (Houston, Chat) has replaced since, which needs nothing.
+    NSString *tokenV2 = ApolloWebJSONCookieValueFromHeader(ApolloWebSessionFor(user).cookieHeader ?: @"", @"token_v2");
+    if (![tokenV2 isEqualToString:bearer]) return;
+    @synchronized (ApolloWebJSONMintStateLock()) {
+        if (!sRefusedTokenV2) sRefusedTokenV2 = [NSMutableSet set];
+        if (sRefusedTokenV2.count > 16) [sRefusedTokenV2 removeAllObjects];
+        [sRefusedTokenV2 addObject:bearer];
+    }
+    ApolloLog(@"[WebJSON] u/%@'s token_v2 was refused; minting a website token from now on", user.lowercaseString);
 }
 
 #pragma mark - Web bearer for OAuth-only moderator endpoints
@@ -2433,18 +2472,20 @@ static BOOL ApolloWebJSONWebBearerHeldForUser(NSString *key) {
     }
 }
 
+// What ApolloWebJSONKeylessOAuthBearer would return, without its mint: the
+// website client's token (see there for why not the Android app client's).
 NSString *ApolloWebJSONReadyWebBearer(NSString *username) {
     NSString *key = username.lowercaseString;
     if (key.length == 0 || ApolloWebJSONWebBearerHeldForUser(key)) return nil;
     ApolloWebSessionEntry *session = ApolloWebSessionFor(key);
     if (session.cookieHeader.length == 0) return nil;
-    return ApolloWebJSONUsableTokenV2ForSession(session) ?: ApolloWebJSONCachedMintedBearerForUser(key);
+    return ApolloWebJSONOfferableTokenV2ForSession(session) ?: ApolloRedditCachedToken(key, ApolloRedditTokenClientWeb);
 }
 
 BOOL ApolloWebJSONWebBearerNeedsMint(NSString *username) {
     NSString *key = username.lowercaseString;
     if (key.length == 0 || ApolloWebSessionFor(key) == nil) return NO;
-    if (ApolloWebJSONWebBearerHeldForUser(key) || ApolloWebJSONMintFailedRecentlyForUser(key)) return NO;
+    if (ApolloWebJSONWebBearerHeldForUser(key) || ApolloRedditTokenFailedRecently(key, ApolloRedditTokenClientWeb)) return NO;
     return ApolloWebJSONReadyWebBearer(key).length == 0;
 }
 
@@ -2508,8 +2549,8 @@ static void ApolloWebJSONNoteWebBearerResponse(NSURLRequest *request, NSHTTPURLR
     NSString *authorization = [request valueForHTTPHeaderField:@"Authorization"];
     NSRange bearerRange = [authorization rangeOfString:@"Bearer " options:NSCaseInsensitiveSearch | NSAnchoredSearch];
     NSString *bearer = bearerRange.location != NSNotFound ? [authorization substringFromIndex:NSMaxRange(bearerRange)] : nil;
-    // Drops (and backs off) a minted bearer; token_v2 can't be dropped, which
-    // is what the hold is for.
+    // Drops a minted bearer, and stops offering a token_v2 Reddit refused;
+    // the hold covers the requests in between.
     ApolloWebJSONInvalidateOAuthBearerForAccount(key, bearer);
     @synchronized (ApolloWebJSONMintStateLock()) {
         if (!sWebBearerHeldUntilByUser) sWebBearerHeldUntilByUser = [NSMutableDictionary dictionary];
@@ -2535,15 +2576,16 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response) {
     NSString *username = ApolloWebJSONAccountFromURL(failedURL) ?: ApolloActiveWebSessionUsername();
     if (username.length == 0) return nil;
 
-    // Resolve the account's own OAuth bearer (fresh token_v2, else a minted
-    // accounts-service bearer). A minted bearer is unproven until the fetch
-    // below succeeds — a dead session can yield an anonymous token, so the
-    // 401/403 outcome is what decides whether it "worked". `minted` (a bearer
-    // that came from the mint, not the token_v2 cookie) drives that outcome
-    // handling; the mint cache is the source of truth for it.
+    // Resolve the account's own OAuth bearer (fresh token_v2, else one minted
+    // for the same website client: ApolloWebJSONKeylessOAuthBearer). A minted
+    // bearer is unproven until the fetch below succeeds — a dead session can
+    // yield an anonymous token, so the outcome is what decides whether it
+    // "worked". `minted` (a bearer that came from the mint, not the token_v2
+    // cookie) drives that outcome handling; the mint cache is the source of
+    // truth for it.
     NSString *token = ApolloWebJSONKeylessOAuthBearer(username);
     if (token.length == 0) return nil;
-    BOOL minted = [token isEqualToString:ApolloWebJSONCachedMintedBearerForUser(username)];
+    BOOL minted = [token isEqualToString:ApolloRedditCachedToken(username, ApolloRedditTokenClientWeb)];
 
     // Same path + query as the failed www request, back on the oauth host.
     NSURLComponents *components = [NSURLComponents componentsWithURL:failedURL resolvingAgainstBaseURL:NO];
@@ -2562,10 +2604,14 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response) {
     dispatch_semaphore_t sema = dispatch_semaphore_create(0);
     __block NSData *body = nil;
     __block NSInteger status = 0;
+    __block NSHTTPURLResponse *http = nil;
     [[[NSURLSession sharedSession] dataTaskWithRequest:req
                                      completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         body = data;
-        if ([resp isKindOfClass:[NSHTTPURLResponse class]]) status = ((NSHTTPURLResponse *)resp).statusCode;
+        if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+            http = (NSHTTPURLResponse *)resp;
+            status = http.statusCode;
+        }
         dispatch_semaphore_signal(sema);
     }] resume];
     // A timed-out fetch is a network verdict, not a session one — no failure
@@ -2575,13 +2621,16 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response) {
         return nil;
     }
     if (status == 401 || status == 403) {
-        // A minted bearer that doesn't authenticate is the signature of a dead
-        // session handed an anonymous token — drop it and remember the failure
-        // so the next opens don't repay the mint cost immediately. No-op for a
-        // token_v2 bearer (it isn't the cached mint). Nothing was persisted.
-        ApolloWebJSONInvalidateOAuthBearerForAccount(username, token);
+        // A 401, or Reddit's 403 block page, refuses the bearer itself: a
+        // minted one is dropped, so the next open mints another, and a
+        // token_v2 isn't offered again. A 403 with a JSON body is Reddit's
+        // answer about this subreddit's flair and says nothing about the
+        // bearer, which the sidebar, the media lease, a refused post's resend,
+        // Houston and Chat share.
+        BOOL bearerRefused = status == 401 || ApolloWebJSONRouteResponseIsBlockPage(http);
+        if (bearerRefused) ApolloWebJSONInvalidateOAuthBearerForAccount(username, token);
         ApolloLog(@"[WebJSON] Flair rescue got HTTP %ld for %@%@", (long)status, failedURL.path,
-                  minted ? @" with a freshly minted bearer — treating the web session as signed out" : @"");
+                  !bearerRefused ? @"" : minted ? @" — the minted bearer was refused" : @" — token_v2 was refused");
         return nil;
     }
     if (status != 200 || body.length == 0) {
@@ -2591,7 +2640,7 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response) {
     if (minted) {
         // 200 from oauth proves the minted bearer really is signed in — safe
         // to forget any remembered failure for this account.
-        ApolloRedditTokenConfirmed(username, ApolloRedditTokenClientAndroidApp);
+        ApolloRedditTokenConfirmed(username, ApolloRedditTokenClientWeb);
     }
     id json = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
     if (![json isKindOfClass:[NSArray class]]) {

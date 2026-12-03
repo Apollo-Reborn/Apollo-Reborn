@@ -466,9 +466,10 @@ static void ApolloSBFetchWidgets(NSString *subredditName, void (^completion)(NSD
                 [request setValue:[@"Bearer " stringByAppendingString:webBearer] forHTTPHeaderField:@"Authorization"];
                 [request setValue:userAgent forHTTPHeaderField:@"User-Agent"];
                 root = ApolloSBPerformWidgetsRequest(request, subredditName, @"keyless token_v2", &status, &definitive);
-                if (status == 401 || status == 403) {
-                    // A failing minted bearer is a dead session's token: drop it so
-                    // the next open re-mints.
+                if (status == 401) {
+                    // Reddit refused the bearer itself: the next open gets another
+                    // one. A 403 is its answer about this subreddit (private,
+                    // banned…), not about the bearer.
                     ApolloWebJSONInvalidateOAuthBearerForAccount(username, webBearer);
                 }
             }

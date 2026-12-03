@@ -19,12 +19,15 @@ extern "C" {
 typedef NS_ENUM(NSInteger, ApolloRedditTokenClient) {
     // Reddit's Android app (ohXpoqrZYub1kg). oauth.reddit.com accepts it for
     // post search, which it refuses the website client's token for, so
-    // bearer routes and the OAuth-only moderator endpoints use this one.
+    // bearer routes use this one.
     ApolloRedditTokenClientAndroidApp,
     // Reddit's website, desktop and mobile alike (0R-WAMhuoo-MyQ, the client
     // token_v2 is issued to).
     // gql-fed.reddit.com answers the Android app's token with Reddit's HTML
-    // block page (HTTP 403), so Houston uses this one.
+    // block page (HTTP 403), so Houston uses this one. So does oauth.reddit.com
+    // for everything tried but post search (flair, widgets, modmail, the
+    // moderator lists, submit, the media lease), so the API-Key-Free OAuth
+    // bearer (ApolloWebJSONKeylessOAuthBearer) is this one too.
     ApolloRedditTokenClientWeb,
 };
 
