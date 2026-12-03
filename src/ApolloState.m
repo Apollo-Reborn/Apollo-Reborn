@@ -6,6 +6,8 @@ NSString *sImgurClientId = nil;
 NSString *sImageChestAPIToken = nil;
 NSString *sRedirectURI = nil;
 NSString *sUserAgent = nil;
+BOOL sSendRedditDeviceID = NO;
+BOOL sKeepRedditCookies = NO;
 NSString *sRandomSubredditsSource = nil;
 NSString *sRandNsfwSubredditsSource = nil;
 NSString *sTrendingSubredditsSource = nil;
@@ -122,6 +124,7 @@ BOOL sEnableAISummaries = NO;
 BOOL sLiveCommentsFollow = YES;   // effective default ON via registerDefaults (UDKeyLiveCommentsFollow)
 NSInteger sCommentNavigationMode = 0;
 BOOL sPerPostCommentSort = NO;    // opt-in; default OFF via registerDefaults (UDKeyPerPostCommentSort)
+BOOL sMarkStickiedPostsReadOnScroll = NO; // opt-in; default OFF via registerDefaults (UDKeyMarkStickiedPostsReadOnScroll)
 BOOL sEnableAIPostSummaries = YES;
 BOOL sEnableAICommentSummaries = YES;
 BOOL sEnableTapToSummarize = NO;
@@ -191,6 +194,7 @@ NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
 
 BOOL sWebJSONEnabled = NO;
+BOOL sSuspensionBannerEnabled = YES;
 BOOL sReduceRateLimiting = NO;
 BOOL sKeylessRouteUpdates = YES;
 BOOL sHoustonEnabled = NO;
@@ -218,6 +222,7 @@ NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides = nil;
 
 NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits = nil;
 NSArray<NSString *> *sPostFilterNameSubstrings = nil;
+BOOL sFilterListsSortAlphabetically = YES;
 
 float ApolloSanitizedHoldSpeed(float value) {
     // The exact speeds offered by the picker (mirrors the video player's menu,

@@ -12,6 +12,13 @@ __BEGIN_DECLS
 // URL goes to the system as before.
 void ApolloProfileEditorOpenFromViewController(UIViewController *viewController);
 
+// Pushes another Reddit web page Apollo has no screen of its own for (its
+// notifications, say) onto `navigationController`, signed in as the active
+// account the same way and with the same fallback to the system. Only a
+// reddit.com page is taken: the view carries the account's session cookies.
+// Returns whether the page opened in Apollo.
+BOOL ApolloRedditWebPageOpenOnNavigationController(UINavigationController *_Nullable navigationController, NSURL *pageURL);
+
 #if APOLLO_SIM_BUILD
 // Simulator debug bridge ("profilejs <js>"): evaluate JS in the open editor's
 // web view and log the result.

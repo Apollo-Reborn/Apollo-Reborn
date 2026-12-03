@@ -16,6 +16,7 @@
 #if APOLLO_SIM_BUILD
 
 #import "ApolloAccountCredentials.h"
+#import "ApolloAccountSuspension.h"
 #import "ApolloAutoHideTabBar.h"
 #import "ApolloAsyncDisplayGuard.h"
 #import "ApolloTiledText.h"
@@ -36,6 +37,7 @@
 #import "ApolloGoogleSearch.h"
 #import "ApolloKagiSearch.h"
 #import "ApolloGoogleSearchTab.h"
+#import "ApolloHouston.h"
 #import "ApolloLinkPreviewFetcher.h"
 #import "ApolloProfileEditorWebViewController.h"
 #import "ApolloTranslation.h"
@@ -2676,10 +2678,67 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
         ApolloGatedSubredditSimSetNoSession([[contents substringFromIndex:13] hasPrefix:@"off"]);
         return YES;
     }
+    // "houston on|off" flips Use GraphQL without a trip through Settings (a
+    // thread loaded with it off has Reddit's own "load more" stubs, which
+    // Houston must leave alone once it's back on). "houston clear" empties
+    // Houston's store for the active account, as an app relaunch does: the
+    // "load more" keys of a thread on screen are gone, so its next "load
+    // more" is declined and has to take the usual route with its form intact.
+    // "houston decline <n>" has Houston decline the next n requests it takes
+    // (default 1), as when the GraphQL API can't answer them.
+    if ([contents hasPrefix:@"houston "]) {
+        NSString *payload = [[contents substringFromIndex:8]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([payload isEqualToString:@"clear"]) {
+            Class houston = objc_getClass("Houston");
+            NSString *account = [ApolloActiveWebSessionUsername() lowercaseString];
+            SEL clear = NSSelectorFromString(@"clearStoreForAccount:");
+            BOOL cleared = account.length && [houston respondsToSelector:clear];
+            if (cleared) ((void (*)(id, SEL, NSString *))objc_msgSend)(houston, clear, account);
+            ApolloLog(@"[SimDebugTap] houston clear -> %@", cleared ? @"store emptied for the active account" : @"nothing to clear");
+        } else if ([payload hasPrefix:@"decline"]) {
+            NSString *argument = [[payload substringFromIndex:7]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            NSInteger count = argument.length > 0 ? argument.integerValue : 1;
+            ApolloHoustonSimDeclineNext(count);
+            ApolloLog(@"[SimDebugTap] houston decline -> the next %ld request(s) Houston takes", (long)MAX(0, count));
+        } else {
+            ApolloHoustonSetEnabled([payload isEqualToString:@"on"]);
+            ApolloLog(@"[SimDebugTap] houston -> %@", ApolloHoustonStatusHeadline());
+        }
+        return YES;
+    }
     // "routehealth" logs the API-Key-Free route health; "routehealth reset" clears it.
     if ([contents hasPrefix:@"routehealth"]) {
         if ([contents containsString:@"reset"]) ApolloWebJSONRouteHealthReset();
         ApolloLog(@"[SimDebugTap] route health:\n%@", ApolloWebJSONRouteHealthDescription([NSDate timeIntervalSinceReferenceDate]));
+        return YES;
+    }
+    // "suspension <days>|noend|off": Reddit's answer about the ACTIVE account,
+    // for testing without a suspended one: suspended with that long left
+    // (fractions work: 0.2 is under five hours), suspended with no end date, or
+    // not suspended. It goes through the call Reddit's own answers do
+    // (ApolloAccountSuspensionNoteUserData), so the red banner follows. The
+    // account's next real answer from Reddit replaces it.
+    if ([contents hasPrefix:@"suspension "]) {
+        NSString *argument = [[contents substringFromIndex:11]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *username = ApolloActiveAccountUsername();
+        if (username.length == 0) {
+            ApolloLog(@"[SimDebugTap] suspension: no active account");
+            return YES;
+        }
+        NSMutableDictionary *user = [@{ @"name": username } mutableCopy];
+        if ([argument isEqualToString:@"off"]) {
+            user[@"is_suspended"] = @NO;
+        } else {
+            user[@"is_suspended"] = @YES;
+            if (argument.doubleValue > 0) {
+                user[@"suspension_expiration_utc"] = @(floor([[NSDate date] timeIntervalSince1970] + argument.doubleValue * 86400.0));
+            }
+        }
+        BOOL changed = ApolloAccountSuspensionNoteUserData(username, user);
+        ApolloLog(@"[SimDebugTap] suspension %@ for u/%@ -> %@", argument, username, changed ? @"changed" : @"no change");
         return YES;
     }
     // "ratelimit <seconds>" holds the active account as a refused request does

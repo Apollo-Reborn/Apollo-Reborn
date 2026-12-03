@@ -79,6 +79,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloDevvitPosts.xm \
     $(SRC_DIR)/ApolloWhatsNew.xm \
     $(SRC_DIR)/ApolloWhatsNewHalloween.m \
+    $(SRC_DIR)/ApolloWhatsNewSnow.m \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloCommon.m \
@@ -125,6 +126,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloBackupActionsCell.m \
     $(SRC_DIR)/settings/ApolloThanksToViewController.m \
     $(SRC_DIR)/settings/ApolloBuyUsACoffeeViewController.m \
+    $(SRC_DIR)/settings/ApolloRedditTrackingViewController.m \
     $(SRC_DIR)/settings/ApolloWallpaperViewerViewController.m \
     $(SRC_DIR)/settings/ApolloWallpapersViewController.m \
     $(SRC_DIR)/settings/ApolloReportViewController.m \
@@ -236,6 +238,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloSettingsGeneralTable.xm \
     $(SRC_DIR)/settings/ApolloSettingsNativeInjections.xm \
     $(SRC_DIR)/ApolloPerPostCommentSort.xm \
+    $(SRC_DIR)/ApolloStickiedMarkRead.xm \
     $(SRC_DIR)/ApolloURLOpenCommentSort.xm \
     $(SRC_DIR)/ApolloLiquidGlass.xm \
     $(SRC_DIR)/ApolloFrameRate.m \
@@ -420,6 +423,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWebJSON.m \
     $(SRC_DIR)/ApolloRedditTokenMint.m \
     $(SRC_DIR)/ApolloReduceRateLimiting.m \
+    $(SRC_DIR)/ApolloAccountSuspension.m \
+    $(SRC_DIR)/ApolloSuspensionBanner.m \
     $(SRC_DIR)/ApolloWebJSONWriteRepair.m \
     $(SRC_DIR)/ApolloWebJSONFriends.m \
     $(SRC_DIR)/ApolloWebJSONRoutes.m \
@@ -437,6 +442,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloSimDebugTap.xm \
     $(SRC_DIR)/ApolloManualSignInViewController.m \
     $(SRC_DIR)/ApolloAccountCredentials.m \
+    $(SRC_DIR)/ApolloRedditTracking.m \
     $(SRC_DIR)/ApolloAccountSubscriptions.m \
     $(SRC_DIR)/ApolloPerAccountFavorites.m \
     $(SRC_DIR)/ApolloFavoritesSorting.m \
@@ -463,6 +469,9 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
     $(SRC_DIR)/settings/SavedCategoriesViewController.m \
     $(SRC_DIR)/TagFiltersViewController.m \
+    $(SRC_DIR)/ApolloTagFilterStore.m \
+    $(SRC_DIR)/ApolloFilterAddPrompt.m \
+    $(SRC_DIR)/ApolloFilterText.m \
     $(SRC_DIR)/ApolloPostFilterStore.m \
     $(SRC_DIR)/ApolloPostFilters.xm \
     $(SRC_DIR)/ApolloFiltersBlocksInject.xm \

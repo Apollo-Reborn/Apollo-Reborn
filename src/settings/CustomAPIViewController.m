@@ -29,6 +29,7 @@
 #import "settings/ApolloAISettingsViewController.h"
 #import "ApolloWebSessionStore.h"
 #import "ApolloReduceRateLimiting.h"
+#import "ApolloSuspensionBanner.h"
 #import "ApolloWebJSONRouteUpdates.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "ApolloKagiSearch.h"         // Kagi Session Link (Search tab's Kagi mode)
@@ -77,6 +78,7 @@
 #import "settings/ApolloReportViewController.h"
 #import "crash/ApolloCrashManager.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
@@ -1923,6 +1925,27 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ webJSON, webSessionLogin, reduceRateLimiting, routeStatus, modernChat, modernModmail ]];
 }
 
+// Reddit's red bar for a suspended account, as Apollo's banner
+// (ApolloSuspensionBanner.h). App-wide and shown whatever way the account
+// signs in, so it has a section of its own rather than a place among the
+// API-Key-Free rows. The same detail-carrying switch cell as this screen's
+// other switches.
+- (ApolloSettingsSection *)buildAPIKeysSuspensionSection {
+    __weak typeof(self) weakSelf = self;
+    ApolloSettingsRow *banner =
+        [ApolloSettingsRow customRowWithID:@"api.suspensionBanner"
+                                      cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
+            return [weakSelf switchCellWithIdentifier:@"Cell_API_SuspensionBanner"
+                                                label:@"Suspension Banner"
+                                               detail:@"Shows a red banner when Reddit has suspended your account. Tap its ••• for fewer reminders."
+                                                   on:sSuspensionBannerEnabled
+                                               action:@selector(suspensionBannerSwitchToggled:)]
+                ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        }
+                                  onSelect:nil];
+    return [ApolloSettingsSection sectionWithTitle:@"Suspended Accounts" footer:nil rows:@[ banner ]];
+}
+
 - (ApolloSettingsSection *)buildAPIKeysExtrasSection {
     __weak typeof(self) weakSelf = self;
 
@@ -3700,7 +3723,20 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     crashReports.iconSystemName = @"bandage";
     crashReports.iconTileColor = [UIColor systemOrangeColor];
 
-    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil rows:@[ heartbeat, updateChecks, crashReports ]];
+    // What Apollo sends Reddit that is the same for every account on this
+    // install (src/ApolloRedditTracking.h).
+    ApolloSettingsRow *redditTracking =
+        [ApolloSettingsRow disclosureRowWithID:@"privacy.redditTracking"
+                                         title:@"Reddit Tracking"
+                                        detail:nil
+                                          push:^UIViewController * {
+            return [[ApolloRedditTrackingViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    redditTracking.iconSystemName = @"eye.slash";
+    redditTracking.iconTileColor = [UIColor systemIndigoColor];
+
+    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil
+                                              rows:@[ heartbeat, updateChecks, crashReports, redditTracking ]];
 }
 
 // An opt-in integration belongs near Setup, with its own explanation rather
@@ -5082,6 +5118,12 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     ApolloReduceRateLimitingSetEnabled(sender.isOn);
 }
 
+- (void)suspensionBannerSwitchToggled:(UISwitch *)sender {
+    sSuspensionBannerEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeySuspensionBannerEnabled];
+    ApolloSuspensionBannerSettingDidChange();
+}
+
 // Modern Chat / Modmail are a plain app-wide choice for every account.
 - (void)modernRedditChatSwitchToggled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyUseModernRedditChat];
@@ -5663,6 +5705,7 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     return @[ [self buildAPIKeysDefaultSection],
               [self buildAPIKeysKagiSection],
               [self buildAPIKeysSignInSection],
+              [self buildAPIKeysSuspensionSection],
               [self buildAPIKeysExperimentalSection],
               [self buildAPIKeysExtrasSection] ];
 }

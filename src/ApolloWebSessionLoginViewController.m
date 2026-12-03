@@ -472,13 +472,58 @@ static void ApolloWebSessionHarvestFromCookieStore(WKHTTPCookieStore *cookieStor
     }];
 }
 
-// Deletes every .reddit.com cookie from the data store so the next login starts
-// clean (the persistent store survives app uninstall in the simulator).
+// Removes what Reddit's pages stored outside their cookies: local storage,
+// IndexedDB, WebSQL, service workers and the Cache API. Clearing the cookies
+// alone left all of it for the next account's sign-in page to read.
+// www.reddit.com's local storage holds the last account's `loggedInUserId`,
+// `login-time` and a chat token, for one.
+//
+// The set is spelled out rather than taken from +allWebsiteDataTypes: on iOS
+// 27, asking a store that holds a signed-in Reddit session for every type
+// never called back (the whole clear then sat out its timeout), and these are
+// the stores a page's own script can read an identifier back from. Not in it:
+//   - cookies: the caller deletes them one by one, and if this ever finishes
+//     after the caller's timeout it must not take the new sign-in's cookies;
+//   - the HTTP caches, which a script can't read back.
+// Other sites' data (a Google or Apple sign-in page's, the bug-report form's)
+// stays.
+static void ApolloWebSessionRemoveRedditSiteData(WKWebsiteDataStore *dataStore, void (^completion)(NSUInteger sites)) {
+    NSSet<NSString *> *types = [NSSet setWithObjects:WKWebsiteDataTypeLocalStorage,
+                                WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeWebSQLDatabases,
+                                WKWebsiteDataTypeServiceWorkerRegistrations, WKWebsiteDataTypeFetchCache, nil];
+    CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+    [dataStore fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
+        // displayName is the site's registrable domain.
+        NSSet<NSString *> *redditSites = [NSSet setWithObjects:@"reddit.com", @"redditstatic.com",
+                                          @"redditmedia.com", @"redd.it", nil];
+        NSMutableArray<WKWebsiteDataRecord *> *redditRecords = [NSMutableArray array];
+        for (WKWebsiteDataRecord *record in records) {
+            if ([redditSites containsObject:record.displayName.lowercaseString]) [redditRecords addObject:record];
+        }
+        if (redditRecords.count == 0) {
+            ApolloLog(@"[WebJSON] No Reddit site data among %lu stored site(s) (%.1fs)",
+                      (unsigned long)records.count, CFAbsoluteTimeGetCurrent() - started);
+            completion(0);
+            return;
+        }
+        [dataStore removeDataOfTypes:types forDataRecords:redditRecords completionHandler:^{
+            ApolloLog(@"[WebJSON] Removed site data for %lu of %lu stored site(s) in %.1fs",
+                      (unsigned long)redditRecords.count, (unsigned long)records.count,
+                      CFAbsoluteTimeGetCurrent() - started);
+            completion(redditRecords.count);
+        }];
+    }];
+}
+
+// Deletes every .reddit.com cookie from the data store, and the rest of
+// Reddit's site data, so the next login starts clean (the persistent store
+// survives app uninstall in the simulator).
 - (void)_clearRedditCookiesWithCompletion:(void (^)(void))completion {
-    WKHTTPCookieStore *store = self.webView.configuration.websiteDataStore.httpCookieStore;
+    WKWebsiteDataStore *dataStore = self.webView.configuration.websiteDataStore;
+    WKHTTPCookieStore *store = dataStore.httpCookieStore;
     // WebKit occasionally drops a cookie-deletion completion when a previous
     // login controller was dismissed during the same operation. Never make the
-    // next attempt wait forever: complete once either every deletion returns or
+    // next attempt wait forever: complete once either both steps return or
     // a short safety timeout expires. The subsequent /login load is authoritative
     // and will still show whether a stale cookie survived.
     __block BOOL finished = NO;
@@ -493,13 +538,29 @@ static void ApolloWebSessionHarvestFromCookieStore(WKHTTPCookieStore *cookieStor
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         finishOnce(@"timed out after 4s; continuing to the login page");
     });
+    // The cookies and the site data are cleared side by side, not one after the
+    // other: a dropped cookie completion (above) must not also keep the site
+    // data from being removed. Both report on the main thread, so the two
+    // outcomes need no extra synchronization.
+    __block NSString *cookieOutcome = nil;
+    __block NSString *siteDataOutcome = nil;
+    void (^stepFinished)(void) = ^{
+        if (cookieOutcome && siteDataOutcome) {
+            finishOnce([NSString stringWithFormat:@"%@; %@", cookieOutcome, siteDataOutcome]);
+        }
+    };
+    ApolloWebSessionRemoveRedditSiteData(dataStore, ^(NSUInteger sites) {
+        siteDataOutcome = [NSString stringWithFormat:@"removed site data for %lu Reddit site(s)", (unsigned long)sites];
+        stepFinished();
+    });
     [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
         NSMutableArray<NSHTTPCookie *> *redditCookies = [NSMutableArray array];
         for (NSHTTPCookie *c in cookies) {
             if ([c.domain.lowercaseString hasSuffix:@"reddit.com"]) [redditCookies addObject:c];
         }
         if (redditCookies.count == 0) {
-            finishOnce(@"completed (no Reddit cookies present)");
+            cookieOutcome = @"completed (no Reddit cookies present)";
+            stepFinished();
             return;
         }
         // WKHTTPCookieStore completion handlers run serially on the main thread,
@@ -507,7 +568,10 @@ static void ApolloWebSessionHarvestFromCookieStore(WKHTTPCookieStore *cookieStor
         __block NSUInteger remaining = redditCookies.count;
         for (NSHTTPCookie *c in redditCookies) {
             [store deleteCookie:c completionHandler:^{
-                if (--remaining == 0) finishOnce(@"completed");
+                if (--remaining == 0) {
+                    cookieOutcome = @"completed";
+                    stepFinished();
+                }
             }];
         }
     }];

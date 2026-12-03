@@ -74,8 +74,10 @@
 #import "ApolloWebJSONRouteUpdates.h"
 #import "ApolloState.h"
 #import "ApolloCommon.h"
+#import "ApolloRedditTracking.h"
 #import "ApolloUserProfileCache.h"
 #import "ApolloWebSessionStore.h"
+#import "ApolloAccountSuspension.h"
 #import "ApolloReduceRateLimiting.h"
 #import "ApolloAllPlusNSFW.h"
 #import "ApolloSubscriptionRefreshGuard.h"
@@ -1219,7 +1221,13 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
     completion:(void (^)(NSHTTPURLResponse *, id, NSError *))completion {
     NSUInteger routesTried = sApolloWebJSONRoutesTriedForSend;
     sApolloWebJSONRoutesTriedForSend = 0;
-    if (!completion) return %orig;
+    // Reddit Tracking: the logged-out token request (the one caller that sends a
+    // device_id, -retrieveAccessTokenForApplicationOnlyWithCompletion:, reaches
+    // this through -postPath:parameters:completion:) leaves this phone's vendor
+    // ID out unless Send Device ID is on. Every other request's parameters come
+    // back untouched (ApolloRedditTracking.h).
+    parameters = ApolloRedditTrackingTokenParameters(parameters);
+    if (!completion) return %orig(method, path, parameters, completion);
     // OAuth-only moderator endpoints (removal reasons, modactions) go to
     // oauth.reddit.com with the account's web bearer (ApolloWebJSONRewriteRequest),
     // but the transport can only use a bearer that's already on hand. The first
@@ -1266,6 +1274,9 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
     parameters = ApolloWebJSONParametersForAccountRead(username, requestMethod, requestPath, parameters);
     RDKClient *client = self;
     id sentParameters = parameters;
+    // The account this client reads for, API-key or API-Key-Free, for the
+    // suspension check on its own account object below.
+    NSString *ownUsername = username ?: ApolloWebJSONClientUsername(self);
     // Every account's subscriptions walk (#1635), not only API-Key-Free ones.
     NSString *walkUsername = ApolloSubscriptionWalkUsername(self, username, requestMethod, requestPath);
     void (^wrapped)(NSHTTPURLResponse *, id, NSError *) = ^(NSHTTPURLResponse *response, id object, NSError *error) {
@@ -1336,6 +1347,10 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
             });
             return;
         }
+        // Reddit's description of the account itself (api/v1/me, its own
+        // about.json) says whether it's suspended (ApolloAccountSuspension.h).
+        // Any other read is turned away on its path, before its body is looked at.
+        if (!error && response.statusCode == 200) ApolloAccountSuspensionNoteResponse(ownUsername, requestMethod, requestPath, object);
         id guarded = ApolloWebJSONGuardListingTaskResponse(requestMethod, requestPath, response, object, &error);
         // Only a malformed (non-dictionary) body is a reason to check the
         // session; a refused one (a 429's error JSON) is just a failed load.

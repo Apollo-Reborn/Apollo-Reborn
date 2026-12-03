@@ -97,7 +97,12 @@ static NSString *ApolloHoustonDeclineLabel(NSString *code) {
         declined += declines[code].integerValue;
         [parts addObject:[NSString stringWithFormat:@"%@ %@", declines[code], ApolloHoustonDeclineLabel(code)]];
     }
-    if (declined > 0) {
+    NSInteger noRoute = [endpoint[@"noRoute"] integerValue];
+    if (declined > 0 && noRoute >= declined) {
+        // "Load more" rows GraphQL made: Reddit's usual routes don't know them.
+        [lines addObject:[NSString stringWithFormat:@"%ld not answered: %@", (long)declined, [parts componentsJoinedByString:@", "]]];
+        [lines addObject:@"These have no usual route. The row stays until the thread is refreshed"];
+    } else if (declined > 0) {
         [lines addObject:[NSString stringWithFormat:@"%ld took the usual route: %@", (long)declined, [parts componentsJoinedByString:@", "]]];
         NSInteger failed = [endpoint[@"fallbackFailed"] integerValue];
         [lines addObject:failed
@@ -132,7 +137,7 @@ static NSString *ApolloHoustonDeclineLabel(NSString *code) {
     enabled.enabled = ^BOOL { return ApolloHoustonAvailable(); };
     [sections addObject:
         [ApolloSettingsSection sectionWithTitle:nil
-                                         footer:@"Answers some of Apollo's requests from Reddit's GraphQL API, the one Reddit's own apps use, instead of the reddit.com addresses on the Routes screen. For now that's looking up posts and subreddits by ID. Anything it can't answer, or that fails, takes the usual route. Takes effect from the next request."
+                                         footer:@"Answers some of Apollo's requests from Reddit's GraphQL API, the one Reddit's own apps use, instead of the reddit.com addresses on the Routes screen. For now that's a subreddit's posts and details, a post's comments and \"more replies\", and looking up posts and subreddits by ID. Anything it can't answer, or that fails, takes the usual route. Takes effect from the next request."
                                            rows:@[ enabled ]]];
 
     ApolloSettingsRow *state = [self infoRowWithID:@"graphql.state" title:@"Status" detail:[self stateDetail]];

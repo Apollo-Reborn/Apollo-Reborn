@@ -48,6 +48,19 @@ static NSString *const UDKeyGroupUnlockFlagsStamp = @"ApolloRebornGroupUnlockFla
 // KSCrash handlers install once per process, so flipping this takes effect on
 // the next launch (the settings row says so).
 static NSString *const UDKeyCrashCaptureEnabled = @"CrashCaptureEnabled";
+// Reddit Tracking (src/ApolloRedditTracking.h, Settings > Apollo Reborn >
+// Privacy > Reddit Tracking). Both default OFF, which is the private choice.
+// ON sends this phone's vendor ID as `device_id` when Apollo asks Reddit for a
+// logged-out token (what Apollo always did); OFF sends Reddit's documented
+// opt-out value instead.
+static NSString *const UDKeySendRedditDeviceID = @"SendRedditDeviceID";
+// ON lets Reddit requests that sign in as an account keep using the app-wide
+// cookie jar (the old behaviour); OFF keeps Reddit's visitor cookies off them.
+static NSString *const UDKeyKeepRedditCookies = @"KeepRedditCookies";
+// The Safari user agent the screen's User Agent row wrote into UDKeyUserAgent
+// (NSString), kept so launch can rewrite it for a new iOS version. Absent when
+// Safari isn't the choice; ignored once UDKeyUserAgent holds anything else.
+static NSString *const UDKeyUserAgentSafariPreset = @"UserAgentSafariPreset";
 // Report IDs (NSArray<NSNumber>) the relaunch prompt has already been shown
 // for. A "Not Now" must never re-nag on every launch of a persistently
 // crashing build; the pending report stays reachable under Settings instead.
@@ -474,6 +487,13 @@ static NSString *const UDKeyPerPostCommentSortMapping = @"PerPostCommentSortMapp
 // off, and launch/restore normalize a stale both-on to per-post. This toggle key is
 // the ONLY native default the feature ever writes. See ApolloPerPostCommentSort.xm.
 static NSString *const UDKeyApolloRememberSubredditCommentsSort = @"RememberRedditCommentsSort";
+// "Mark Stickied Posts Read" in General > Mark Read / Hiding Posts (issue #1790).
+// Apollo's own Mark Read on Scroll skips stickied posts on purpose; ON lets it mark
+// them read too. Default NO keeps Apollo's behaviour. See ApolloStickiedMarkRead.xm.
+static NSString *const UDKeyMarkStickiedPostsReadOnScroll = @"MarkStickiedPostsReadOnScroll";
+// APOLLO'S OWN key (not ours) for the native "Mark Read on Scroll" toggle. Read
+// only: the Mark Stickied Posts Read row greys out while it is off.
+static NSString *const UDKeyApolloMarkReadOnScroll = @"MarkReadOnScroll";
 // Navigation actions collapse and between-buttons title centering are opt-in (default off).
 static NSString *const UDKeyCollapseNavigationActions = @"CollapseNavigationActions";
 // Show the return button (and the navigation-bar tap) after a status bar tap
@@ -652,15 +672,22 @@ static NSString *const UDKeyNSFWBlurOverride = @"NSFWBlurOverride";
 // Post filters (Reborn) — device-wide content filters layered onto Apollo's
 // native Filters & Blocks screen. Independent of Apollo's account-synced filter
 // prefs (filteredSubreddits / blockedUsers) and of the Tag Filters feature above.
+// Read and written only through ApolloPostFilterStore, which keeps entries the
+// way the user typed them and hands the feed a lowercased copy to match against.
 // Per-subreddit rules: dictionary keyed by lowercased subreddit name. Each value
 // is a dictionary with optional keys:
-//   "keywords" -> NSArray<NSString *>  (lowercased; hide posts whose title/link contains any)
-//   "flairs"   -> NSArray<NSString *>  (lowercased; hide posts whose flair label equals any)
+//   "name"     -> NSString             (the subreddit as typed, when it has capitals)
+//   "keywords" -> NSArray<NSString *>  (hide posts whose title/link contains any)
+//   "flairs"   -> NSArray<NSString *>  (hide posts whose flair label equals any)
 static NSString *const UDKeyPostFilterSubreddits = @"PostFilterSubreddits";
-// Subreddit-name substrings: NSArray<NSString *> (lowercased). Hide any subreddit
-// whose name CONTAINS one of these substrings — both posts in feeds and the
-// subreddit's own search suggestions (e.g. "circlejerk" hides r/carscirclejerk).
+// Subreddit-name words: NSArray<NSString *>. Hide any subreddit whose name
+// CONTAINS one of these — both posts in feeds and the subreddit's own search
+// suggestions (e.g. "circlejerk" hides r/carscirclejerk).
 static NSString *const UDKeyPostFilterNameSubstrings = @"PostFilterNameSubstrings";
+// Filters & Blocks: show Apollo's own three lists (keywords, filtered
+// subreddits, blocked users) A-Z instead of in Apollo's order. Display only;
+// nothing is reordered in storage. Default YES. Our own lists are always A-Z.
+static NSString *const UDKeyFilterListsSortAlphabetically = @"FilterListsSortAlphabetically";
 
 // Web JSON spike (see ApolloWebJSON.m). Master switch for re-pointing
 // whitelisted listing reads at cookie-authenticated www.reddit.com JSON.
@@ -677,6 +704,19 @@ static NSString *const UDKeyReduceRateLimiting = @"ReduceRateLimiting";
 // API-key-free sign-in, or at the first rate limit for accounts that signed in
 // before the prompt existed), so it never asks twice. Not user-facing.
 static NSString *const UDKeyReduceRateLimitingOffered = @"ReduceRateLimitingOffered";
+// Accounts Reddit reports as suspended (ApolloAccountSuspension.m): lowercased
+// username -> epoch seconds the suspension ends, 0 for no end date. Written
+// from Reddit's own answers, kept so the red banner can say why before the
+// first one arrives. Not user-facing.
+static NSString *const UDKeyAccountSuspensions = @"AccountSuspensions";
+// What is remembered about each suspended account's red banner
+// (ApolloAccountSuspension.m): lowercased username -> when it last went up and
+// what was chosen from its menu (Remind Me in a Week, Don't Remind Me Again).
+// Kept so a fresh launch doesn't show the same banner again. Not user-facing.
+static NSString *const UDKeyAccountSuspensionReminders = @"AccountSuspensionReminders";
+// Suspension Banner (Accounts & API Keys): the red banner that says Reddit has
+// suspended the account in use (ApolloSuspensionBanner.m). Default YES.
+static NSString *const UDKeySuspensionBannerEnabled = @"SuspensionBannerEnabled";
 // Use Route Updates (ApolloWebJSONRouteUpdates.m). While API-Key-Free Mode is
 // on, fetch keyless-routes.json from the repository so maintainers can change
 // which reddit.com routes blocked API-key-free reads take without a release.
