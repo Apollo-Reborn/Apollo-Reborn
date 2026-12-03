@@ -3738,10 +3738,11 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
             return;
         }
 
-        // Houston trial (ApolloHouston.h): an API-Key-Free account's
-        // /api/info lookup goes out unchanged, for ApolloHoustonProtocol,
-        // which answers it from the GraphQL API or sends it again through the
-        // rewrite below. nil when Houston isn't built in or doesn't take it.
+        // Houston trial (ApolloHouston.h): an API-Key-Free account's read
+        // that Houston has an endpoint for goes out without the rewrite, for
+        // ApolloHoustonProtocol, which answers it from the GraphQL API or
+        // sends it again through the rewrite below. nil when Houston isn't
+        // built in or doesn't take it. (It also notes writes: see the header.)
         NSURLRequest *houstonRequest = ApolloHoustonClaimRequest(request);
         if (houstonRequest) {
             [self setValue:houstonRequest forKey:@"_originalRequest"];
