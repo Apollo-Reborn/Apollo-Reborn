@@ -69,6 +69,20 @@
 // GraphQL API, which is counted apart from the cookie Reddit is refusing, so
 // they keep loading through a limit. If Houston declines one of that list's
 // pages, the list waits like the others.
+//
+// Content warning (a "gated" subreddit, see ApolloGatedSubreddit.h): Reddit
+// answers every read of some communities (r/Drugs) with HTTP 403 and a warning
+// until the account has accepted it once. RedditKit has no error for that
+// reason, so the feed was a failed load like any other, and pulling down
+// failed again for as long as the account hadn't accepted the warning
+// somewhere else. A subreddit's first page that fails this way opens Reddit's
+// warning right away, once per screen; after "Not Now" the list says why it's
+// empty, with a button that opens the warning again. "Continue" there sends
+// what Reddit's own warning page sends, with the web session of the account
+// that asked, and reloads the list; an account with no web session stored is
+// sent to Reddit to accept it there, and one whose web session has expired
+// gets a new one first (silently when the web view is still signed in, with
+// the sign-in sheet otherwise). Nothing is sent before that tap.
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -77,10 +91,13 @@
 #import "ApolloThemeRuntime.h"
 #import "ApolloWebJSON.h"
 #import "ApolloWebSessionStore.h"
+#import "ApolloWebSessionLoginViewController.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloHouston.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloClasses.h"
+#import "ApolloGatedSubreddit.h"
+#import "ApolloState.h"
 
 extern "C" void ApolloSwiftAssignOptionalString(void *storage, const char *utf8Value);
 extern "C" void ApolloSwiftAssignString(void *storage, const char *utf8Value);
@@ -136,6 +153,19 @@ typedef struct {
 // The first page failed while Reddit was rate-limiting `account`; the list
 // reloads itself once that account's limit resets (see the header).
 @property (nonatomic) BOOL waitingForRateLimit;
+// The account that sent this first page, of either kind, lowercased.
+@property (nonatomic, copy) NSString *requestUsername;
+// The first page failed because Reddit holds `gateSubreddit` behind a warning
+// this account hasn't accepted: the warning's text. nil for any other outcome.
+@property (nonatomic, copy) NSString *gateWarning;
+@property (nonatomic, copy) NSString *gateSubreddit;
+// The warning came back right after this account accepted it from here.
+@property (nonatomic) BOOL gateStillShown;
+// "Continue" is being carried out (the form is on its way, or the account is
+// signing in again first); the list shows its spinner meanwhile.
+@property (nonatomic) BOOL gateAccepting;
+// It ended without the form being taken: what to say in place of the usual line.
+@property (nonatomic, copy) NSString *gateFailure;
 @property (nonatomic, weak) id adapter;
 @property (nonatomic, weak) id controller;
 @property (nonatomic) SEL refreshSelector;
@@ -172,6 +202,81 @@ static void ApolloListRecordOutcome(ApolloListLoadState *state, ApolloListOutcom
     if (!state) return;
     state.outcome = outcome;
     state.waitingForRateLimit = outcome == ApolloListOutcomeFailed && listEmpty && ApolloListStateHold(state) > 0;
+}
+
+// Records whether the first page whose outcome was just recorded on `state`
+// failed on Reddit's warning for one subreddit. `warning` is the text from the
+// failure (nil for any other failure), `subreddit` the one subreddit the page
+// was for (nil for Home, a "+" list, a profile). `acceptedSubreddit` is the
+// subreddit this account accepted the warning for from this list just before
+// the page was asked for, if it did: the same warning again means Reddit
+// didn't take it. A gated page doesn't wait on a rate limit: only accepting
+// the warning changes its answer.
+static void ApolloListRecordGate(ApolloListLoadState *state, NSString *warning, NSString *subreddit, NSString *acceptedSubreddit) {
+    if (!state) return;
+    BOOL gated = state.outcome == ApolloListOutcomeFailed && state.kind == ApolloListKindPosts && warning.length > 0 && subreddit.length > 0;
+    state.gateWarning = gated ? warning : nil;
+    state.gateSubreddit = gated ? subreddit : nil;
+    state.gateStillShown = gated && acceptedSubreddit.length > 0 && [acceptedSubreddit caseInsensitiveCompare:subreddit] == NSOrderedSame;
+    state.gateAccepting = NO;
+    state.gateFailure = nil;
+    if (gated) state.waitingForRateLimit = NO;
+}
+
+// The line a gated list shows above its button, once the warning is closed.
+static NSString *ApolloListGateText(ApolloListLoadState *state) {
+    if (state.gateFailure.length > 0) return state.gateFailure;
+    if (state.gateStillShown) return @"Reddit still shows this subreddit's content warning.";
+    return @"Reddit has flagged this subreddit with a content warning.";
+}
+
+// Which account's warning for which subreddit a gated first page is ("a/drugs"),
+// for opening the warning on its own once per screen.
+static NSString *ApolloListGateShownKey(ApolloListLoadState *state) {
+    if (state.gateWarning.length == 0 || state.gateSubreddit.length == 0) return nil;
+    return [NSString stringWithFormat:@"%@/%@", state.requestUsername ?: @"-", state.gateSubreddit.lowercaseString];
+}
+
+// Whether the warning opens by itself when this first page lands, rather than
+// waiting on "View Warning". It does once per screen, account and subreddit
+// (`shownKey` is the last one this screen opened): "Not Now" keeps it closed
+// through pulls to refresh, and so does a reload right after "Continue" that
+// Reddit answers with the same warning, or a failed attempt to send it. The
+// button stays for all of those.
+static BOOL ApolloListGateOpensOnItsOwn(ApolloListLoadState *state, NSString *shownKey) {
+    NSString *key = ApolloListGateShownKey(state);
+    if (!key || state.gateStillShown || state.gateAccepting || state.gateFailure.length > 0) return NO;
+    return ![key isEqualToString:shownKey];
+}
+
+// How sending the warning's "Continue" ended (ApolloGatedSendAccept).
+typedef NS_ENUM(NSInteger, ApolloListGateAcceptOutcome) {
+    ApolloListGateAcceptFailed = 0, // Reddit couldn't be reached, or refused the form
+    ApolloListGateAcceptSent,       // Reddit took the form, or its page had none left to send
+    ApolloListGateAcceptSignIn,     // Reddit sent the account's web session to its sign-in page
+};
+
+typedef NS_ENUM(NSInteger, ApolloListGateAcceptStep) {
+    ApolloListGateStepSayFailed = 0,  // the list says Reddit couldn't be reached
+    ApolloListGateStepReload,         // the list reloads, to find out what Reddit answers now
+    ApolloListGateStepRefreshSession, // get the account a new web session, then send the form again
+    ApolloListGateStepPointAtReddit,  // it can't be accepted from here: the list and the warning say where
+};
+
+// What follows an attempt to accept. A web session Reddit asks to sign in has
+// expired or been signed out, and a reload with it would only bring the same
+// warning back, so it is replaced and the form goes out once more
+// (`sessionRefreshed` says that has happened for this "Continue"). A session
+// that was just replaced and is still sent to the sign-in page isn't going to
+// be served that page at all, and asking for another sign-in would go round
+// in a circle.
+static ApolloListGateAcceptStep ApolloListGateStepAfterAccept(ApolloListGateAcceptOutcome outcome, BOOL sessionRefreshed) {
+    switch (outcome) {
+        case ApolloListGateAcceptSent: return ApolloListGateStepReload;
+        case ApolloListGateAcceptSignIn: return sessionRefreshed ? ApolloListGateStepPointAtReddit : ApolloListGateStepRefreshSession;
+        case ApolloListGateAcceptFailed: break;
+    }
+    return ApolloListGateStepSayFailed;
 }
 
 typedef NS_ENUM(NSInteger, ApolloListRetryAction) {
@@ -274,6 +379,14 @@ static NSHashTable<UIViewController *> *sListControllers;
 static char kApolloListStateKey;
 static char kApolloListMessageKey;
 static char kApolloListHidSpinnerKey;
+// On the spinner: the gated list's line and button (a UIView).
+static char kApolloListGateViewKey;
+// On the controller: the subreddit this list just accepted Reddit's warning
+// for (NSString), until its next first page ends.
+static char kApolloListGateAcceptedKey;
+// On the controller: the last warning it opened on its own
+// (ApolloListGateShownKey).
+static char kApolloListGateShownKey;
 
 // State lives on the ListAdapter, so a screen with two lists (Friends) keeps
 // one per list.
@@ -283,6 +396,8 @@ static ApolloListLoadState *ApolloListStateFor(id adapter) {
 
 // Posts with no posts get Apollo's own label instead (see the header).
 static BOOL ApolloListStateShowsMessage(ApolloListLoadState *state) {
+    // While Reddit's warning is being accepted the spinner is the right thing.
+    if (state.gateAccepting) return NO;
     if (state.outcome == ApolloListOutcomeFailed) return YES;
     return state.outcome == ApolloListOutcomeEmpty && state.kind != ApolloListKindPosts;
 }
@@ -360,10 +475,18 @@ static NSString *ApolloListMessageText(ApolloListLoadState *state) {
     return [NSString stringWithFormat:@"No comments to show.\nu/\u2060%@ may keep their comments hidden.", state.username];
 }
 
+static void ApolloListRemoveGateView(UIView *spinner) {
+    UIView *gate = objc_getAssociatedObject(spinner, &kApolloListGateViewKey);
+    if (!gate) return;
+    [gate removeFromSuperview];
+    objc_setAssociatedObject(spinner, &kApolloListGateViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void ApolloListRemoveMessage(UIView *spinner) {
     UILabel *message = objc_getAssociatedObject(spinner, &kApolloListMessageKey);
     [message removeFromSuperview];
     objc_setAssociatedObject(spinner, &kApolloListMessageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloListRemoveGateView(spinner);
 }
 
 static void ApolloListRestoreSpinner(UIView *spinner) {
@@ -374,9 +497,101 @@ static void ApolloListRestoreSpinner(UIView *spinner) {
     [(UIActivityIndicatorView *)spinner startAnimating];
 }
 
+static BOOL ApolloListPresentGateWarning(id adapter);
+
+// Holds a gated list's line and button in the table. It takes touches for the
+// button and nothing else: the frame it is given is the spinner's, which can be
+// shorter than the two together (the button then hangs below it) and can lie
+// over the subreddit's header, whose own button has to stay tappable, and a
+// pull on the line has to reach the table.
+@interface ApolloListGateView : UIView
+@end
+
+@implementation ApolloListGateView
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    for (UIView *subview in self.subviews) {
+        if ([subview isKindOfClass:UIControl.class] && !subview.hidden && CGRectContainsPoint(subview.frame, point)) return YES;
+    }
+    return NO;
+}
+
+@end
+
+// A gated list: the line that says so and a button that shows Reddit's
+// warning, in the frame ListAdapter gave the spinner.
+static void ApolloListShowGate(UIView *spinner, ApolloListLoadState *state) {
+    UIView *host = spinner.superview;
+    UILabel *plain = objc_getAssociatedObject(spinner, &kApolloListMessageKey);
+    [plain removeFromSuperview];
+    objc_setAssociatedObject(spinner, &kApolloListMessageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    UIView *gate = objc_getAssociatedObject(spinner, &kApolloListGateViewKey);
+    UILabel *label = nil;
+    if (!gate) {
+        gate = [ApolloListGateView new];
+        label = [UILabel new];
+        label.tag = 1;
+        label.numberOfLines = 0;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.font = ApolloThemeRuntimeFont([UIFont systemFontOfSize:15.0]);
+        label.textColor = ApolloThemeSubredditListSecondaryTextColor() ?: UIColor.secondaryLabelColor;
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setTitle:@"View Warning" forState:UIControlStateNormal];
+        button.titleLabel.font = ApolloThemeRuntimeFont([UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold]);
+        // A title alone is an 18-point-high target. The insets make it 44
+        // (UIButtonConfiguration, their replacement, needs iOS 15).
+        button.contentEdgeInsets = UIEdgeInsetsMake(13.0, 24.0, 13.0, 24.0);
+        // The accent resolves against the table the button sits in (a
+        // dynamic provider color; see AGENTS.md).
+        button.tintColor = ApolloThemeAccentColor() ?: host.tintColor;
+        // The state is looked up at the tap: the list may have a newer one.
+        id adapter = state.adapter;
+        __weak id weakAdapter = adapter;
+        [button addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
+            ApolloListPresentGateWarning(weakAdapter);
+        }] forControlEvents:UIControlEventTouchUpInside];
+        // The line sits where the plain message does, centered in the frame,
+        // and the button hangs under it. Centering the two together would
+        // lift the line, and under a tall subreddit header on a short screen
+        // (the Duo's cover) the frame's upper part is the header's.
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [gate addSubview:label];
+        [gate addSubview:button];
+        [NSLayoutConstraint activateConstraints:@[
+            [label.centerXAnchor constraintEqualToAnchor:gate.centerXAnchor],
+            [label.centerYAnchor constraintEqualToAnchor:gate.centerYAnchor],
+            [label.widthAnchor constraintLessThanOrEqualToAnchor:gate.widthAnchor],
+            [button.centerXAnchor constraintEqualToAnchor:gate.centerXAnchor],
+            // The title sits 6 points under the line; the button's top inset
+            // reaches up over the gap.
+            [button.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:-7.0],
+        ]];
+        objc_setAssociatedObject(spinner, &kApolloListGateViewKey, gate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        label = [gate viewWithTag:1];
+    }
+    label.text = ApolloListGateText(state);
+    gate.frame = spinner.frame;
+    gate.autoresizingMask = spinner.autoresizingMask;
+    if (gate.superview != host) [host insertSubview:gate aboveSubview:spinner];
+
+    if (!spinner.hidden) {
+        objc_setAssociatedObject(spinner, &kApolloListHidSpinnerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        spinner.hidden = YES;
+    }
+    [(UIActivityIndicatorView *)spinner stopAnimating];
+}
+
 static void ApolloListShowMessage(UIView *spinner, ApolloListLoadState *state) {
     UIView *host = spinner.superview;
     if (!host) return;
+    if (state.gateWarning.length > 0) {
+        ApolloListShowGate(spinner, state);
+        return;
+    }
+    ApolloListRemoveGateView(spinner);
     UILabel *message = objc_getAssociatedObject(spinner, &kApolloListMessageKey);
     if (!message) {
         // Apollo's EmptyStateLabel ("No submitted posts"): 15pt regular, its
@@ -409,6 +624,342 @@ static void ApolloListApply(id adapter) {
         ApolloListShowMessage(spinner, state);
     } else {
         ApolloListRestoreSpinner(spinner);
+    }
+}
+
+#pragma mark - Reddit's content warning
+
+// Reddit answers the warning form with a redirect to the subreddit's own web
+// page. That page is of no use here (the list asks for the subreddit itself
+// next), so the redirect stops at its answer.
+@interface ApolloGatedNoRedirectDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation ApolloGatedNoRedirectDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+        willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+        completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(nil);
+}
+@end
+
+// `base` as one of the account's own web requests. The probe mark keeps the
+// transport hooks off a request that carries its own cookie; it never reaches
+// the wire.
+static NSMutableURLRequest *ApolloGatedSessionRequest(NSURLRequest *base, ApolloWebSessionEntry *session) {
+    NSMutableURLRequest *request = [base mutableCopy];
+    request.URL = ApolloWebJSONProbeURL(base.URL);
+    request.HTTPShouldHandleCookies = NO;
+    request.timeoutInterval = 20.0;
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    [request setValue:session.cookieHeader forHTTPHeaderField:@"Cookie"];
+    [request setValue:(sUserAgent.length > 0 ? sUserAgent : @"Apollo iOS") forHTTPHeaderField:@"User-Agent"];
+    return request;
+}
+
+// Sends what "continue" on Reddit's warning page for `subreddit` sends, as
+// `username`: the page first, for the form it carries, then that form
+// (ApolloGatedAcceptRequest). `completion` runs on main with how it ended.
+// Sent: Reddit answered the form with anything but an error, or its page had no
+// warning form to send (the account has accepted it since, from another list
+// or another device; nothing is posted then). Whether the subreddit is open to
+// the account now is for the list's reload to find out. SignIn: Reddit sent the
+// page request to its sign-in page (ApolloGatedResponseAsksForSignIn), so the
+// stored web session is no longer signed in; nothing is posted then either.
+// Failed: Reddit couldn't be reached or refused the form. Only ever called
+// from the warning's "Continue".
+static void ApolloGatedSendAccept(NSString *username, NSString *subreddit, void (^completion)(ApolloListGateAcceptOutcome outcome)) {
+    ApolloWebSessionEntry *session = ApolloWebSessionPollFor(username);
+    NSURL *pageURL = ApolloGatedPageURL(subreddit);
+    if (session.cookieHeader.length == 0 || !pageURL) {
+        ApolloLog(@"[GatedSubreddit] Nothing sent for r/%@: u/%@ has no web session stored", subreddit, username);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ApolloListGateAcceptFailed); });
+        return;
+    }
+    NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    configuration.HTTPShouldSetCookies = NO;
+    configuration.HTTPCookieStorage = nil;
+    NSURLSession *urlSession = [NSURLSession sessionWithConfiguration:configuration
+                                                             delegate:[ApolloGatedNoRedirectDelegate new] delegateQueue:nil];
+    void (^finish)(ApolloListGateAcceptOutcome, NSString *) = ^(ApolloListGateAcceptOutcome outcome, NSString *detail) {
+        // The session holds its delegate until it is invalidated.
+        [urlSession finishTasksAndInvalidate];
+        ApolloLog(@"[GatedSubreddit] Accepting Reddit's warning for r/%@ as u/%@: %@", subreddit, username, detail);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(outcome); });
+    };
+    NSURLRequest *page = ApolloGatedSessionRequest([NSURLRequest requestWithURL:pageURL], session);
+    [[urlSession dataTaskWithRequest:page completionHandler:^(NSData *pageData, NSURLResponse *pageResponse, NSError *pageError) {
+        NSInteger pageStatus = [pageResponse isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)pageResponse).statusCode : -1;
+        if (pageError || pageStatus < 0) {
+            finish(ApolloListGateAcceptFailed, [NSString stringWithFormat:@"Reddit's warning page didn't load (%@ %ld)",
+                                                pageError.domain ?: @"no response", (long)pageError.code]);
+            return;
+        }
+        // The redirect delegate stops at Reddit's own answer, so a page request
+        // sent on to the sign-in page arrives here as that redirect.
+        if (ApolloGatedResponseAsksForSignIn((NSHTTPURLResponse *)pageResponse)) {
+            finish(ApolloListGateAcceptSignIn, [NSString stringWithFormat:@"Reddit sent the web session to its sign-in page (HTTP %ld); nothing posted",
+                                                (long)pageStatus]);
+            return;
+        }
+        NSURLRequest *form = ApolloGatedAcceptRequest(pageData, pageURL, subreddit);
+        if (!form) {
+            finish(ApolloListGateAcceptSent, [NSString stringWithFormat:@"Reddit's page had no warning form to send (HTTP %ld, %lu bytes); reloading the list",
+                                              (long)pageStatus, (unsigned long)pageData.length]);
+            return;
+        }
+        NSMutableURLRequest *accept = ApolloGatedSessionRequest(form, session);
+        [accept setValue:@"https://old.reddit.com" forHTTPHeaderField:@"Origin"];
+        [accept setValue:pageURL.absoluteString forHTTPHeaderField:@"Referer"];
+        [[urlSession dataTaskWithRequest:accept completionHandler:^(__unused NSData *data, NSURLResponse *response, NSError *error) {
+            NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : -1;
+            BOOL taken = !error && status >= 200 && status < 400;
+            finish(taken ? ApolloListGateAcceptSent : ApolloListGateAcceptFailed,
+                   [NSString stringWithFormat:@"the form answered HTTP %ld%@", (long)status,
+                    error ? [NSString stringWithFormat:@" (%@ %ld)", error.domain, (long)error.code] : @""]);
+        }] resume];
+    }] resume];
+}
+
+// Accounts Reddit's warning page sent to its sign-in page right after their
+// web session was replaced (ApolloListGateStepPointAtReddit), lowercased. Their
+// warning offers "Open Reddit" from then on, as it does for an account with no
+// web session, rather than a "Continue" that can't work. Main thread only.
+static NSMutableSet<NSString *> *sApolloGatedPageTurnsAway;
+
+static BOOL ApolloListGateCanPresent(UIViewController *controller);
+static void ApolloListSendGateAccept(id adapter, ApolloListLoadState *state, BOOL sessionRefreshed);
+
+// An attempt to accept that ends without a reload: the list is back to its
+// line, which says `line`, and its button.
+static void ApolloListEndGateAccept(id adapter, ApolloListLoadState *state, NSString *line) {
+    state.gateAccepting = NO;
+    state.gateFailure = line;
+    ApolloListApply(adapter);
+}
+
+// Reddit sent "Continue" to its sign-in page: the account's stored web session
+// has expired or been signed out (IllIIllIllIllII's review on #1796: the list
+// reloaded and said Reddit still showed the warning, which a sign-in fixes and
+// a reload can't). The app's web view often still holds a live sign-in for the
+// account, and taking the session from it again asks nothing of the user (the
+// silent re-harvest keyless reads and chat already use). When it doesn't, the
+// user is asked to sign in, with the sheet polls, chat and modmail use for an
+// account's web session, which keeps the account on the sign-in it has. Either
+// way the form goes out again, once, with the new session. The list keeps its
+// spinner throughout.
+static void ApolloListRefreshGateSession(id adapter, ApolloListLoadState *state) {
+    NSString *username = state.requestUsername;
+    __weak id weakAdapter = adapter;
+    [ApolloWebSessionLoginViewController attemptSilentReharvestForUsername:username completion:^(BOOL refreshed) {
+        id strongAdapter = weakAdapter;
+        // As in ApolloListSendGateAccept: a newer first page has its own state.
+        if (!strongAdapter || ApolloListStateFor(strongAdapter) != state) return;
+        if (refreshed) {
+            ApolloLog(@"[GatedSubreddit] u/%@'s web session was taken from the web view again; sending the form once more", username);
+            ApolloListSendGateAccept(strongAdapter, state, YES);
+            return;
+        }
+        NSString *signInLine = @"Sign in to Reddit again to accept this warning.";
+        UIViewController *controller = state.controller;
+        if (!ApolloListGateCanPresent(controller)) {
+            ApolloListEndGateAccept(strongAdapter, state, signInLine);
+            return;
+        }
+        void (^end)(BOOL) = ^(BOOL signedIn) {
+            id currentAdapter = weakAdapter;
+            if (!currentAdapter || ApolloListStateFor(currentAdapter) != state) return;
+            ApolloLog(@"[GatedSubreddit] Sign-in for u/%@'s web session: %@", username, signedIn ? @"done; sending the form once more" : @"not done");
+            if (signedIn) {
+                ApolloListSendGateAccept(currentAdapter, state, YES);
+            } else {
+                ApolloListEndGateAccept(currentAdapter, state, signInLine);
+            }
+        };
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reddit Sign-In Required"
+                                                                       message:@"Your Reddit web sign-in has expired. Sign in again to accept this warning."
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+            end(NO);
+        }]];
+        __weak UIViewController *weakController = controller;
+        UIAlertAction *signIn = [UIAlertAction actionWithTitle:@"Sign In Again" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIViewController *presenter = weakController;
+            if (!ApolloListGateCanPresent(presenter)) {
+                end(NO);
+                return;
+            }
+            ApolloWebSessionLoginViewController *login = [ApolloWebSessionLoginViewController loginControllerForUsername:username completion:end];
+            [presenter presentViewController:[[UINavigationController alloc] initWithRootViewController:login] animated:YES completion:nil];
+        }];
+        [alert addAction:signIn];
+        alert.preferredAction = signIn;
+        ApolloLog(@"[GatedSubreddit] Asking u/%@ to sign in to Reddit again before r/%@'s warning can be accepted", username, state.gateSubreddit);
+        [controller presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+// Sends the form for the list's warning and acts on how that ended
+// (ApolloListGateStepAfterAccept).
+static void ApolloListSendGateAccept(id adapter, ApolloListLoadState *state, BOOL sessionRefreshed) {
+    NSString *username = state.requestUsername, *subreddit = state.gateSubreddit;
+    __weak id weakAdapter = adapter;
+    ApolloGatedSendAccept(username, subreddit, ^(ApolloListGateAcceptOutcome outcome) {
+        id strongAdapter = weakAdapter;
+        // A first page asked for since (a pull to refresh, an account switch)
+        // has a state of its own, and this answer isn't about it.
+        if (!strongAdapter || ApolloListStateFor(strongAdapter) != state) return;
+        UIViewController *controller = state.controller;
+        SEL refresh = state.refreshSelector;
+        switch (ApolloListGateStepAfterAccept(outcome, sessionRefreshed)) {
+            case ApolloListGateStepRefreshSession:
+                ApolloListRefreshGateSession(strongAdapter, state);
+                return;
+            case ApolloListGateStepPointAtReddit:
+                if (!sApolloGatedPageTurnsAway) sApolloGatedPageTurnsAway = [NSMutableSet set];
+                [sApolloGatedPageTurnsAway addObject:username];
+                ApolloLog(@"[GatedSubreddit] Reddit's warning page turns u/%@ away with a new web session too; its warnings offer Open Reddit from here on", username);
+                ApolloListEndGateAccept(strongAdapter, state, @"Accept this warning on Reddit, then pull down here to reload.");
+                return;
+            case ApolloListGateStepSayFailed:
+                ApolloListEndGateAccept(strongAdapter, state, @"Couldn't reach Reddit to accept its content warning.");
+                return;
+            case ApolloListGateStepReload:
+                break;
+        }
+        if (!controller || !refresh || ![controller respondsToSelector:refresh]) {
+            ApolloListEndGateAccept(strongAdapter, state, @"Pull down to load this community.");
+            return;
+        }
+        state.gateAccepting = NO;
+        // If the next first page is gated all the same, it says so.
+        objc_setAssociatedObject(controller, &kApolloListGateAcceptedKey, subreddit, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        ((void (*)(id, SEL, id))objc_msgSend)(controller, refresh, nil);
+    });
+}
+
+// "Continue" on the warning: the list shows its spinner while the form goes
+// out, then reloads through its own pull to refresh action.
+static void ApolloListAcceptGate(id adapter, ApolloListLoadState *state) {
+    if (!adapter || state.requestUsername.length == 0 || state.gateSubreddit.length == 0 || state.gateAccepting) return;
+    state.gateAccepting = YES;
+    state.gateFailure = nil;
+    ApolloListApply(adapter);
+    ApolloListSendGateAccept(adapter, state, NO);
+}
+
+#if APOLLO_SIM_BUILD
+// Sim debug bridge ("gatedsession off|on"): show the warning as an account
+// with no web session stored gets it, without removing anyone's session.
+static BOOL sApolloGatedSimNoSession;
+extern "C" void ApolloGatedSubredditSimSetNoSession(BOOL noSession) {
+    sApolloGatedSimNoSession = noSession;
+    ApolloLog(@"[GatedSubreddit] Sim: warnings are shown %@", noSession ? @"as for an account with no web session" : @"normally");
+}
+#endif
+
+// Whether `controller` is the screen in front, free to show an alert: in a
+// window, not covered by anything presented, not on its way out, and the top of
+// its navigation stack (a post opened over it before its first page came back
+// isn't).
+static BOOL ApolloListGateCanPresent(UIViewController *controller) {
+    if (!controller.viewIfLoaded.window || controller.presentedViewController) return NO;
+    if (controller.isBeingDismissed || controller.isMovingFromParentViewController) return NO;
+    // Mid swipe back, the screen being left is already out of its navigation
+    // controller: no parent, no navigationController, no transitionCoordinator,
+    // isMovingFromParentViewController NO, while its view is still on screen
+    // (seen in lldb under Apollo's edge swipe). An alert from it would outlive
+    // the screen if the swipe finishes; if it's cancelled, viewDidAppear: runs.
+    if (!controller.parentViewController && !controller.presentingViewController) return NO;
+    UINavigationController *navigation = controller.navigationController;
+    if (!navigation) return YES;
+    for (UIViewController *walk = controller; walk; walk = walk.parentViewController) {
+        if (walk == navigation.topViewController) return YES;
+    }
+    return NO;
+}
+
+// The gated list's warning: Reddit's own words for the subreddit, and the
+// choice. It opens on its own when the first page lands on it
+// (ApolloListOpenGateOnItsOwn) and from the list's "View Warning" button after
+// that. Accepting takes the web session of the account that asked for the
+// list, which an API-Key-Free account always has and an API-key account
+// usually does (the one kept for polls and chat). Without one there's nothing
+// to send the form with, so the warning points at Reddit instead, as it does
+// for an account the page has turned away (sApolloGatedPageTurnsAway). YES
+// when it was presented.
+static BOOL ApolloListPresentGateWarning(id adapter) {
+    ApolloListLoadState *state = ApolloListStateFor(adapter);
+    if (state.gateWarning.length == 0 || state.gateSubreddit.length == 0 || state.gateAccepting) return NO;
+    UIViewController *controller = state.controller;
+    if (!ApolloListGateCanPresent(controller)) return NO;
+    NSString *subreddit = state.gateSubreddit;
+    BOOL canAccept = state.requestUsername.length > 0 && ApolloWebSessionPollFor(state.requestUsername).cookieHeader.length > 0 &&
+                     ![sApolloGatedPageTurnsAway containsObject:state.requestUsername];
+#if APOLLO_SIM_BUILD
+    if (sApolloGatedSimNoSession) canAccept = NO;
+#endif
+    NSString *message = canAccept ? state.gateWarning
+                                  : [state.gateWarning stringByAppendingString:@"\n\nAccept this on Reddit, then pull down here to reload."];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[@"r/" stringByAppendingString:subreddit]
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:nil]];
+    __weak id weakAdapter = adapter;
+    UIAlertAction *proceed = nil;
+    if (canAccept) {
+        proceed = [UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            id strongAdapter = weakAdapter;
+            // Still the first page the warning was shown for.
+            if (strongAdapter && ApolloListStateFor(strongAdapter) == state) ApolloListAcceptGate(strongAdapter, state);
+        }];
+    } else {
+        proceed = [UIAlertAction actionWithTitle:@"Open Reddit" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://www.reddit.com/r/%@/", subreddit]];
+            if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }];
+    }
+    [alert addAction:proceed];
+    alert.preferredAction = proceed;
+    ApolloLog(@"[GatedSubreddit] Showing Reddit's warning for r/%@ (%@)", subreddit,
+              canAccept ? @"Continue accepts it here" : @"it can't be accepted with a web session from here, Open Reddit");
+    [controller presentViewController:alert animated:YES completion:nil];
+    return YES;
+}
+
+// A gated first page opens its warning right away (AcornElf's review on #1796:
+// a line and a button to tap first was a step too many), once per screen,
+// account and subreddit (ApolloListGateOpensOnItsOwn). The page usually lands
+// while the screen is still being pushed, and an alert presented mid push can
+// land on the wrong screen or be refused, so a screen that is moving, or isn't
+// in front (another tab, a post opened over it), leaves it to its own
+// viewDidAppear: (the hook below), which also covers a cancelled swipe back.
+static void ApolloListOpenGateOnItsOwn(id adapter) {
+    ApolloListLoadState *state = ApolloListStateFor(adapter);
+    UIViewController *controller = state.controller;
+    if (!controller) return;
+    NSString *shown = objc_getAssociatedObject(controller, &kApolloListGateShownKey);
+    if (!ApolloListGateOpensOnItsOwn(state, shown)) return;
+    if (controller.transitionCoordinator || !ApolloListPresentGateWarning(adapter)) {
+        ApolloLog(@"[GatedSubreddit] r/%@'s warning opens once its screen is in front", state.gateSubreddit);
+        return;
+    }
+    objc_setAssociatedObject(controller, &kApolloListGateShownKey, ApolloListGateShownKey(state), OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+// After the outcome of a first page is on the list's state: whether it failed
+// on Reddit's warning (the failure's NSError carries it, see the RDKClient
+// class-method hook below).
+static void ApolloListNoteGate(id adapter, UIViewController *controller, NSString *path, NSError *error) {
+    ApolloListLoadState *state = ApolloListStateFor(adapter);
+    id carried = error.userInfo[ApolloGatedSubredditWarningKey];
+    NSString *warning = [carried isKindOfClass:NSString.class] ? carried : nil;
+    NSString *accepted = controller ? objc_getAssociatedObject(controller, &kApolloListGateAcceptedKey) : nil;
+    if (accepted) objc_setAssociatedObject(controller, &kApolloListGateAcceptedKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    ApolloListRecordGate(state, warning, warning ? ApolloGatedSubredditFromListingPath(path) : nil, accepted);
+    if (state.gateWarning.length > 0) {
+        ApolloLog(@"[GatedSubreddit] r/%@ is behind Reddit's content warning for u/%@%@", state.gateSubreddit,
+                  state.requestUsername ?: @"-", state.gateStillShown ? @" (again, right after accepting it)" : @"");
     }
 }
 
@@ -718,6 +1269,11 @@ static void ApolloListFinishFirstPage(id adapter, NSString *path, ApolloListOutc
     if (state.waitingForRateLimit) ApolloListScheduleRateLimitRetry(hold + kApolloListRateLimitRetryMargin);
     if (outcome == ApolloListOutcomeFailed) ApolloListEndRefreshing(adapter);
     ApolloListApply(adapter);
+    // After this pass: Apollo is still handling the page.
+    if (state.gateWarning.length > 0) {
+        __weak id weakAdapter = adapter;
+        dispatch_async(dispatch_get_main_queue(), ^{ ApolloListOpenGateOnItsOwn(weakAdapter); });
+    }
     // Posts: let Apollo pick its own empty state ("No submitted posts", a
     // subreddit's issue). A failure it has nothing for comes back as a
     // spinner, which the spinner hook replaces again.
@@ -732,6 +1288,15 @@ static NSString *ApolloListRequestAccount(id client) {
     NSString *username = [user respondsToSelector:@selector(username)] ? ((id (*)(id, SEL))objc_msgSend)(user, @selector(username)) : nil;
     if (![username isKindOfClass:NSString.class] || username.length == 0) username = ApolloListActiveAccount();
     return username.length > 0 && ApolloWebSessionFor(username) ? username.lowercaseString : nil;
+}
+
+// The account sending a first page, of either kind, lowercased; nil when
+// nobody is signed in. Found the way ApolloListRequestAccount finds it.
+static NSString *ApolloListRequestUsername(id client) {
+    id user = [client respondsToSelector:@selector(currentUser)] ? ((id (*)(id, SEL))objc_msgSend)(client, @selector(currentUser)) : nil;
+    NSString *username = [user respondsToSelector:@selector(username)] ? ((id (*)(id, SEL))objc_msgSend)(user, @selector(username)) : nil;
+    if (![username isKindOfClass:NSString.class] || username.length == 0) username = ApolloListActiveAccount();
+    return username.length > 0 ? username.lowercaseString : nil;
 }
 
 // "user/<name>/comments.json" -> "<name>".
@@ -920,6 +1485,21 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
     ApolloListRegisterController(self);
     %orig;
 }
+
+// A gated first page that landed while this screen was being pushed, or
+// wasn't in front, opens its warning now (ApolloListOpenGateOnItsOwn). On the
+// next turn of the run loop: the push that ends here is still finishing.
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    for (NSUInteger i = 0; i < sListSlotCount; i++) {
+        ApolloListSlot slot = sListSlots[i];
+        if (slot.kind != ApolloListKindPosts || ![self isKindOfClass:slot.controllerClass]) continue;
+        id adapter = object_getIvar(self, slot.adapterIvar);
+        if (ApolloListStateFor(adapter).gateWarning.length == 0) continue;
+        __weak id weakAdapter = adapter;
+        dispatch_async(dispatch_get_main_queue(), ^{ ApolloListOpenGateOnItsOwn(weakAdapter); });
+    }
+}
 %end
 
 %hook ApolloFriendsListController
@@ -960,6 +1540,7 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
     ApolloListLoadState *state = [ApolloListLoadState new];
     state.kind = kind;
     state.account = ApolloListRequestAccount(self);
+    state.requestUsername = ApolloListRequestUsername(self);
     state.adapter = adapter;
     state.controller = controller;
     state.refreshSelector = slot.refreshSelector;
@@ -1012,6 +1593,7 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 id strongAdapter = weakAdapter;
                 ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
+                ApolloListNoteGate(strongAdapter, weakController, path, error);
                 ApolloListFinishFirstPage(strongAdapter, path, outcome, error);
             });
             return;
@@ -1021,6 +1603,7 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
         id strongAdapter = weakAdapter;
         ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
         UIViewController *strongController = weakController;
+        ApolloListNoteGate(strongAdapter, strongController, path, error);
         NSString *failedPick = items.count == 0 ? randomPick : nil;
         if (failedPick.length > 0) ApolloListNameFailedRandomPick(strongController, failedPick);
         BOOL bannerDue = ApolloListExpectRateLimitBanner(request, items, error);
@@ -1060,6 +1643,29 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
         if (ApolloListInstalledSpinner(strongAdapter) != strongSpinner) return;
         ApolloListApply(strongAdapter);
     });
+}
+
+%end
+
+%end
+
+%group ApolloGatedSubredditHooks
+
+%hook RDKClient
+
+// RedditKit turns an error answer into an NSError here (called by
+// -[RDKResponseSerializer responseObjectForResponse:data:error:] for every
+// JSON answer). It knows the reasons "private", "banned" and "quarantined"; a
+// gated subreddit's answer comes out as a plain HTTP 403. Reddit's warning
+// rides on that error so the list that asked can show it. Runs on the
+// serializer's queue; nothing here touches shared state.
++ (id)errorFromResponseObject:(id)responseObject {
+    NSError *error = %orig;
+    // Only an answer RedditKit made an error for (a gated one has "error":
+    // 403). Anything it let through stays as it was.
+    if (![error isKindOfClass:NSError.class]) return error;
+    NSString *warning = ApolloGatedWarningFromResponseObject(responseObject);
+    return warning ? ApolloGatedErrorWithWarning(error, warning) : error;
 }
 
 %end
@@ -1131,4 +1737,12 @@ static BOOL ApolloListAddSlot(Class controllerClass, const char *adapterName, co
         }];
     }
     ApolloLog(@"[ListEmptyState] Comments, Posts and Friends empty state hooks installed (reload after a rate limit)");
+    // Without RedditKit's error method a gated subreddit's failure carries no
+    // warning, and its list stays the plain failed load it was.
+    if (class_getClassMethod(clientClass, @selector(errorFromResponseObject:))) {
+        %init(ApolloGatedSubredditHooks);
+        ApolloLog(@"[GatedSubreddit] Content warning hook installed (+[RDKClient errorFromResponseObject:])");
+    } else {
+        ApolloLog(@"[GatedSubreddit] +[RDKClient errorFromResponseObject:] not found; content warning hook NOT installed");
+    }
 }
