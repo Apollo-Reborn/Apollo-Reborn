@@ -583,6 +583,7 @@ CGRect ApolloDuoLayoutVerticalDivision(UIView *view) {
 }
 
 NSNotificationName const ApolloDuoFoldDidChangeNotification = @"ApolloDuoFoldDidChange";
+NSNotificationName const ApolloDuoHingeStatusDidChangeNotification = @"ApolloDuoHingeStatusDidChange";
 
 // UIKit sends no event when the division region changes, and it can publish
 // ~1.5s after the hinge. One tracker per window re-reads it after each hinge
@@ -627,6 +628,8 @@ static char kApolloDuoFoldTrackerKey;
     if (status != self.status) {
         ApolloLog(@"[DuoFold] hinge status %ld -> %ld", (long)self.status, (long)status);
         self.status = status;
+        [NSNotificationCenter.defaultCenter postNotificationName:ApolloDuoHingeStatusDidChangeNotification
+                                                          object:self.window];
     }
     [self check];
     // Each update extends one running watch.

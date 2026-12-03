@@ -37,6 +37,11 @@ CGRect ApolloDuoLayoutVerticalDivision(UIView *view);
 /// Fold-dependent layout listens for this instead of the hinge.
 FOUNDATION_EXTERN NSNotificationName const ApolloDuoFoldDidChangeNotification;
 
+/// Posted (object: the window) when the hinge changes state: the first sign
+/// of a fold or unfold, ahead of the scene moving to the other display. For
+/// reading state before the move; layout follows the division region above.
+FOUNDATION_EXTERN NSNotificationName const ApolloDuoHingeStatusDidChangeNotification;
+
 /// Starts `window`'s fold tracker, once per window (no-op before iOS 27.1).
 void ApolloDuoTrackFold(UIWindow *window);
 
@@ -54,6 +59,15 @@ CGFloat ApolloDuoRailFeedContentWidth(UITableView *table);
 /// Commit Texture node widths and row heights after a column safe-area change,
 /// retaining the top visible row. No-op when the usable width has not changed.
 void ApolloDuoRailPrepareTableForTransition(UITableView *table);
+
+/// Fold scroll anchor for a table the fold re-hosts. Capture remembers the
+/// first visible row (and how far into it the table is scrolled) on the table
+/// itself and keeps an anchor that is already there; restore scrolls back to it
+/// once the new layout is in. The final pass forgets the anchor, and so does a
+/// drag the reader starts first. `early` is a capture ahead of a fold that may
+/// not come (the hinge changed state): it expires by itself.
+void ApolloDuoRailCaptureFoldAnchor(UITableView *table, BOOL early);
+void ApolloDuoRailRestoreFoldAnchor(UITableView *table, BOOL finalPass);
 
 /// Refresh native tab layout after Apollo replaces or retints its glyphs.
 void ApolloDuoRailRefreshGlyphs(void);
