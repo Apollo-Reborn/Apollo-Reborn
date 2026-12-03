@@ -222,6 +222,7 @@ NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides = nil;
 
 NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits = nil;
 NSArray<NSString *> *sPostFilterNameSubstrings = nil;
+BOOL sFilterListsSortAlphabetically = YES;
 
 float ApolloSanitizedHoldSpeed(float value) {
     // The exact speeds offered by the picker (mirrors the video player's menu,

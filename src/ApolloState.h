@@ -773,11 +773,15 @@ extern NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides;
 extern BOOL sAllPlusNSFWEnabled;   // master toggle (default NO)
 extern double sAllPlusNSFWBoost;   // user boost added to candidate hot-rank ([0,2], default 0)
 
-// Post filters (Reborn) feature — see UserDefaultConstants.h.
+// Post filters (Reborn) feature — see UserDefaultConstants.h. These are the
+// MATCH forms the feed reads (everything lowercased); ApolloPostFilterStore owns
+// them and keeps the as-typed forms the settings screens show.
 // Lowercased subreddit -> @{ @"keywords": NSArray<NSString*>, @"flairs": NSArray<NSString*> }.
 extern NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits;
 // Lowercased subreddit-name substrings (hide any subreddit whose name contains one).
 extern NSArray<NSString *> *sPostFilterNameSubstrings;
+// Filters & Blocks shows Apollo's own lists A-Z (UDKeyFilterListsSortAlphabetically).
+extern BOOL sFilterListsSortAlphabetically;
 
 #pragma mark - Cross-module predicates
 

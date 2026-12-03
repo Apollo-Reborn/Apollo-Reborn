@@ -1,21 +1,23 @@
 #import "TagFiltersViewController.h"
 
+#import "ApolloFilterAddPrompt.h"
+#import "ApolloSpelling.h"
 #import "ApolloState.h"
-#import "UserDefaultConstants.h"
 
-NSString *const ApolloTagFiltersChangedNotification = @"ApolloTagFiltersChangedNotification";
+static NSString *const kMasterRowID = @"tag.enabled";
+static NSString *const kNSFWRowID = @"tag.nsfw";
+static NSString *const kSpoilerRowID = @"tag.spoiler";
+static NSString *const kOverrideRowPrefix = @"override:"; // + the subreddit as its row shows it
+static NSString *const kAddOverrideRowID = @"override.add";
+static NSString *const kResetRowID = @"override.reset";
+static NSString *const kRemoveRowID = @"override.remove";
+static NSString *const kOverrideCellID = @"ApolloTagFilterOverride";
 
-typedef NS_ENUM(NSInteger, TagFiltersSection) {
-    TagFiltersSectionGeneral = 0,    // Enable / Mode / NSFW / Spoiler
-    TagFiltersSectionOverrides,      // Per-subreddit list + "Add Subreddit…"
-    TagFiltersSectionCount,
-};
+#pragma mark - One subreddit's settings
 
-#pragma mark - Per-subreddit detail VC
-
-@interface TagFilterSubredditDetailViewController : ApolloSettingsTableViewController
-@property (nonatomic, copy) NSString *subredditName;   // lowercased
-@property (nonatomic, copy) void (^onChange)(void);
+@interface TagFilterSubredditDetailViewController : ApolloSettingsFormViewController
+- (instancetype)initWithSubreddit:(NSString *)subreddit;
+@property (nonatomic, copy) NSString *subredditName; // normalized: lowercased, no r/
 @end
 
 @implementation TagFilterSubredditDetailViewController
@@ -23,338 +25,231 @@ typedef NS_ENUM(NSInteger, TagFiltersSection) {
 - (instancetype)initWithSubreddit:(NSString *)subreddit {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
-        _subredditName = [[subreddit stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+        _subredditName = [ApolloTagFilterStore normalizeSubreddit:subreddit];
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = [NSString stringWithFormat:@"r/%@", self.subredditName];
+    self.title = [@"r/" stringByAppendingString:[ApolloTagFilterStore displayNameForSubreddit:self.subredditName]];
+    ApolloSpellingSetExcluded(self.navigationItem, YES); // a subreddit's name, not our text
 }
 
-- (NSDictionary *)currentOverride {
-    NSDictionary *all = sTagFilterSubredditOverrides;
-    NSDictionary *o = all[self.subredditName];
-    return [o isKindOfClass:[NSDictionary class]] ? o : @{};
-}
-
-- (void)updateOverrideWithBlock:(void (^)(NSMutableDictionary *override))block {
-    NSMutableDictionary *all = [(sTagFilterSubredditOverrides ?: @{}) mutableCopy];
-    NSMutableDictionary *o = [([self currentOverride] ?: @{}) mutableCopy];
-    if (block) block(o);
-    if (o.count > 0) {
-        all[self.subredditName] = [o copy];
-    } else {
-        [all removeObjectForKey:self.subredditName];
+- (ApolloSettingsRow *)switchRowWithID:(NSString *)rowID title:(NSString *)title key:(NSString *)key {
+    __weak __typeof(self) weakSelf = self;
+    return [ApolloSettingsRow switchRowWithID:rowID
+                                        title:title
+                                         isOn:^BOOL {
+        __typeof(self) strongSelf = weakSelf;
+        return strongSelf ? [ApolloTagFilterStore effectiveValueForKey:key inSubreddit:strongSelf.subredditName] : NO;
     }
-    sTagFilterSubredditOverrides = [all copy];
-    [[NSUserDefaults standardUserDefaults] setObject:sTagFilterSubredditOverrides forKey:UDKeyTagFilterSubredditOverrides];
-    [[NSNotificationCenter defaultCenter] postNotificationName:ApolloTagFiltersChangedNotification object:nil];
-    if (self.onChange) self.onChange();
+                                     onToggle:^(UISwitch *sender) {
+        __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [ApolloTagFilterStore setOverrideValue:sender.isOn forKey:key inSubreddit:strongSelf.subredditName];
+        [strongSelf reloadRowWithID:kResetRowID]; // there is now something to reset
+    }];
 }
 
-- (BOOL)effectiveBoolForKey:(NSString *)key globalDefault:(BOOL)globalDefault {
-    NSDictionary *o = [self currentOverride];
-    id v = o[key];
-    if ([v isKindOfClass:[NSNumber class]]) return [(NSNumber *)v boolValue];
-    return globalDefault;
-}
+- (NSArray<ApolloSettingsSection *> *)buildForm {
+    __weak __typeof(self) weakSelf = self;
+    // The spelling the user typed, as in the title.
+    NSString *subreddit = [ApolloTagFilterStore displayNameForSubreddit:self.subredditName];
 
-#pragma mark - Table
+    ApolloSettingsRow *reset =
+        [ApolloSettingsRow buttonRowWithID:kResetRowID title:@"Reset to Global Settings" action:^{
+        __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [ApolloTagFilterStore resetOverrideForSubreddit:strongSelf.subredditName];
+        for (NSString *rowID in @[kNSFWRowID, kSpoilerRowID, kResetRowID]) [strongSelf reloadRowWithID:rowID];
+    }];
+    reset.enabled = ^BOOL {
+        __typeof(self) strongSelf = weakSelf;
+        return strongSelf && [ApolloTagFilterStore hasOverrideValuesForSubreddit:strongSelf.subredditName];
+    };
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 2; // NSFW, Spoiler
-    if (section == 1) return 1; // Reset
-    return 1;                   // Delete
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"Filter";
-    return nil;
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return @"Per-subreddit settings override the global defaults. Toggles match what you'd set globally.";
-    if (section == 1) return @"Reset clears overrides for this subreddit (it will follow global settings again).";
-    return nil;
-}
-
-- (UITableViewCell *)switchCellLabel:(NSString *)label on:(BOOL)on action:(SEL)action {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.text = label;
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.on = on;
-    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    cell.accessoryView = sw;
-    [self apollo_applyPrimaryTextColorToCell:cell];
-    return cell;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0) {
-        if (indexPath.row == 0) return [self switchCellLabel:@"NSFW"
-                                                          on:[self effectiveBoolForKey:@"nsfw" globalDefault:sTagFilterNSFW]
-                                                      action:@selector(nsfwChanged:)];
-        return [self switchCellLabel:@"Spoiler"
-                                  on:[self effectiveBoolForKey:@"spoiler" globalDefault:sTagFilterSpoiler]
-                              action:@selector(spoilerChanged:)];
-    }
-    if (indexPath.section == 1) {
+    // Destructive red, so not a buttonRow (those take the accent color).
+    ApolloSettingsRow *remove =
+        [ApolloSettingsRow customRowWithID:kRemoveRowID
+                                      cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = @"Reset to Global Defaults";
-        [self apollo_applyAccentActionTextColorToCell:cell];
+        cell.textLabel.text = @"Remove Subreddit";
+        cell.textLabel.textColor = [UIColor systemRedColor];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         return cell;
     }
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.textLabel.text = @"Remove Subreddit Override";
-    cell.textLabel.textColor = [UIColor systemRedColor];
-    cell.textLabel.textAlignment = NSTextAlignmentCenter;
-    return cell;
-}
+                                  onSelect:^{
+        __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [ApolloTagFilterStore removeOverrideForSubreddit:strongSelf.subredditName];
+        [strongSelf.navigationController popViewControllerAnimated:YES];
+    }];
 
-- (void)nsfwChanged:(UISwitch *)sw {
-    [self updateOverrideWithBlock:^(NSMutableDictionary *o) { o[@"nsfw"] = @(sw.on); }];
-}
-
-- (void)spoilerChanged:(UISwitch *)sw {
-    [self updateOverrideWithBlock:^(NSMutableDictionary *o) { o[@"spoiler"] = @(sw.on); }];
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 1) {
-        [self updateOverrideWithBlock:^(NSMutableDictionary *o) {
-            [o removeAllObjects];
-        }];
-        [self.tableView reloadData];
-        return;
-    }
-    if (indexPath.section == 2) {
-        [self updateOverrideWithBlock:^(NSMutableDictionary *o) {
-            [o removeAllObjects];
-        }];
-        [self.navigationController popViewControllerAnimated:YES];
-    }
+    return @[
+        [ApolloSettingsSection sectionWithTitle:nil
+                                         footer:[NSString stringWithFormat:@"What Tag Filters covers in r/%@. These take priority over the global NSFW and Spoiler switches.", subreddit]
+                                           rows:@[
+            [self switchRowWithID:kNSFWRowID title:@"NSFW" key:ApolloTagFilterOverrideNSFWKey],
+            [self switchRowWithID:kSpoilerRowID title:@"Spoiler" key:ApolloTagFilterOverrideSpoilerKey],
+        ]],
+        [ApolloSettingsSection sectionWithTitle:nil
+                                         footer:[NSString stringWithFormat:@"Reset makes r/%@ follow the global switches again.", subreddit]
+                                           rows:@[ reset ]],
+        [ApolloSettingsSection sectionWithTitle:nil footer:nil rows:@[ remove ]],
+    ];
 }
 
 @end
 
-#pragma mark - Main TagFiltersViewController
+#pragma mark - Tag Filters
 
-@interface TagFiltersViewController () <UITextFieldDelegate>
-@end
-
-@implementation TagFiltersViewController
+@implementation TagFiltersViewController {
+    id _changeObserver;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = self.overridesOnly ? @"Per-Subreddit Overrides" : @"Tag Filters";
+    self.title = self.overridesOnly ? @"Customize by Subreddit" : @"Tag Filters";
+
+    // A pushed subreddit screen changed or removed its subreddit: bring that list
+    // up to date now, while this screen is covered (not from viewWillAppear, which
+    // also runs when a swipe back is cancelled). Changes made on this screen itself
+    // update their own rows.
+    __weak __typeof(self) weakSelf = self;
+    _changeObserver = [[NSNotificationCenter defaultCenter] addObserverForName:ApolloTagFiltersChangedNotification
+                                                                        object:nil
+                                                                         queue:[NSOperationQueue mainQueue]
+                                                                    usingBlock:^(__unused NSNotification *note) {
+        __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.isViewLoaded) return;
+        if (strongSelf.navigationController.topViewController == strongSelf) return;
+        [strongSelf rebuildSectionContainingRowID:kAddOverrideRowID withRowAnimation:UITableViewRowAnimationNone];
+    }];
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self.tableView reloadData];
+- (void)dealloc {
+    if (_changeObserver) [[NSNotificationCenter defaultCenter] removeObserver:_changeObserver];
 }
 
-// overridesOnly maps the visible single section onto TagFiltersSectionOverrides;
-// the full screen passes sections through unchanged.
-- (NSInteger)modelSectionFor:(NSInteger)section {
-    return self.overridesOnly ? TagFiltersSectionOverrides : section;
-}
+#pragma mark Form
 
-#pragma mark - Helpers
-
-- (NSArray<NSString *> *)overrideSubreddits {
-    NSDictionary *all = sTagFilterSubredditOverrides ?: @{};
-    return [[all allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-}
-
-- (void)postChange {
-    [[NSNotificationCenter defaultCenter] postNotificationName:ApolloTagFiltersChangedNotification object:nil];
-}
-
-#pragma mark - Section / row counts
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return self.overridesOnly ? 1 : TagFiltersSectionCount;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    section = [self modelSectionFor:section];
-    if (section == TagFiltersSectionGeneral) return 3;  // Enable / NSFW / Spoiler
-    if (section == TagFiltersSectionOverrides) return [self overrideSubreddits].count + 1; // + "Add"
-    return 0;
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    section = [self modelSectionFor:section];
-    if (self.overridesOnly) return nil; // the nav title already says it
-    if (section == TagFiltersSectionGeneral) return @"General";
-    if (section == TagFiltersSectionOverrides) return @"Per-Subreddit Overrides";
-    return nil;
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    section = [self modelSectionFor:section];
-    if (section == TagFiltersSectionGeneral) {
-        return @"Filtered posts are covered with a frosted blur over the post's title and thumbnail. Tap the blur to confirm and reveal the post. Brand Affiliate is unavailable because Apollo does not store that tag.";
-    }
-    if (section == TagFiltersSectionOverrides) {
-        return @"Per-subreddit settings override the global defaults. Add a subreddit to customize behavior for it.";
-    }
-    return nil;
-}
-
-#pragma mark - Cells
-
-- (UITableViewCell *)switchCellLabel:(NSString *)label on:(BOOL)on enabled:(BOOL)enabled action:(SEL)action {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.text = label;
-    cell.textLabel.enabled = enabled;
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.on = on;
-    sw.enabled = enabled;
-    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    cell.accessoryView = sw;
-    if (enabled) [self apollo_applyPrimaryTextColorToCell:cell];
-    return cell;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSInteger section = [self modelSectionFor:indexPath.section];
-    if (section == TagFiltersSectionGeneral) {
-        switch (indexPath.row) {
-            case 0:
-                return [self switchCellLabel:@"Enable Tag Filters" on:sTagFilterEnabled enabled:YES action:@selector(enableChanged:)];
-            case 1: return [self switchCellLabel:@"NSFW" on:sTagFilterNSFW enabled:sTagFilterEnabled action:@selector(nsfwChanged:)];
-            case 2: return [self switchCellLabel:@"Spoiler" on:sTagFilterSpoiler enabled:sTagFilterEnabled action:@selector(spoilerChanged:)];
-        }
-    }
-
-    if (section == TagFiltersSectionOverrides) {
-        NSArray<NSString *> *subs = [self overrideSubreddits];
-        if ((NSUInteger)indexPath.row < subs.count) {
-            NSString *sub = subs[indexPath.row];
-            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-            cell.textLabel.text = [NSString stringWithFormat:@"r/%@", sub];
-            cell.detailTextLabel.text = [self summaryForOverride:sub];
-            cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+// One subreddit with settings of its own: its name over a line saying what is set.
+- (ApolloSettingsRow *)overrideRowForSubreddit:(NSString *)subreddit {
+    __weak __typeof(self) weakSelf = self;
+    // The row is identified by the spelling it shows, so a subreddit added again
+    // with other capitals swaps its row instead of keeping the old text.
+    NSString *name = [ApolloTagFilterStore displayNameForSubreddit:subreddit];
+    return [ApolloSettingsRow customRowWithID:[kOverrideRowPrefix stringByAppendingString:name]
+                                         cell:^UITableViewCell *(UITableView *tableView, __unused ApolloSettingsRow *row) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:kOverrideCellID];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:kOverrideCellID];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            [self apollo_applyPrimaryTextColorToCell:cell];
-            return cell;
+            ApolloSpellingSetExcluded(cell.textLabel, YES); // a subreddit's name, not our text
         }
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = @"Add Subreddit…";
-        [self apollo_applyAccentActionTextColorToCell:cell];
+        cell.textLabel.text = [@"r/" stringByAppendingString:name];
+        cell.detailTextLabel.text = [ApolloTagFilterStore summaryForSubreddit:subreddit];
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        [weakSelf apollo_applyPrimaryTextColorToCell:cell];
         return cell;
     }
-
-    return [[UITableViewCell alloc] init];
+                                     onSelect:^{ [weakSelf openSubreddit:subreddit]; }];
 }
 
-- (NSString *)summaryForOverride:(NSString *)sub {
-    NSDictionary *o = sTagFilterSubredditOverrides[sub];
-    if (![o isKindOfClass:[NSDictionary class]]) return @"(no overrides)";
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    if ([o[@"nsfw"] isKindOfClass:[NSNumber class]]) [parts addObject:[NSString stringWithFormat:@"NSFW: %@", [o[@"nsfw"] boolValue] ? @"on" : @"off"]];
-    if ([o[@"spoiler"] isKindOfClass:[NSNumber class]]) [parts addObject:[NSString stringWithFormat:@"Spoiler: %@", [o[@"spoiler"] boolValue] ? @"on" : @"off"]];
-    if (parts.count == 0) return @"(uses global)";
-    return [parts componentsJoinedByString:@" · "];
-}
+- (NSArray<ApolloSettingsSection *> *)buildForm {
+    __weak __typeof(self) weakSelf = self;
+    NSMutableArray<ApolloSettingsSection *> *sections = [NSMutableArray array];
 
-#pragma mark - Switch handlers
-
-- (void)enableChanged:(UISwitch *)sw {
-    sTagFilterEnabled = sw.on;
-    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyTagFilterEnabled];
-    [self postChange];
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:TagFiltersSectionGeneral] withRowAnimation:UITableViewRowAnimationNone];
-}
-
-- (void)nsfwChanged:(UISwitch *)sw {
-    sTagFilterNSFW = sw.on;
-    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyTagFilterNSFW];
-    [self postChange];
-}
-
-- (void)spoilerChanged:(UISwitch *)sw {
-    sTagFilterSpoiler = sw.on;
-    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyTagFilterSpoiler];
-    [self postChange];
-}
-
-#pragma mark - Selection
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-
-    if ([self modelSectionFor:indexPath.section] == TagFiltersSectionOverrides) {
-        NSArray<NSString *> *subs = [self overrideSubreddits];
-        if ((NSUInteger)indexPath.row < subs.count) {
-            TagFilterSubredditDetailViewController *detail = [[TagFilterSubredditDetailViewController alloc] initWithSubreddit:subs[indexPath.row]];
-            __weak typeof(self) wself = self;
-            detail.onChange = ^{ [wself.tableView reloadData]; };
-            [self.navigationController pushViewController:detail animated:YES];
-        } else {
-            [self presentAddSubredditPrompt];
-        }
+    if (!self.overridesOnly) {
+        ApolloSettingsRow *master =
+            [ApolloSettingsRow switchRowWithID:kMasterRowID
+                                         title:@"Tag Filters"
+                                          isOn:^BOOL { return sTagFilterEnabled; }
+                                      onToggle:^(UISwitch *sender) {
+            [ApolloTagFilterStore setEnabled:sender.isOn];
+            [weakSelf visibilityDidChange]; // the rows below exist only while it is on
+        }];
+        ApolloSettingsRow *nsfw =
+            [ApolloSettingsRow switchRowWithID:kNSFWRowID
+                                         title:@"NSFW"
+                                          isOn:^BOOL { return sTagFilterNSFW; }
+                                      onToggle:^(UISwitch *sender) { [ApolloTagFilterStore setFiltersNSFW:sender.isOn]; }];
+        nsfw.visible = ^BOOL { return sTagFilterEnabled; };
+        ApolloSettingsRow *spoiler =
+            [ApolloSettingsRow switchRowWithID:kSpoilerRowID
+                                         title:@"Spoiler"
+                                          isOn:^BOOL { return sTagFilterSpoiler; }
+                                      onToggle:^(UISwitch *sender) { [ApolloTagFilterStore setFiltersSpoilers:sender.isOn]; }];
+        spoiler.visible = ^BOOL { return sTagFilterEnabled; };
+        [sections addObject:[ApolloSettingsSection sectionWithTitle:nil
+                                                             footer:@"Cover NSFW and spoiler posts with a blur over the title and thumbnail. Tap the blur to reveal the post. Brand Affiliate is unavailable because Apollo does not store that tag."
+                                                               rows:@[ master, nsfw, spoiler ]]];
     }
+
+    NSMutableArray<ApolloSettingsRow *> *overrideRows = [NSMutableArray array];
+    for (NSString *subreddit in [ApolloTagFilterStore overrideSubreddits]) {
+        [overrideRows addObject:[self overrideRowForSubreddit:subreddit]];
+    }
+    [overrideRows addObject:[ApolloSettingsRow buttonRowWithID:kAddOverrideRowID title:@"Add Subreddit" action:^{
+        [weakSelf promptForSubreddit];
+    }]];
+    ApolloSettingsSection *overrides =
+        [ApolloSettingsSection sectionWithTitle:self.overridesOnly ? nil : @"Customize by Subreddit"
+                                         footer:@"Choose what is covered in one subreddit. A subreddit's own settings take priority over the global NSFW and Spoiler switches."
+                                           rows:overrideRows];
+    // Nothing here applies while Tag Filters is off.
+    if (!self.overridesOnly) overrides.visible = ^BOOL { return sTagFilterEnabled; };
+    [sections addObject:overrides];
+    return sections;
+}
+
+#pragma mark Subreddits
+
+- (void)openSubreddit:(NSString *)subreddit {
+    [self.navigationController pushViewController:[[TagFilterSubredditDetailViewController alloc] initWithSubreddit:subreddit] animated:YES];
+}
+
+- (void)rebuildSubredditList {
+    [self performUpdateKeepingVisibleRowsInPlace:^{
+        [self rebuildSectionContainingRowID:kAddOverrideRowID withRowAnimation:UITableViewRowAnimationAutomatic];
+    }];
+}
+
+- (void)promptForSubreddit {
+    __weak __typeof(self) weakSelf = self;
+    ApolloFilterPresentAddPrompt(self, @"Add Subreddit",
+                                 @"Enter the subreddit, then choose what Tag Filters covers in it.",
+                                 @"Subreddit name", ^(NSString *text) {
+        __typeof(self) strongSelf = weakSelf;
+        NSString *subreddit = [ApolloTagFilterStore normalizeSubreddit:text];
+        if (!strongSelf || subreddit.length == 0) return;
+        [ApolloTagFilterStore ensureOverrideForSubreddit:text]; // as typed: that is the spelling its row shows
+        [strongSelf rebuildSubredditList];
+        [strongSelf openSubreddit:subreddit];
+    });
+}
+
+#pragma mark Editing (the subreddit rows)
+
+- (NSString *)subredditForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSString *rowID = [self rowAtIndexPath:indexPath].rowID;
+    return [rowID hasPrefix:kOverrideRowPrefix] ? [rowID substringFromIndex:kOverrideRowPrefix.length] : nil;
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self modelSectionFor:indexPath.section] != TagFiltersSectionOverrides) return NO;
-    return (NSUInteger)indexPath.row < [self overrideSubreddits].count;
+    return [self subredditForRowAtIndexPath:indexPath] != nil;
+}
+
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [self subredditForRowAtIndexPath:indexPath] ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleNone;
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (editingStyle != UITableViewCellEditingStyleDelete) return;
-    NSArray<NSString *> *subs = [self overrideSubreddits];
-    if ((NSUInteger)indexPath.row >= subs.count) return;
-    NSString *sub = subs[indexPath.row];
-    NSMutableDictionary *all = [(sTagFilterSubredditOverrides ?: @{}) mutableCopy];
-    [all removeObjectForKey:sub];
-    sTagFilterSubredditOverrides = [all copy];
-    [[NSUserDefaults standardUserDefaults] setObject:all forKey:UDKeyTagFilterSubredditOverrides];
-    [self postChange];
-    [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
-}
-
-- (void)presentAddSubredditPrompt {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Add Subreddit"
-                                                                   message:@"Enter the subreddit name (without r/)."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"funny";
-        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        tf.autocorrectionType = UITextAutocorrectionTypeNo;
-    }];
-    __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Add" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        UITextField *tf = weakAlert.textFields.firstObject;
-        NSString *raw = [tf.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([raw hasPrefix:@"r/"] || [raw hasPrefix:@"R/"]) raw = [raw substringFromIndex:2];
-        if ([raw hasPrefix:@"/"]) raw = [raw substringFromIndex:1];
-        NSString *sub = raw.lowercaseString;
-        if (sub.length == 0) return;
-        NSMutableDictionary *all = [(sTagFilterSubredditOverrides ?: @{}) mutableCopy];
-        if (!all[sub]) all[sub] = @{}; // empty overrides; opens detail to configure
-        sTagFilterSubredditOverrides = [all copy];
-        [[NSUserDefaults standardUserDefaults] setObject:all forKey:UDKeyTagFilterSubredditOverrides];
-        [self postChange];
-        [self.tableView reloadData];
-        TagFilterSubredditDetailViewController *detail = [[TagFilterSubredditDetailViewController alloc] initWithSubreddit:sub];
-        __weak typeof(self) wself = self;
-        detail.onChange = ^{ [wself.tableView reloadData]; };
-        [self.navigationController pushViewController:detail animated:YES];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    NSString *subreddit = [self subredditForRowAtIndexPath:indexPath];
+    if (editingStyle != UITableViewCellEditingStyleDelete || !subreddit) return;
+    [ApolloTagFilterStore removeOverrideForSubreddit:subreddit];
+    [self rebuildSectionContainingRowID:kAddOverrideRowID withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
 @end
