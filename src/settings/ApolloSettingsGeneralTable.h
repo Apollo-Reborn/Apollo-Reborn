@@ -14,11 +14,12 @@
 // (_TtC6Apollo41SettingsMarkReadHidingPostsViewController). Unlike General, that
 // form changes at runtime: "Disable Marking Posts Read" hides every other row and
 // the whole Auto Hide section through Eureka hidden conditions, which update the
-// table with native index paths. So nothing is spliced or hidden there; the one
-// supported change is a row APPENDED after the last native row of a section
-// (ApolloNativeSettingsAppendRow). Native index paths stay identical, so
-// Eureka's own inserts/deletes stay valid, and the appended row comes and goes in
-// its own table update (ApolloNativeSettingsRefreshAppendedRow).
+// table with native index paths. So nothing is spliced or hidden there; the
+// supported changes are a row APPENDED after the last native row of a section
+// (ApolloNativeSettingsAppendRow) and a section appended after the last native
+// section (ApolloNativeSettingsAppendSection). Native index paths stay
+// identical, so Eureka's own inserts/deletes stay valid, and the appended row or
+// section comes and goes in its own table update.
 //
 // See ApolloSettingsGeneralTable.xm for the display<->native row map and the
 // delegate/dataSource proxy, and docs/settings-general-table-refactor-plan.md for
@@ -99,6 +100,27 @@ void ApolloNativeSettingsAppendRow(ApolloNativeSettingsScreen screen,
 // the native change it depends on has finished updating the table (e.g. from a
 // valueChanged target added after Eureka's own).
 void ApolloNativeSettingsRefreshAppendedRow(UIViewController *vc);
+
+// Append one tweak-owned section after the last native section. One appended
+// section per screen; Mark Read / Hiding Posts only. visible and rowCount are
+// asked when the screen loads and on every ApolloNativeSettingsRefreshAppendedSection
+// (the screen also refreshes it in viewDidAppear:). factory gets the screen's
+// first native cell as the theming donor and should cache its cells per vc. A row
+// whose cell has a selectionStyle other than None is tappable and runs onSelect
+// (may be nil); other rows are inert (their switch is the control).
+void ApolloNativeSettingsAppendSection(ApolloNativeSettingsScreen screen,
+                                       NSString *header,
+                                       NSString *footer,
+                                       BOOL (^visible)(void),
+                                       NSInteger (^rowCount)(void),
+                                       UITableViewCell *(^factory)(UIViewController *vc, NSInteger row,
+                                                                   UITableViewCell *donor),
+                                       void (^onSelect)(UIViewController *vc, NSInteger row));
+
+// Re-ask the appended section's visible and rowCount blocks for this screen
+// instance and insert or delete the section, or its trailing rows, in its own
+// table update when the answers changed.
+void ApolloNativeSettingsRefreshAppendedSection(UIViewController *vc);
 
 // Re-run all registered native-row configurators for the currently visible
 // General cells. Off-screen rows are configured the next time Eureka supplies

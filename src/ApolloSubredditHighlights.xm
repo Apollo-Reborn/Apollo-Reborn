@@ -47,6 +47,7 @@
 #import "ApolloDuoNavigationGestures.h"
 #import "ApolloHighlightsCarouselGesturePolicy.h"
 #import "ApolloSpelling.h"
+#import "ApolloShowHiddenPosts.h"
 
 NSNotificationName const ApolloCommunityHighlightsDataReadyNotification =
     @"ApolloCommunityHighlightsDataReadyNotification";
@@ -1229,6 +1230,13 @@ static void ApolloHLFetchHighlights(NSString *subredditName, BOOL force, void (^
     NSString *urlString = token.length > 0
         ? [NSString stringWithFormat:@"https://oauth.reddit.com/r/%@/hot?limit=%ld&raw_json=1", escaped, (long)kApolloHLFetchLimit]
         : [NSString stringWithFormat:@"https://www.reddit.com/r/%@/hot.json?limit=%ld&raw_json=1", escaped, (long)kApolloHLFetchLimit];
+    // When the feed shows hidden posts, a hidden pinned post is in the feed, and
+    // the de-dup below collapses its row. Ask for it too, so the carousel shows it.
+    NSString *showHiddenSubreddit = ApolloShowHiddenSubredditForListingPath([@"r/" stringByAppendingString:subredditName]);
+    if (!ApolloWebJSONHasUsableSession() &&
+        ApolloShowHiddenEnabledForSubreddit(showHiddenSubreddit, [NSUserDefaults standardUserDefaults])) {
+        urlString = [urlString stringByAppendingString:@"&show=all"];
+    }
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
     request.timeoutInterval = 15.0;
