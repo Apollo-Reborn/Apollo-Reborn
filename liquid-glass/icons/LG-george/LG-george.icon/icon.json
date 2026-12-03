@@ -1,0 +1,74 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "display-p3:0.80692,0.75542,0.72858,1.00000",
+          "display-p3:0.67455,0.58071,0.51756,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : "system-dark"
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "7_bowtie.png",
+          "name" : "7_bowtie"
+        },
+        {
+          "glass" : false,
+          "image-name" : "6_icing.png",
+          "name" : "6_icing"
+        },
+        {
+          "glass" : false,
+          "image-name" : "5_mouth.png",
+          "name" : "5_mouth"
+        },
+        {
+          "glass" : false,
+          "image-name" : "4_eyes.png",
+          "name" : "4_eyes"
+        },
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "3_face.png",
+          "name" : "3_face"
+        },
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "2_sticks.png",
+          "name" : "2_sticks"
+        },
+        {
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "1_cookie.png",
+          "name" : "1_cookie"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.6
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.2
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

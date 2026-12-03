@@ -119,7 +119,7 @@ NSArray<NSString *> *ApolloLGSpotlightLineup(NSArray<NSString *> *iconIDs,
     NSMutableIndexSet *taken = [NSMutableIndexSet indexSet];
     NSMutableArray<NSString *> *picked = [NSMutableArray array];
     NSInteger requiredGroups = MIN(3, groupCount);
-    // Holiday picks can take every slot (Christmas week is all Ultra); the
+    // Holiday picks can take every slot (Christmas week is only Classics and Ultra); the
     // pack rule then stops short instead of growing the lineup past its size.
     for (NSInteger orderIndex = 0;
          orderIndex < groupCount && (NSInteger)coveredGroups.count < requiredGroups &&

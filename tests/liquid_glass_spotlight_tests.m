@@ -382,8 +382,9 @@ static void TestHalloweenFinalWeek(void) {
     }
 }
 
-// Christmas is all Ultra icons. The final week shows five of its seven each day,
-// even though that leaves the lineup in one pack.
+// Christmas is Ultra icons plus the Classics glass Ye Snow Guardian and Gingerbread
+// George. The final week shows five of its seven each day, even though that leaves
+// the lineup in two packs.
 static void TestChristmasWeek(void) {
     NSArray<NSString *> *previous = @[];
     TestDate date = { 2026, 12, 19 };
@@ -395,6 +396,9 @@ static void TestChristmasWeek(void) {
                 [NSString stringWithFormat:@"Dec %ld is Christmas week", (long)date.day]);
         NSArray<NSString *> *made = Strings(season->iconIDs, season->iconIDCount);
         Require(made.count == 7 && ![made containsObject:@"LG-calico"], @"Christmas is the seven Christmas icons");
+        Require([made containsObject:@"LG-george"] && ![made containsObject:@"george"] &&
+                [made containsObject:@"LG-ye-snow-guardian"] && ![made containsObject:@"ye-snow-guardian"],
+                @"Christmas shows the glass Gingerbread George and Ye Snow Guardian, never both versions");
         Require(lineup.count == (NSUInteger)kLineupCount,
                 [NSString stringWithFormat:@"Dec %ld still has five cards: %@", (long)date.day, lineup]);
         for (NSString *iconID in lineup) {
