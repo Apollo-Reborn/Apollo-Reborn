@@ -53,12 +53,30 @@ UIFont *ApolloSettingsFont(UIFontTextStyle style, UITraitCollection *traits) {
 static CGFloat ApolloSettingsClassicMinimumRowHeight(UITraitCollection *traits) {
     static NSMutableDictionary<NSString *, NSNumber *> *heights;
     NSString *category = traits.preferredContentSizeCategory ?: UIContentSizeCategoryLarge;
-    NSNumber *cached = heights[category];
+    // At the accessibility sizes Apollo's rows keep their XXX Large height,
+    // unless Apollo's own text is that large too (Use System Text Size on).
+    BOOL capped = UIContentSizeCategoryIsAccessibilityCategory(category) &&
+        !UIContentSizeCategoryIsAccessibilityCategory(
+            ApolloSettingsTextTraits(traits).preferredContentSizeCategory);
+    NSString *key = capped ? @"AccessibilityCapped" : category;
+    NSNumber *cached = heights[key];
     if (cached) return cached.doubleValue;
+    UITraitCollection *measured = capped
+        ? [UITraitCollection traitCollectionWithTraitsFromCollections:@[
+              traits, [UITraitCollection traitCollectionWithPreferredContentSizeCategory:
+                           UIContentSizeCategoryExtraExtraExtraLarge]]]
+        : traits;
     __block CGFloat height = 44.0;
-    [traits performAsCurrentTraitCollection:^{
+    [measured performAsCurrentTraitCollection:^{
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                        reuseIdentifier:nil];
+        // The plain cell's label follows iOS's text size whatever the traits
+        // say, so the capped size sets its font.
+        if (capped) {
+            cell.textLabel.adjustsFontForContentSizeCategory = NO;
+            cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody
+                                      compatibleWithTraitCollection:measured];
+        }
         cell.textLabel.text = @"A";
         height = [cell systemLayoutSizeFittingSize:CGSizeMake(320.0, 0.0)
                      withHorizontalFittingPriority:UILayoutPriorityRequired
@@ -66,7 +84,7 @@ static CGFloat ApolloSettingsClassicMinimumRowHeight(UITraitCollection *traits) 
     }];
     if (height < 1.0) height = 44.0;
     if (!heights) heights = [NSMutableDictionary dictionary];
-    heights[category] = @(height);
+    heights[key] = @(height);
     return height;
 }
 
