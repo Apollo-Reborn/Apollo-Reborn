@@ -807,8 +807,8 @@ static BOOL LGApplyStoredFeaturedIDs(NSArray<NSString *> *iconIDs) {
         [groups addIndex:(NSUInteger)groupIndex];
         resolved[i] = *row;
     }
-    // Holiday picks can fill the lineup from one pack (Christmas week is all
-    // Ultra), so the three-pack rule only applies to lineups without them.
+    // Holiday picks can fill the lineup from fewer packs (Christmas week is only
+    // Classics and Ultra), so the three-pack rule only applies to lineups without them.
     BOOL hasHolidayPick = [LGSeasonAllIconIDs(LGActiveSeason(NULL)) intersectsSet:uniqueIDs];
     if (!hasHolidayPick && groups.count < MIN(3, sGroupCount)) return NO;
     if (!sFeaturedRows) {

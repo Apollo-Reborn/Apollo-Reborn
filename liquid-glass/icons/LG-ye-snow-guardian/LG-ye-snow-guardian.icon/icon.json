@@ -1,0 +1,93 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "display-p3:0.34118,0.73331,0.97660,1.00000",
+          "display-p3:0.12158,0.21955,0.94928,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : "system-dark"
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "6_hat.png",
+          "name" : "6_hat"
+        },
+        {
+          "glass" : true,
+          "image-name" : "5_scarf.png",
+          "name" : "5_scarf"
+        },
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "4_eyes.png",
+          "name" : "4_eyes"
+        },
+        {
+          "glass" : true,
+          "image-name" : "3_twigs.png",
+          "name" : "3_twigs"
+        },
+        {
+          "glass" : true,
+          "image-name" : "2_snowman.png",
+          "name" : "2_snowman"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.8
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.2
+      }
+    },
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "1_snow.png",
+          "name" : "1_snow",
+          "opacity-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : 0.9
+            }
+          ]
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.6
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.2
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
