@@ -22,6 +22,7 @@
 #import "ApolloShowHiddenPosts.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloWebJSON.h"
+#import "ApolloWebSessionStore.h"
 
 // Defined in ApolloSubredditHeaders.xm: the feed's PostsType case (0 is a
 // single subreddit; -1 when unreadable) and the slug it shows.
@@ -37,6 +38,18 @@ static BOOL ApolloShowHiddenListingEnabled(NSString *subreddit) {
     return ApolloShowHiddenEnabledForSubreddit(subreddit, [NSUserDefaults standardUserDefaults]);
 }
 
+// The same answer for the account `client` sends a listing as. During an
+// account switch an open feed reloads on the new account's client before the
+// active account changes, so the request goes by its own client's user. The
+// active account stands in while RedditKit hasn't set that user (early in launch).
+static BOOL ApolloShowHiddenListingEnabledForClient(id client, NSString *subreddit) {
+    id user = [client respondsToSelector:@selector(currentUser)] ? ((id (*)(id, SEL))objc_msgSend)(client, @selector(currentUser)) : nil;
+    NSString *username = [user respondsToSelector:@selector(username)] ? ((id (*)(id, SEL))objc_msgSend)(user, @selector(username)) : nil;
+    if (![username isKindOfClass:NSString.class] || username.length == 0) return ApolloShowHiddenListingEnabled(subreddit);
+    if (ApolloWebSessionFor(username) != nil) return NO;
+    return ApolloShowHiddenEnabledForSubreddit(subreddit, [NSUserDefaults standardUserDefaults]);
+}
+
 // ApolloListEmptyState.xm hooks the same method and sends a Random feed's
 // r/random to a subreddit it picks. Keep this file after it in the Makefile:
 // this hook then runs first and sees r/random, which gets no show=all.
@@ -44,7 +57,7 @@ static BOOL ApolloShowHiddenListingEnabled(NSString *subreddit) {
 
 - (id)listingTaskWithPath:(NSString *)path parameters:(id)parameters pagination:(id)pagination completion:(id)completion {
     NSString *subreddit = ApolloShowHiddenSubredditForListingPath(path);
-    if (!ApolloShowHiddenListingEnabled(subreddit)) return %orig;
+    if (!ApolloShowHiddenListingEnabledForClient(self, subreddit)) return %orig;
     ApolloLog(@"[ShowHidden] r/%@: listing includes hidden posts", subreddit);
     return %orig(path, ApolloShowHiddenListingParameters(parameters), pagination, completion);
 }
