@@ -216,6 +216,16 @@ int main(void) {
         CHECK(!ApolloListGateOpensOnItsOwn(gated, nil), "nor after a failed attempt to send it");
         ApolloListRecordGate(gated, nil, nil, nil);
         CHECK(gated.gateWarning == nil && gated.gateSubreddit == nil, "any other failure isn't gated");
+
+        // What follows "Continue".
+        CHECK(ApolloListGateStepAfterAccept(ApolloListGateAcceptSent, NO) == ApolloListGateStepReload &&
+              ApolloListGateStepAfterAccept(ApolloListGateAcceptSent, YES) == ApolloListGateStepReload, "a form Reddit took reloads the list");
+        CHECK(ApolloListGateStepAfterAccept(ApolloListGateAcceptFailed, NO) == ApolloListGateStepSayFailed &&
+              ApolloListGateStepAfterAccept(ApolloListGateAcceptFailed, YES) == ApolloListGateStepSayFailed, "one that didn't get through says so");
+        CHECK(ApolloListGateStepAfterAccept(ApolloListGateAcceptSignIn, NO) == ApolloListGateStepRefreshSession,
+              "a web session Reddit asks to sign in is replaced, not reloaded with");
+        CHECK(ApolloListGateStepAfterAccept(ApolloListGateAcceptSignIn, YES) == ApolloListGateStepPointAtReddit,
+              "a new session Reddit asks to sign in all the same isn't asked to sign in again");
         ApolloListRecordGate(gated, @"Content Advisory", nil, nil);
         CHECK(gated.gateWarning == nil, "a warning with no one subreddit to accept it for isn't shown as one");
         ApolloListRecordOutcome(gated, ApolloListOutcomeNone, NO);

@@ -106,12 +106,37 @@ static void TestAcceptRequest(void) {
           @"anything that isn't the page");
 }
 
+static NSHTTPURLResponse *Answer(NSURL *url, NSInteger status, NSDictionary<NSString *, NSString *> *headers) {
+    return [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/2" headerFields:headers];
+}
+
+static void TestSignInAnswer(void) {
+    NSURL *pageURL = ApolloGatedPageURL(@"Drugs");
+    // What old.reddit.com/gated answered without a signed-in session on 2026-12-02.
+    NSString *signIn = @"https://old.reddit.com/login/?reason=lor2&dest=https%3A%2F%2Fold.reddit.com%2Fgated%3Fdest%3Dhttps%253A%252F%252Fold.reddit.com%252Fr%252FDrugs%252F";
+    CHECK(ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": signIn, @"Content-Length": @"0" })), @"Old Reddit's sign-in page");
+    CHECK(ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"location": @"/login/?dest=%2Fgated" })), @"the same as a path, header name in lowercase");
+    CHECK(ApolloGatedResponseAsksForSignIn(Answer(pageURL, 301, @{ @"Location": @"https://www.reddit.com/login" })) &&
+          ApolloGatedResponseAsksForSignIn(Answer(pageURL, 307, @{ @"Location": @"https://www.reddit.com/account/login/?dest=x" })), @"www's sign-in pages");
+    // The page itself is an HTTP 403 with the form in it, and the form's answer a redirect to the subreddit.
+    CHECK(!ApolloGatedResponseAsksForSignIn(Answer(pageURL, 403, @{ @"Content-Type": @"text/html; charset=UTF-8" })), @"the warning page");
+    CHECK(!ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": @"https://old.reddit.com/r/Drugs/" })), @"the redirect to the subreddit");
+    CHECK(!ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": @"https://old.reddit.com/r/login/" })) &&
+          !ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": @"https://old.reddit.com/loginhelp" })), @"a path that only looks like it");
+    CHECK(!ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": @"https://example.com/login" })) &&
+          !ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{ @"Location": @"https://notreddit.com/login" })), @"a sign-in page that isn't Reddit's");
+    CHECK(!ApolloGatedResponseAsksForSignIn(Answer(pageURL, 302, @{})) &&
+          !ApolloGatedResponseAsksForSignIn(Answer([NSURL URLWithString:@"https://old.reddit.com/login/"], 200, @{})) &&
+          !ApolloGatedResponseAsksForSignIn(nil), @"only a redirect that says where it goes");
+}
+
 int main(void) {
     @autoreleasepool {
         TestWarning();
         TestSubredditFromPath();
         TestPageURL();
         TestAcceptRequest();
+        TestSignInAnswer();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

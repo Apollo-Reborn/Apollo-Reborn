@@ -137,3 +137,19 @@ NSURLRequest *ApolloGatedAcceptRequest(NSData *pageHTML, NSURL *pageURL, NSStrin
     }
     return nil;
 }
+
+BOOL ApolloGatedResponseAsksForSignIn(NSHTTPURLResponse *response) {
+    if (![response isKindOfClass:[NSHTTPURLResponse class]]) return NO;
+    if (response.statusCode < 300 || response.statusCode >= 400) return NO;
+    NSString *location = [response valueForHTTPHeaderField:@"Location"];
+    NSURL *target = location.length > 0 ? [NSURL URLWithString:location relativeToURL:response.URL].absoluteURL : nil;
+    NSString *host = target.host.lowercaseString ?: @"";
+    if (![host isEqualToString:@"reddit.com"] && ![host hasSuffix:@".reddit.com"]) return NO;
+    // Old Reddit's sign-in page is /login/; www's own is /login and, for some
+    // visitors, /account/login.
+    NSString *path = target.path.lowercaseString ?: @"";
+    for (NSString *page in @[ @"/login", @"/account/login" ]) {
+        if ([path isEqualToString:page] || [path hasPrefix:[page stringByAppendingString:@"/"]]) return YES;
+    }
+    return NO;
+}

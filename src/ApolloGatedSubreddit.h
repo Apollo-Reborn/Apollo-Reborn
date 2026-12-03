@@ -56,6 +56,13 @@ NSURL *_Nullable ApolloGatedPageURL(NSString *subreddit);
 // adds the account's cookie.
 NSURLRequest *_Nullable ApolloGatedAcceptRequest(NSData *_Nullable pageHTML, NSURL *pageURL, NSString *subreddit);
 
+// Whether Reddit answered a request for the warning page by sending it to its
+// sign-in page: the web session it was asked with has expired or been signed
+// out. Signed out, old.reddit.com/gated answers HTTP 302 to
+// old.reddit.com/login/?reason=lor2&dest=… with nothing in it (2026-12-02).
+// `response` is the answer as it arrived, before any redirect is followed.
+BOOL ApolloGatedResponseAsksForSignIn(NSHTTPURLResponse *_Nullable response);
+
 #ifdef __cplusplus
 }
 #endif
