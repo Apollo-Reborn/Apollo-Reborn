@@ -3,6 +3,7 @@
 #import "ApolloImageUploadHost.h"
 #import "ApolloState.h"
 #import "ApolloAccountCredentials.h"
+#import "ApolloWebJSON.h"
 
 // Soft cap on total items pulled per source so a prolific account can't turn
 // one tap into thousands of requests; truncation is logged, not silent.
@@ -64,10 +65,22 @@ static NSString *ApolloHiddenContentUserAgent(void) {
     return sUserAgent.length > 0 ? sUserAgent : @"ApolloReborn/1.0";
 }
 
-static NSMutableURLRequest *ApolloHiddenContentAuthedRequest(NSURL *url, NSString *bearerToken) {
+// Reddit reads go out as the active account. An API-key account's carry its
+// bearer to oauth.reddit.com. An API-Key-Free account has no bearer of its own
+// (ApolloActiveAccountRedditBearerToken is nil for it, even when another
+// signed-in account's token has been captured), so its reads go to
+// www.reddit.com without one and the request chokepoint (Tweak.xm) signs them
+// with its web session.
+static NSString *ApolloHiddenContentRedditBaseURL(NSString * _Nullable bearerToken) {
+    return bearerToken.length > 0 ? @"https://oauth.reddit.com" : @"https://www.reddit.com";
+}
+
+static NSMutableURLRequest *ApolloHiddenContentAuthedRequest(NSURL *url, NSString * _Nullable bearerToken) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.timeoutInterval = kApolloHiddenContentRequestTimeout;
-    [request setValue:[@"Bearer " stringByAppendingString:bearerToken] forHTTPHeaderField:@"Authorization"];
+    if (bearerToken.length > 0) {
+        [request setValue:[@"Bearer " stringByAppendingString:bearerToken] forHTTPHeaderField:@"Authorization"];
+    }
     [request setValue:ApolloHiddenContentUserAgent() forHTTPHeaderField:@"User-Agent"];
     return request;
 }
@@ -97,7 +110,7 @@ static NSString *ApolloHiddenContentFullNamePrefix(ApolloHiddenContentKind kind)
 // deleted); a later-page error just marks the result incomplete and stops.
 // `oldestCreatedUTCSeen` is the oldest created_utc paged through so far -- the
 // cutoff below which a later-page failure leaves no live coverage at all.
-static void ApolloHiddenContentFetchLiveListingPage(NSString *username, NSString *listingKind, NSString *bearerToken,
+static void ApolloHiddenContentFetchLiveListingPage(NSString *username, NSString *listingKind, NSString * _Nullable bearerToken,
                                                      NSString * _Nullable after, NSMutableSet<NSString *> *fullNames,
                                                      NSNumber * _Nullable oldestCreatedUTCSeen, ApolloHiddenContentProgress progress,
                                                      void (^completion)(BOOL fatalError, BOOL incomplete, NSNumber * _Nullable oldestCreatedUTCSeen)) {
@@ -110,7 +123,7 @@ static void ApolloHiddenContentFetchLiveListingPage(NSString *username, NSString
     BOOL isFirstPage = (after.length == 0);
 
     NSURLComponents *components = [NSURLComponents componentsWithString:
-        [NSString stringWithFormat:@"https://oauth.reddit.com/user/%@/%@.json", username, listingKind]];
+        [NSString stringWithFormat:@"%@/user/%@/%@.json", ApolloHiddenContentRedditBaseURL(bearerToken), username, listingKind]];
     NSMutableArray<NSURLQueryItem *> *queryItems = [@[
         [NSURLQueryItem queryItemWithName:@"limit" value:[NSString stringWithFormat:@"%lu", (unsigned long)kApolloHiddenContentPageSize]],
         [NSURLQueryItem queryItemWithName:@"raw_json" value:@"1"],
@@ -169,7 +182,7 @@ static void ApolloHiddenContentFetchLiveListingPage(NSString *username, NSString
     [task resume];
 }
 
-static void ApolloHiddenContentFetchLiveFullNames(NSString *username, ApolloHiddenContentKind kind, NSString *bearerToken, ApolloHiddenContentProgress progress,
+static void ApolloHiddenContentFetchLiveFullNames(NSString *username, ApolloHiddenContentKind kind, NSString * _Nullable bearerToken, ApolloHiddenContentProgress progress,
                                                    void (^completion)(NSSet<NSString *> *fullNames, BOOL fatalError, BOOL incomplete, NSNumber * _Nullable oldestCreatedUTCSeen)) {
     NSMutableSet<NSString *> *fullNames = [NSMutableSet set];
     ApolloHiddenContentFetchLiveListingPage(username, ApolloHiddenContentLiveListingKind(kind), bearerToken, nil, fullNames, nil, progress, ^(BOOL fatalError, BOOL incomplete, NSNumber * _Nullable oldestCreatedUTCSeen) {
@@ -286,7 +299,7 @@ static void ApolloHiddenContentFetchArcticItems(NSString *username, ApolloHidden
 // author/selftext/body, not just presence. A chunk whose request itself failed
 // is reported in `unresolvableFullNames` so the caller can drop those rather
 // than guessing.
-static void ApolloHiddenContentClassify(NSArray<NSString *> *candidateFullNames, NSString *bearerToken, ApolloHiddenContentProgress progress,
+static void ApolloHiddenContentClassify(NSArray<NSString *> *candidateFullNames, NSString * _Nullable bearerToken, ApolloHiddenContentProgress progress,
                                          void (^completion)(NSDictionary<NSString *, NSDictionary *> *liveChildrenByFullName, NSSet<NSString *> *unresolvableFullNames)) {
     if (candidateFullNames.count == 0) {
         completion(@{}, [NSSet set]);
@@ -307,7 +320,8 @@ static void ApolloHiddenContentClassify(NSArray<NSString *> *candidateFullNames,
     __block NSUInteger completedChunks = 0;
     for (NSArray<NSString *> *chunk in chunks) {
         dispatch_group_enter(group);
-        NSURLComponents *components = [NSURLComponents componentsWithString:@"https://oauth.reddit.com/api/info.json"];
+        NSURLComponents *components = [NSURLComponents componentsWithString:
+            [ApolloHiddenContentRedditBaseURL(bearerToken) stringByAppendingString:@"/api/info.json"]];
         components.queryItems = @[
             [NSURLQueryItem queryItemWithName:@"id" value:[chunk componentsJoinedByString:@","]],
             [NSURLQueryItem queryItemWithName:@"raw_json" value:@"1"],
@@ -511,9 +525,23 @@ static void ApolloHiddenContentLayerLiveData(NSMutableDictionary *data, NSDictio
     if (liveData) data[@"likes"] = liveData[@"likes"] ?: NSNull.null;
 }
 
+// Apollo draws a post's text, on its feed card and above its comments, only
+// when the post has both selftext and selftext_html. The archive's copy comes
+// without the HTML (the search doesn't ask for md2html), so a post with text
+// gets this fixed stand-in. Apollo renders from the markdown and uses the HTML
+// only as a hint: one tag other than div or p is what makes it parse the
+// markdown instead of showing it as typed. Houston sends the same stand-in for
+// the same reason (its spec, things.md "Self text").
+static NSString *const kApolloHiddenContentSelfTextHTMLStandIn = @"<!-- SC_OFF --><div class=\"md\"><span></span></div><!-- SC_ON -->";
+
 static NSDictionary *ApolloHiddenContentRedditData(NSDictionary *archiveRaw, ApolloHiddenContentItem *item, NSDictionary * _Nullable liveData) {
     NSMutableDictionary *data = [archiveRaw mutableCopy];
     ApolloHiddenContentLayerLiveData(data, liveData);
+    if (item.kind == ApolloHiddenContentKindPost) {
+        NSString *selfText = [data[@"selftext"] isKindOfClass:NSString.class] ? data[@"selftext"] : nil;
+        NSString *selfTextHTML = [data[@"selftext_html"] isKindOfClass:NSString.class] ? data[@"selftext_html"] : nil;
+        if (selfText.length > 0 && selfTextHTML.length == 0) data[@"selftext_html"] = kApolloHiddenContentSelfTextHTMLStandIn;
+    }
     data[@"name"] = item.fullName;
     if (item.fullName.length > 3 && ![data[@"id"] isKindOfClass:NSString.class]) {
         data[@"id"] = [item.fullName substringFromIndex:3];
@@ -527,12 +555,12 @@ static NSDictionary *ApolloHiddenContentRedditData(NSDictionary *archiveRaw, Apo
 // Cached rows keep the archive diff, but the viewer may have voted or saved
 // since: one batched /api/info pass brings those (and the counts) up to date.
 // A failed pass serves the rows as they were.
-static void ApolloHiddenContentRefreshViewerState(NSArray<ApolloHiddenContentItem *> *items, NSString * _Nullable bearerToken, dispatch_block_t completion) {
+static void ApolloHiddenContentRefreshViewerState(NSArray<ApolloHiddenContentItem *> *items, NSString * _Nullable bearerToken, BOOL hasSession, dispatch_block_t completion) {
     NSMutableArray<NSString *> *fullNames = [NSMutableArray arrayWithCapacity:items.count];
     for (ApolloHiddenContentItem *item in items) {
         if (item.fullName.length && item.redditData) [fullNames addObject:item.fullName];
     }
-    if (bearerToken.length == 0 || fullNames.count == 0) {
+    if (!hasSession || fullNames.count == 0) {
         completion();
         return;
     }
@@ -561,12 +589,17 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
     // Per viewing account too: rows carry the viewer's own votes and saves.
     NSString *viewer = ApolloActiveAccountUsername().lowercaseString ?: @"";
     NSString *cacheKey = [NSString stringWithFormat:@"%@:%ld:%@", username.lowercaseString, (long)kind, viewer];
-    NSString *bearerToken = ApolloLatestRedditBearerToken();
+    // Nil for an API-Key-Free account, whose reads are signed with its web
+    // session instead (ApolloHiddenContentRedditBaseURL).
+    NSString *bearerToken = ApolloActiveAccountRedditBearerToken();
+    BOOL hasSession = bearerToken.length > 0 || ApolloWebJSONHasUsableSession();
+    ApolloLog(@"[HiddenContent] u/%@ (%@): reading Reddit %@", username, ApolloHiddenContentArcticSearchPath(kind),
+              bearerToken.length > 0 ? @"with the account's bearer" : (hasSession ? @"through the account's web session" : @"with no session"));
     if (!forceRefresh) {
         NSArray<ApolloHiddenContentItem *> *cached = ApolloHiddenContentCachedResult(cacheKey);
         if (cached) {
             ApolloLog(@"[HiddenContent] u/%@ (%@): serving %lu cached result(s)", username, ApolloHiddenContentArcticSearchPath(kind), (unsigned long)cached.count);
-            ApolloHiddenContentRefreshViewerState(cached, bearerToken, ^{
+            ApolloHiddenContentRefreshViewerState(cached, bearerToken, hasSession, ^{
                 if (progress) progress(1, @"Ready");
                 completion(cached, nil);
             });
@@ -574,7 +607,7 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
         }
     }
 
-    if (bearerToken.length == 0) {
+    if (!hasSession) {
         completion(nil, @"No active Reddit session detected yet. Browse a screen that talks to Reddit (e.g. your feed) and try again.");
         return;
     }
@@ -605,9 +638,18 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
         }
 
         // Only caches a complete result -- a failed/partial pass would otherwise
-        // stick around wrong for kApolloHiddenContentCacheTTL.
+        // stick around wrong for kApolloHiddenContentCacheTTL. The same goes for
+        // one that outlived an account switch: an API-Key-Free account's
+        // requests are signed when each is sent, so the ones sent after the
+        // switch ran as the new account. It still goes to the screen that asked,
+        // but isn't kept under the old viewer's key.
         void (^finish)(NSArray<ApolloHiddenContentItem *> *, BOOL) = ^(NSArray<ApolloHiddenContentItem *> *results, BOOL complete) {
-            if (complete) ApolloHiddenContentStoreResult(cacheKey, results);
+            BOOL sameViewer = [viewer isEqualToString:ApolloActiveAccountUsername().lowercaseString ?: @""];
+            if (!sameViewer) {
+                ApolloLog(@"[HiddenContent] u/%@ (%@): the active account changed during the fetch, result not cached",
+                          username, ApolloHiddenContentArcticSearchPath(kind));
+            }
+            if (complete && sameViewer) ApolloHiddenContentStoreResult(cacheKey, results);
             if (progress) progress(1, @"Ready");
             completion(results, nil);
         };
