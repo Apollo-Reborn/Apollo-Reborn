@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "version": "4.2.0",
+  "headline": "What's New in Apollo Reborn",
+  "items": [
+    { "icon": "sparkles", "title": "For You on Home", "subtitle": "Pick For You in Home's sort menu to see the posts Reddit picks for you, in Apollo's own cards." },
+    { "icon": "square.and.pencil", "title": "A New Composer", "subtitle": "On Liquid Glass, every formatting option sits in one glass strip, and replies get a cleaner rounded layout." },
+    { "icon": "photo.on.rectangle.angled", "title": "GIF Galleries in the Feed", "subtitle": "Galleries with GIFs swipe and play right in the feed, and tall photos and videos now fill the screen." },
+    { "icon": "network", "title": "API-Key-Free, Steadier", "subtitle": "Try GraphQL (Beta) for subreddits and threads; posts get past captchas, and flair and friends work again." },
+    { "icon": "sidebar.left", "title": "iPhone Duo Feed Sidebar", "subtitle": "Keep your feeds and favorites beside Posts in landscape. Turn it on in Apollo Reborn → iPhone Duo." },
+    { "icon": "hand.raised.fill", "title": "More Private by Default", "subtitle": "Apollo no longer ties your accounts together with a device ID or Reddit's visitor cookies." },
+    { "icon": "list.bullet.indent", "title": "Menus That Nest", "subtitle": "On Liquid Glass, follow-up choices like Top's time ranges open in place instead of a new menu." },
+    { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Reddit videos play again, the iPhone Duo got over a dozen fixes, and launch and image crashes are gone." }
+  ]
+}
