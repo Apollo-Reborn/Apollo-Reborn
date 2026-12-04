@@ -321,10 +321,12 @@ static void ApolloDuoCaptureFoldAnchor(UITableView *table) {
         CGRect rect = [table rectForRowAtIndexPath:path];
         if (CGRectGetMaxY(rect) <= visibleTop) continue;
         // Store the offset as a fraction of the row so a row that rewraps to
-        // a different height keeps the same part on screen.
+        // a different height keeps the same part on screen. A grouped table
+        // can also rest on the header above its first row: keep that lead-in.
         CGFloat fraction = rect.size.height > 0.0 ? (visibleTop - CGRectGetMinY(rect)) / rect.size.height : 0.0;
+        CGFloat lead = MAX(0.0, CGRectGetMinY(rect) - visibleTop);
         objc_setAssociatedObject(table, &kApolloDuoFoldAnchorKey,
-            @[path, @(MAX(0.0, MIN(1.0, fraction)))], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            @[path, @(MAX(0.0, MIN(1.0, fraction))), @(lead)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // UIKit ignores a target-action pair that is already registered.
         [table.panGestureRecognizer addTarget:[ApolloDuoFoldAnchorDragObserver shared]
                                        action:@selector(panChanged:)];
@@ -335,14 +337,15 @@ static void ApolloDuoCaptureFoldAnchor(UITableView *table) {
 static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
     NSArray *anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
     if (finalPass) objc_setAssociatedObject(table, &kApolloDuoFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (anchor.count != 2 || !table.window || table.dragging || table.decelerating || table.tracking) return;
+    if (anchor.count != 3 || !table.window || table.dragging || table.decelerating || table.tracking) return;
     NSIndexPath *path = anchor[0];
     if (path.section >= table.numberOfSections || path.row >= [table numberOfRowsInSection:path.section]) return;
     SEL commit = @selector(waitUntilAllUpdatesAreCommitted);
     if ([table respondsToSelector:commit]) ((void (*)(id, SEL))objc_msgSend)(table, commit);
     [table layoutIfNeeded];
     CGRect rect = [table rectForRowAtIndexPath:path];
-    CGFloat offset = CGRectGetMinY(rect) + rect.size.height * [anchor[1] doubleValue] - table.adjustedContentInset.top;
+    CGFloat offset = CGRectGetMinY(rect) + rect.size.height * [anchor[1] doubleValue] - [anchor[2] doubleValue]
+        - table.adjustedContentInset.top;
     CGFloat minimum = -table.adjustedContentInset.top;
     CGFloat maximum = MAX(minimum, table.contentSize.height - table.bounds.size.height + table.adjustedContentInset.bottom);
     offset = MIN(maximum, MAX(minimum, offset));
@@ -350,6 +353,52 @@ static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
     ApolloLog(@"[DuoRail] fold anchor: row %ld.%ld offset %.1f -> %.1f%@", (long)path.section, (long)path.row,
               table.contentOffset.y, offset, finalPass ? @" (final)" : @"");
     [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
+}
+
+// The same anchor for a table another module re-hosts on a fold (the Settings
+// pages, ApolloDuoSplitView).
+//
+// An unfold can reach the app as a safe-area change one layout pass before the
+// size change (it does in the Duo simulator), and UITableView drops its
+// measured row heights on it: by viewWillTransitionToSize: the rows have moved
+// under an unchanged contentOffset and the anchor would name the wrong row.
+// The caller therefore also captures when the hinge changes state (`early`),
+// which comes first, and a capture keeps an anchor that is already there. An
+// early anchor no fold picked up is forgotten after a moment, so it cannot
+// pull a later fold back to an old position.
+static char kApolloDuoEarlyFoldAnchorKey;
+
+void ApolloDuoRailCaptureFoldAnchor(UITableView *table, BOOL early) {
+    id anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+    if (anchor && early) return;
+    if (!anchor) {
+        if (early && (table.dragging || table.decelerating || table.tracking)) return;
+        ApolloDuoCaptureFoldAnchor(table);
+        anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+    }
+    // The fold takes an early anchor over, which ends its expiry.
+    objc_setAssociatedObject(table, &kApolloDuoEarlyFoldAnchorKey, early ? anchor : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!early || !anchor) return;
+    __weak UITableView *weakTable = table;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UITableView *held = weakTable;
+        if (!held || objc_getAssociatedObject(held, &kApolloDuoEarlyFoldAnchorKey) != anchor) return;
+        objc_setAssociatedObject(held, &kApolloDuoEarlyFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (objc_getAssociatedObject(held, &kApolloDuoFoldAnchorKey) == anchor)
+            objc_setAssociatedObject(held, &kApolloDuoFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
+}
+
+// A grouped table measures a footer or row only once it is in view, so putting
+// the row back can bring one in that then pushes the row away again: repeat
+// until the row rests where it was.
+void ApolloDuoRailRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
+    for (NSUInteger pass = 0; pass < 3; pass++) {
+        CGFloat before = table.contentOffset.y;
+        ApolloDuoRestoreFoldAnchor(table, NO);
+        if (fabs(table.contentOffset.y - before) < 0.5) break;
+    }
+    if (finalPass) ApolloDuoRestoreFoldAnchor(table, YES);
 }
 
 // Apollo moves the comments jump button from scroll handling after the

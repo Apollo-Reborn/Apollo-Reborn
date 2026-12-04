@@ -60,6 +60,8 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 @property(nonatomic) UIEdgeInsets adjustedContentInset;
 @property(nonatomic) CGRect bounds;
 @property(nonatomic, copy) NSArray<NSNumber *> *rowHeights;
+// A grouped table's section header above the first row (0 in a feed).
+@property(nonatomic) CGFloat headerHeight;
 @property(nonatomic, getter=isDragging) BOOL dragging;
 @property(nonatomic, getter=isDecelerating) BOOL decelerating;
 @property(nonatomic, getter=isTracking) BOOL tracking;
@@ -75,7 +77,7 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
     return self;
 }
 - (CGRect)rectForRowAtIndexPath:(NSIndexPath *)path {
-    CGFloat y = 0;
+    CGFloat y = self.headerHeight;
     for (NSInteger row = 0; row < path.row; row++) y += self.rowHeights[(NSUInteger)row].doubleValue;
     return CGRectMake(0, y, CGRectGetWidth(self.bounds), self.rowHeights[(NSUInteger)path.row].doubleValue);
 }
@@ -93,7 +95,7 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 - (NSInteger)numberOfSections { return 1; }
 - (NSInteger)numberOfRowsInSection:(__unused NSInteger)section { return (NSInteger)self.rowHeights.count; }
 - (CGSize)contentSize {
-    CGFloat height = 0;
+    CGFloat height = self.headerHeight;
     for (NSNumber *value in self.rowHeights) height += value.doubleValue;
     return CGSizeMake(CGRectGetWidth(self.bounds), height);
 }
@@ -172,6 +174,25 @@ int main(void) {
         table.rowHeights = Rows(60);
         ApolloDuoRestoreFoldAnchor(table, NO);
         Check(fabs(table.contentOffset.y - 312) < 0.01, @"a repeated capture still restores");
+
+        // A grouped Settings table resting on the header above its first row:
+        // the row keeps its distance from the top edge when the rows rewrap.
+        table = [UITableView new];
+        table.window = NSNull.null;
+        table.headerHeight = 40;
+        table.rowHeights = Rows(50);
+        table.contentOffset = CGPointMake(0, 10);
+        ApolloDuoCaptureFoldAnchor(table);
+        table.rowHeights = Rows(44);
+        ApolloDuoRestoreFoldAnchor(table, NO);
+        Check(fabs(table.contentOffset.y - 10) < 0.01, @"a table resting on a section header stays on it");
+
+        // The same table at its very top stays at the top.
+        table.contentOffset = CGPointZero;
+        ApolloDuoCaptureFoldAnchor(table);
+        table.rowHeights = Rows(60);
+        ApolloDuoRestoreFoldAnchor(table, YES);
+        Check(fabs(table.contentOffset.y) < 0.01, @"a table at its top stays at its top");
     }
     printf("duo fold anchor tests: %u checks passed\n", checks);
     return 0;
