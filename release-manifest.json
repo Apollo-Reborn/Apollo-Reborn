@@ -1,66 +1,66 @@
 {
-  "updatedAt": "2026-11-14T03:22:21Z",
+  "updatedAt": "2026-12-04T21:05:49Z",
   "release": {
-    "tag": "v1.15.11_4.1.0",
-    "name": "v4.1.0 - Classic subreddit switcher is back, jump to new comments, tinted tab bars, British spelling and a smoother iPhone Duo",
-    "url": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/tag/v1.15.11_4.1.0",
+    "tag": "v1.15.11_4.2.0",
+    "name": "v4.2.0 - For You on Home, a new composer, GIF galleries, API-Key-Free GraphQL (Beta) feeds and threads, more privacy and the iPhone Duo Feed Sidebar",
+    "url": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/tag/v1.15.11_4.2.0",
     "apolloVersion": "1.15.11",
-    "tweakVersion": "4.1.0"
+    "tweakVersion": "4.2.0"
   },
   "variants": {
     "standard": {
       "label": "Standard Apollo-Reborn build",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0.ipa",
-      "assetName": "Apollo-Reborn-4.1.0.ipa",
-      "size": 97880702
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0.ipa",
+      "assetName": "Apollo-Reborn-4.2.0.ipa",
+      "size": 98345899
     },
     "noExtensions": {
       "label": "Apollo-Reborn build without app extensions",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps_noext.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0-NOEXTENSIONS.ipa",
-      "assetName": "Apollo-Reborn-4.1.0-NOEXTENSIONS.ipa",
-      "size": 87624080
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0-NOEXTENSIONS.ipa",
+      "assetName": "Apollo-Reborn-4.2.0-NOEXTENSIONS.ipa",
+      "size": 88089309
     },
     "glass": {
       "label": "Apollo-Reborn build with Liquid Glass patch",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps_glass.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0-GLASS.ipa",
-      "assetName": "Apollo-Reborn-4.1.0-GLASS.ipa",
-      "size": 129416970
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0-GLASS.ipa",
+      "assetName": "Apollo-Reborn-4.2.0-GLASS.ipa",
+      "size": 135015868
     },
     "noExtensionsGlass": {
       "label": "Apollo-Reborn build without extensions and with Liquid Glass patch",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps_noext_glass.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0-GLASS-NOEXTENSIONS.ipa",
-      "assetName": "Apollo-Reborn-4.1.0-GLASS-NOEXTENSIONS.ipa",
-      "size": 119160349
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0-GLASS-NOEXTENSIONS.ipa",
+      "assetName": "Apollo-Reborn-4.2.0-GLASS-NOEXTENSIONS.ipa",
+      "size": 124759278
     },
     "glassIcons": {
       "label": "Apollo-Reborn build with the Liquid Glass icon catalog only",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps_glass_icons.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0-GLASSICONS.ipa",
-      "assetName": "Apollo-Reborn-4.1.0-GLASSICONS.ipa",
-      "size": 129416823
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0-GLASSICONS.ipa",
+      "assetName": "Apollo-Reborn-4.2.0-GLASSICONS.ipa",
+      "size": 135015721
     },
     "noExtensionsGlassIcons": {
       "label": "Apollo-Reborn build without extensions and with the Liquid Glass icon catalog only",
       "sourceURL": "https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/apps_noext_glass_icons.json",
-      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/Apollo-Reborn-4.1.0-GLASSICONS-NOEXTENSIONS.ipa",
-      "assetName": "Apollo-Reborn-4.1.0-GLASSICONS-NOEXTENSIONS.ipa",
-      "size": 119160200
+      "directDownloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/Apollo-Reborn-4.2.0-GLASSICONS-NOEXTENSIONS.ipa",
+      "assetName": "Apollo-Reborn-4.2.0-GLASSICONS-NOEXTENSIONS.ipa",
+      "size": 124759129
     }
   },
   "packages": {
     "rootful": {
-      "downloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/com.apollo.reborn_4.1.0_iphoneos-arm.deb",
-      "assetName": "com.apollo.reborn_4.1.0_iphoneos-arm.deb",
-      "size": 13494912
+      "downloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/com.apollo.reborn_4.2.0_iphoneos-arm.deb",
+      "assetName": "com.apollo.reborn_4.2.0_iphoneos-arm.deb",
+      "size": 13828840
     },
     "rootless": {
-      "downloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.1.0/com.apollo.reborn_4.1.0_iphoneos-arm64_rootless.deb",
-      "assetName": "com.apollo.reborn_4.1.0_iphoneos-arm64_rootless.deb",
-      "size": 13500948
+      "downloadURL": "https://github.com/Apollo-Reborn/Apollo-Reborn/releases/download/v1.15.11_4.2.0/com.apollo.reborn_4.2.0_iphoneos-arm64_rootless.deb",
+      "assetName": "com.apollo.reborn_4.2.0_iphoneos-arm64_rootless.deb",
+      "size": 13826110
     }
   }
 }
