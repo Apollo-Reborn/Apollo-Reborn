@@ -73,6 +73,22 @@ struct ApolloThemeSizeRange { CGSize min; CGSize max; };
 @interface _TtC6Apollo22CommentsHeaderCellNode : ASDisplayNode
 @end
 
+// The up/down vote arrow button (also Save in the comments quick bar). Its
+// iconNode is the ASImageNode the "Colorize Vote Arrows" option retints.
+@interface _TtC6Apollo19DualStateButtonNode : ASDisplayNode
+- (void)setAutomaticallyManagesSubnodes:(BOOL)automaticallyManagesSubnodes;
+@end
+
+// Zeroing-weak reference from a vote button's iconNode back to the button.
+// Weak because the button owns the icon (a strong reference would be a cycle)
+// and Texture may release the two on different queues.
+@interface ApolloThemeVoteArrowButtonBox : NSObject
+@property (nonatomic, weak) id button;
+@end
+
+@implementation ApolloThemeVoteArrowButtonBox
+@end
+
 // ===========================================================================
 // Runtime state
 // ===========================================================================
@@ -2179,55 +2195,173 @@ void ApolloThemeRuntimeInvalidate(void) {
 // appearance update via `[iconNode setImageModificationBlock:
 // ASImageNodeTintColorModificationBlock(color)]` — RE'd in sub_10044bc94
 // (Apollo 1.15.11): `color` is plain white while the vote is active
-// (isActive==1, drawn over a separate green/blue-violet backgroundNode pill
-// keyed on the `type` ivar) and a neutral gray (Apollo's shared
-// tertiary-label palette helper) while inactive. We only retint the inactive
-// case — swapping the idle gray for the theme's accent — and leave the
-// active white-on-green/blue-violet pill alone, since that pairing is the
-// actual "you voted this way" signal and forcing both directions to the same
-// accent would erase it. Since ASImageNodeTintColorModificationBlock is
+// (isActive==1, drawn over a separate backgroundNode pill keyed on the `type`
+// ivar: orange for upvote, blue-violet for downvote, green for Save) and a
+// neutral gray (Apollo's shared tertiary-label palette helper) while
+// inactive. We only retint the inactive case — swapping the idle gray for
+// the theme's accent — and leave the active white-on-pill state alone, since
+// that pairing is the actual "you voted this way" signal and forcing both
+// directions to the same accent would erase it. Since
+// ASImageNodeTintColorModificationBlock is
 // AsyncDisplayKit's own public C entry point (not an Apollo-private
 // address), we intercept the ObjC sink that consumes its result —
 // setImageModificationBlock: — rather than the private colour-selection
-// helper itself. Scoped to DualStateButtonNode's iconNode via supernode,
-// since ASImageNode.setImageModificationBlock: is otherwise used for
-// arbitrary icon tinting app-wide.
+// helper itself. Scoped to DualStateButtonNode's iconNode via the button
+// reference recorded below, since ASImageNode.setImageModificationBlock: is
+// otherwise used for arbitrary icon tinting app-wide.
 
 // AsyncDisplayKit is loaded into the host process by Apollo itself, but the
 // tweak dylib doesn't link against it — resolve this public C entry point at
 // runtime (like the rest of this file resolves Apollo/Texture classes via
 // objc_getClass) rather than linking the framework in just for one symbol.
-typedef id (*ASImageNodeTintColorModificationBlockFn)(UIColor *color);
+//
+// The modification block is `UIImage *(^)(UIImage *image,
+// ASPrimitiveTraitCollection traitCollection)` in Apollo's bundled Texture.
+// The trait collection is the displaying node's own, passed by value as a
+// 0x70-byte struct (ASPrimitiveTraitCollectionFromUITraitCollection fills
+// 0x00-0x6F; the tint block's invoke copies the same 0x70 bytes). It is opaque
+// here and only ever handed back to Texture.
+typedef struct { uint64_t opaque[14]; } ApolloThemeASPrimitiveTraitCollection;
+typedef UIImage *(^ApolloThemeASImageModificationBlock)(UIImage *image, ApolloThemeASPrimitiveTraitCollection traitCollection);
+
+typedef ApolloThemeASImageModificationBlock (*ASImageNodeTintColorModificationBlockFn)(UIColor *color);
 static ASImageNodeTintColorModificationBlockFn ASImageNodeTintColorModificationBlockPtr(void) {
     static ASImageNodeTintColorModificationBlockFn fn;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         fn = (ASImageNodeTintColorModificationBlockFn)dlsym(RTLD_DEFAULT, "ASImageNodeTintColorModificationBlock");
+        if (!fn) ApolloLog(@"ThemeRuntime: vote arrow accent NOT applied: ASImageNodeTintColorModificationBlock not found");
     });
     return fn;
 }
+
+// Light or dark for the node a modification block is drawing, from the trait
+// collection Texture hands the block. This is the app's own mode: Apollo's
+// manual / scheduled Light and Dark put it on the window, the nodes inherit
+// it, and Texture's display queues do not see it any other way (their ambient
+// UITraitCollection follows iOS, not Apollo).
+typedef UITraitCollection *(*ASPrimitiveTraitCollectionToUITraitCollectionFn)(ApolloThemeASPrimitiveTraitCollection traitCollection);
+static ApolloThemeMode ApolloThemeModeForASTraitCollection(ApolloThemeASPrimitiveTraitCollection traitCollection) {
+    static ASPrimitiveTraitCollectionToUITraitCollectionFn fn;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fn = (ASPrimitiveTraitCollectionToUITraitCollectionFn)dlsym(RTLD_DEFAULT, "ASPrimitiveTraitCollectionToUITraitCollection");
+        if (!fn) ApolloLog(@"ThemeRuntime: ASPrimitiveTraitCollectionToUITraitCollection NOT found, vote arrows fall back to the ambient mode");
+    });
+    UIUserInterfaceStyle style = fn ? fn(traitCollection).userInterfaceStyle : UIUserInterfaceStyleUnspecified;
+    if (style == UIUserInterfaceStyleUnspecified) return CurrentRuntimeMode();
+    return style == UIUserInterfaceStyleDark ? ApolloThemeModeDark : ApolloThemeModeLight;
+}
+
+// iconNode -> its DualStateButtonNode, through ApolloThemeVoteArrowButtonBox.
+//
+// The icon's supernode cannot tell us this. The button manages its subnodes
+// automatically, so the icon is only attached at the button's first layout,
+// and Apollo tints it before that: once in the button's Swift init
+// (sub_10044b514 -> sub_10044bc94) and again when the owning cell applies the
+// post's vote state (sub_10044b264), both usually on a Texture background
+// queue. Keyed on supernode, every arrow created while the option was on kept
+// Apollo's gray until something retinted it in place (a theme reload, a vote),
+// which is why the option looked like it reset on relaunch and on every newly
+// scrolled-in cell.
+static const void *kApolloThemeVoteArrowButtonKey = &kApolloThemeVoteArrowButtonKey;
+
+static id ApolloThemeVoteArrowButtonForIcon(id iconNode) {
+    ApolloThemeVoteArrowButtonBox *box = objc_getAssociatedObject(iconNode, kApolloThemeVoteArrowButtonKey);
+    return box.button;
+}
+
+// YES while `button` draws its icon in Apollo's themed idle gray: no vote cast
+// (isActive==0) and not the always-white variant (colorType==0) the fullscreen
+// media viewer uses over the photo, which must stay white like the rest of
+// that screen's controls. A missing ivar reads as "not idle gray", so an
+// unknown layout leaves Apollo's own tint alone.
+static BOOL ApolloThemeVoteArrowButtonIsIdleGray(id button) {
+    static ptrdiff_t activeOffset = -1, colorTypeOffset = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        activeOffset = ApolloIvarOffset(ApolloClassDualStateButtonNode, "isActive");
+        colorTypeOffset = ApolloIvarOffset(ApolloClassDualStateButtonNode, "colorType");
+        if (activeOffset < 0 || colorTypeOffset < 0) {
+            ApolloLog(@"ThemeRuntime: vote arrow accent NOT applied: DualStateButtonNode isActive/colorType ivar missing");
+        }
+    });
+    if (activeOffset < 0 || colorTypeOffset < 0) return NO;
+    const uint8_t *base = (const uint8_t *)(__bridge void *)button;
+    return base[activeOffset] == 0 && base[colorTypeOffset] != 0;
+}
+
+// The block an idle vote arrow gets in place of Apollo's gray tint
+// (`apolloBlock`). `light` / `dark` are the two modes' "Colorize Vote Arrows"
+// settings, at least one of them on.
+//
+// Both on (one theme for both modes, the usual case): the accent tint. Its
+// colour is dynamic, so the draw picks the right mode's accent by itself.
+//
+// Only one on (separate light and dark themes that differ, or a theme whose
+// other mode has the option off): which block applies depends on the mode the
+// arrow is drawn in, and that cannot be read here. This runs on whatever queue
+// built the cell, where UITraitCollection.currentTraitCollection is iOS's
+// appearance rather than Apollo's. So hand Texture a block that chooses at
+// draw time from the node's own traits and otherwise defers to Apollo's.
+static id ApolloThemeVoteArrowModificationBlock(BOOL light, BOOL dark, id apolloBlock) {
+    ASImageNodeTintColorModificationBlockFn tintFn = ASImageNodeTintColorModificationBlockPtr();
+    UIColor *accent = tintFn ? ApolloThemeRuntimeColor(ApolloThemeTokenAccent) : nil;
+    if (!accent) return apolloBlock;
+    ApolloThemeASImageModificationBlock accentBlock = tintFn(accent);
+    if (!accentBlock) return apolloBlock;
+    if (light && dark) return accentBlock;
+
+    ApolloThemeASImageModificationBlock grayBlock = apolloBlock;
+    ApolloThemeASImageModificationBlock perModeBlock = ^UIImage *(UIImage *image, ApolloThemeASPrimitiveTraitCollection traitCollection) {
+        BOOL colorize = ApolloThemeModeForASTraitCollection(traitCollection) == ApolloThemeModeDark ? dark : light;
+        ApolloThemeASImageModificationBlock tint = colorize ? accentBlock : grayBlock;
+        return tint ? tint(image, traitCollection) : image;
+    };
+    return perModeBlock;
+}
+
+%hook _TtC6Apollo19DualStateButtonNode
+
+// The one ObjC message the Swift init (sub_10044b514) sends to the button
+// between storing its ivars and the first icon tint, so it is where the icon
+// learns which button it belongs to. Nothing else in Apollo sends it to this
+// class; a repeat would only find the box already there. Recorded whether or
+// not the option is on, so turning it on later can retint the arrows that
+// already exist.
+- (void)setAutomaticallyManagesSubnodes:(BOOL)automaticallyManagesSubnodes {
+    %orig;
+    id iconNode = ApolloObjectIvar(self, "iconNode");
+    if (!iconNode) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            ApolloLog(@"ThemeRuntime: vote arrow accent NOT applied: DualStateButtonNode has no iconNode at init");
+        });
+        return;
+    }
+    if (objc_getAssociatedObject(iconNode, kApolloThemeVoteArrowButtonKey)) return;
+    ApolloThemeVoteArrowButtonBox *box = [ApolloThemeVoteArrowButtonBox new];
+    box.button = self;
+    objc_setAssociatedObject(iconNode, kApolloThemeVoteArrowButtonKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+%end
 
 %hook ASImageNode
 
 - (void)setImageModificationBlock:(id)block {
     const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
-    if (snapshot->enabled && snapshot->voteArrowsAccent[CurrentRuntimeMode()]) {
-        Class dualStateCls = ApolloClassDualStateButtonNode;
-        id supernode = dualStateCls ? [(ASDisplayNode *)self supernode] : nil;
+    BOOL light = snapshot->voteArrowsAccent[ApolloThemeModeLight];
+    BOOL dark = snapshot->voteArrowsAccent[ApolloThemeModeDark];
+    if (snapshot->enabled && (light || dark)) {
+        id button = ApolloThemeVoteArrowButtonForIcon(self);
         // isActive==YES is Apollo's own "this is the cast vote" state (white
-        // icon over its green/blue-violet backgroundNode pill) — leave that
-        // alone so the pill's own colour still reads as feedback. Only the
-        // idle/neutral-gray icon (isActive==NO) gets the accent tint.
-        if ([supernode isMemberOfClass:dualStateCls] && !MSHookIvar<BOOL>(supernode, "isActive")) {
-            ASImageNodeTintColorModificationBlockFn tintFn = ASImageNodeTintColorModificationBlockPtr();
-            UIColor *accent = tintFn ? ApolloThemeRuntimeColor(ApolloThemeTokenAccent) : nil;
-            if (accent) {
-                id accentBlock = tintFn(accent);
-                if (accentBlock) {
-                    %orig(accentBlock);
-                    return;
-                }
-            }
+        // icon over its orange/blue-violet/green backgroundNode pill) — leave
+        // that alone so the pill's own colour still reads as feedback. Only
+        // the idle/neutral-gray icon gets the accent tint.
+        if (button && ApolloThemeVoteArrowButtonIsIdleGray(button)) {
+            %orig(ApolloThemeVoteArrowModificationBlock(light, dark, block));
+            return;
         }
     }
     %orig;
@@ -2594,6 +2728,12 @@ static char kApolloNavigationDualTitleTintPinnedKey;
         BOOL haveTM = objc_getClass("_TtC6Apollo12ThemeManager") != nil;
         if (haveTM) %init(ApolloThemeRuntimeManagerHook);
         ApolloLog(@"ThemeRuntime: ctor — UIColor hooks installed, ThemeManager hook=%d", haveTM);
+        // Colorize Vote Arrows hangs off DualStateButtonNode's init-time
+        // setAutomaticallyManagesSubnodes: (see the vote arrow section). Without
+        // the class or the selector that hook installed nothing and the option
+        // would silently do nothing, so say so.
+        if (![objc_getClass("_TtC6Apollo19DualStateButtonNode") instancesRespondToSelector:@selector(setAutomaticallyManagesSubnodes:)])
+            ApolloLog(@"ThemeRuntime: vote arrow accent NOT installed: DualStateButtonNode / setAutomaticallyManagesSubnodes: missing");
         // Crash kill-switch bookkeeping + initial compile.
         ApolloThemeStore *store = [ApolloThemeStore shared];
         ApolloThemeGalleryRegisterWithStore();
