@@ -214,6 +214,17 @@ static void TestReleaseNotesFromSource(void) {
           && ApolloUpdateReleaseNotesFromSource(@{@"apps": @[]}, @"3.8.0", @"3.9.0").count == 0, @"bad sources are empty");
 }
 
+static void TestReleaseNotesForVersion(void) {
+    ApolloUpdateReleaseNotes *installed = ApolloUpdateReleaseNotesForVersion(SampleSource(), @"3.8.5");
+    CHECK([installed.version isEqualToString:@"3.8.5"] && installed.blocks.count == 2, @"exact version found");
+    CHECK([ApolloUpdateReleaseNotesForVersion(SampleSource(), @"v3.9.0-2").version isEqualToString:@"3.9.0"], @"v prefix and dpkg revision tolerated");
+    CHECK(ApolloUpdateReleaseNotesForVersion(SampleSource(), @"3.8.9") == nil, @"empty notes are nil");
+    CHECK(ApolloUpdateReleaseNotesForVersion(SampleSource(), @"3.7.0") == nil, @"missing version is nil");
+    NSDictionary *flat = @{@"apps": @[@{@"version": @"3.9.0", @"versionDescription": @"Top level notes"}]};
+    CHECK([ApolloUpdateReleaseNotesForVersion(flat, @"3.9.0").version isEqualToString:@"3.9.0"], @"falls back to versionDescription");
+    CHECK(ApolloUpdateReleaseNotesForVersion(nil, @"3.9.0") == nil, @"bad source is nil");
+}
+
 int main(void) {
     @autoreleasepool {
         TestVersionCompare();
@@ -225,6 +236,7 @@ int main(void) {
         TestNormalizedVersion();
         TestReleaseNotesParse();
         TestReleaseNotesFromSource();
+        TestReleaseNotesForVersion();
     }
     if (sFailures) {
         fprintf(stderr, "update_manifest_tests: %d check(s) failed\n", sFailures);

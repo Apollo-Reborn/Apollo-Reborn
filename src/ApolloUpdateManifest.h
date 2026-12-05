@@ -115,6 +115,10 @@ NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id _Null
                                                                         NSString *installedVersion,
                                                                         NSString *latestVersion);
 
+// The notes of exactly `version` (What's New's Release Notes for the installed build), or nil
+// when the source doesn't list it.
+ApolloUpdateReleaseNotes *_Nullable ApolloUpdateReleaseNotesForVersion(id _Nullable sourceJSON, NSString *version);
+
 #ifdef __cplusplus
 }
 #endif

@@ -11,6 +11,7 @@
 
 static NSString *const kUpdateManifestURL =
     @"https://raw.githubusercontent.com/Apollo-Reborn/Apollo-Reborn/main/release-manifest.json";
+static NSString *const kUpdateReleasesPageURL = @"https://github.com/Apollo-Reborn/Apollo-Reborn/releases";
 static const NSTimeInterval kUpdateCheckInterval = 15 * 60;
 static const NSTimeInterval kUpdateFailureRetryInterval = 5 * 60;
 static const NSTimeInterval kUpdateReminderInterval = 24 * 60 * 60;
@@ -147,30 +148,57 @@ static void ApolloUpdateFetchLatest(void (^completion)(ApolloUpdateInfo *latest)
     [session finishTasksAndInvalidate];
 }
 
-// Fetched when the update sheet appears: the source JSON carries the notes of every release
-// (apps[].versions[].localizedDescription).
-void ApolloUpdateFetchReleaseNotes(ApolloUpdateInfo *info, void (^completion)(NSArray<ApolloUpdateReleaseNotes *> *notes)) {
-    NSURL *url = info.notesSourceURL;
+static NSURL *ApolloUpdateNotesSourceURL(ApolloUpdateInfo *info) {
 #if APOLLO_SIM_BUILD
     const char *override = getenv("APOLLO_UPDATE_NOTES_URL");
-    if (override && *override) url = [NSURL URLWithString:@(override)];
+    if (override && *override) return [NSURL URLWithString:@(override)];
 #endif
-    if (!url) { dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); }); return; }
-    NSString *installed = ApolloUpdateInstalledVersion();
-    NSString *latest = info.version;
+    return info.notesSourceURL;
+}
+
+// Reads the source JSON at `url` (apps[].versions[].localizedDescription carries every release's
+// notes) and hands it to `parse` off the main queue. `json` is nil when the fetch failed.
+static void ApolloUpdateFetchNotesSource(NSURL *url, void (^parse)(id _Nullable json)) {
+    if (!url) { parse(nil); return; }
     NSURLSession *session = ApolloUpdateSession();
     [[session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)response statusCode] : 0;
-        NSArray<ApolloUpdateReleaseNotes *> *notes = nil;
+        id json = nil;
         if (data && !error && (status == 200 || url.isFileURL)) {
-            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if ([json isKindOfClass:NSDictionary.class]) notes = ApolloUpdateReleaseNotesFromSource(json, installed, latest);
+            json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (![json isKindOfClass:NSDictionary.class]) json = nil;
         }
-        ApolloLog(@"[update] notes fetch status=%ld error=%@ releases=%ld",
-                  (long)status, error.localizedDescription ?: @"none", (long)(notes ? notes.count : -1));
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(notes); });
+        ApolloLog(@"[update] notes fetch status=%ld error=%@ parsed=%d",
+                  (long)status, error.localizedDescription ?: @"none", json != nil);
+        parse(json);
     }] resume];
     [session finishTasksAndInvalidate];
+}
+
+// Fetched when the update sheet appears.
+void ApolloUpdateFetchReleaseNotes(ApolloUpdateInfo *info, void (^completion)(NSArray<ApolloUpdateReleaseNotes *> *notes)) {
+    NSString *installed = ApolloUpdateInstalledVersion();
+    NSString *latest = info.version;
+    ApolloUpdateFetchNotesSource(ApolloUpdateNotesSourceURL(info), ^(id json) {
+        NSArray<ApolloUpdateReleaseNotes *> *notes = json ? ApolloUpdateReleaseNotesFromSource(json, installed, latest) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(notes); });
+    });
+}
+
+void ApolloUpdateFetchInstalledReleaseNotes(void (^completion)(ApolloUpdateReleaseNotes *notes, BOOL failed, NSURL *releaseURL)) {
+    NSString *installed = ApolloUpdateInstalledVersion();
+    ApolloUpdateFetchLatest(^(ApolloUpdateInfo *latest) {
+        // The manifest's release page is only this build's while it is the newest release.
+        NSURL *releaseURL = (latest && ApolloUpdateCompareVersions(latest.version, installed) == NSOrderedSame)
+            ? latest.releaseURL : [NSURL URLWithString:kUpdateReleasesPageURL];
+        NSURL *sourceURL = ApolloUpdateNotesSourceURL(latest);
+        if (!sourceURL) { completion(nil, YES, releaseURL); return; }
+        ApolloUpdateFetchNotesSource(sourceURL, ^(id json) {
+            ApolloUpdateReleaseNotes *notes = json ? ApolloUpdateReleaseNotesForVersion(json, installed) : nil;
+            ApolloLog(@"[update] installed notes %@ -> %@", installed, notes ? @"found" : json ? @"none" : @"failed");
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(notes, json == nil, releaseURL); });
+        });
+    });
 }
 
 static void ApolloUpdateApplyResult(ApolloUpdateInfo *latest) {

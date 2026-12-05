@@ -217,7 +217,8 @@ static ApolloUpdateReleaseNotes *ApolloUpdateNotesEntry(NSString *version, id da
     return notes;
 }
 
-NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id sourceJSON, NSString *installedVersion, NSString *latestVersion) {
+// Every release in `sourceJSON` that `wanted` accepts, newest first, at most 8.
+static NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesMatching(id sourceJSON, BOOL (^wanted)(NSString *version)) {
     if (![sourceJSON isKindOfClass:NSDictionary.class]) return @[];
     NSArray *apps = [sourceJSON[@"apps"] isKindOfClass:NSArray.class] ? sourceJSON[@"apps"] : nil;
     NSDictionary *app = nil;
@@ -228,23 +229,18 @@ NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id sourc
     }
     if (!app) return @[];
 
-    BOOL (^inRange)(NSString *) = ^BOOL(NSString *version) {
-        return ApolloUpdateCompareVersions(version, installedVersion) == NSOrderedDescending
-            && ApolloUpdateCompareVersions(version, latestVersion) != NSOrderedDescending;
-    };
-
     NSMutableArray<ApolloUpdateReleaseNotes *> *result = [NSMutableArray array];
     NSArray *versions = [app[@"versions"] isKindOfClass:NSArray.class] ? app[@"versions"] : nil;
     for (id entry in versions) {
         if (![entry isKindOfClass:NSDictionary.class]) continue;
         NSString *version = ApolloUpdateString(entry[@"version"]);
-        if (!version || !inRange(version)) continue;
+        if (!version || !wanted(version)) continue;
         ApolloUpdateReleaseNotes *notes = ApolloUpdateNotesEntry(version, entry[@"date"], entry[@"localizedDescription"]);
         if (notes) [result addObject:notes];
     }
     if (!result.count && !versions.count) {
         NSString *version = ApolloUpdateString(app[@"version"]);
-        if (version && inRange(version)) {
+        if (version && wanted(version)) {
             ApolloUpdateReleaseNotes *notes = ApolloUpdateNotesEntry(version, app[@"versionDate"], app[@"versionDescription"]);
             if (notes) [result addObject:notes];
         }
@@ -254,4 +250,17 @@ NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id sourc
     }];
     if (result.count > 8) [result removeObjectsInRange:NSMakeRange(8, result.count - 8)];
     return result;
+}
+
+NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id sourceJSON, NSString *installedVersion, NSString *latestVersion) {
+    return ApolloUpdateReleaseNotesMatching(sourceJSON, ^BOOL(NSString *version) {
+        return ApolloUpdateCompareVersions(version, installedVersion) == NSOrderedDescending
+            && ApolloUpdateCompareVersions(version, latestVersion) != NSOrderedDescending;
+    });
+}
+
+ApolloUpdateReleaseNotes *ApolloUpdateReleaseNotesForVersion(id sourceJSON, NSString *version) {
+    return ApolloUpdateReleaseNotesMatching(sourceJSON, ^BOOL(NSString *candidate) {
+        return ApolloUpdateCompareVersions(candidate, version) == NSOrderedSame;
+    }).firstObject;
 }
