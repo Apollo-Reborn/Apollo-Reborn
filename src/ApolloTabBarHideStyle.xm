@@ -38,22 +38,31 @@ BOOL ApolloTabBarHideBarsEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyNativeHideBarsOnScroll];
 }
 
+// iPad offers no Left or Right: UIKit can't collapse its tab bar to one side
+// there, so its options start at Fade.
+static ApolloTabBarHideStyle ApolloTabBarHideStyleFirstOption(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? ApolloTabBarHideStyleFade
+                                                                              : ApolloTabBarHideStyleLeft;
+}
+
 NSInteger ApolloTabBarHideStyleCurrentOptionIndex(void) {
     return MIN(ApolloTabBarHideStyleMinimize,
-               MAX(ApolloTabBarHideStyleLeft, sTabBarHideStyle));
+               MAX(ApolloTabBarHideStyleFirstOption(), sTabBarHideStyle)) - ApolloTabBarHideStyleFirstOption();
 }
 
 NSArray<NSString *> *ApolloTabBarHideStyleOptionTitles(void) {
     static NSArray<NSString *> *titles;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        titles = @[@"Left", @"Right", @"Fade", @"Down", @"Minimize"];
+        NSArray<NSString *> *all = @[@"Left", @"Right", @"Fade", @"Down", @"Minimize"];
+        titles = [all subarrayWithRange:NSMakeRange(ApolloTabBarHideStyleFirstOption(),
+                                                    all.count - ApolloTabBarHideStyleFirstOption())];
     });
     return titles;
 }
 
 NSString *ApolloTabBarHideStyleCurrentTitle(void) {
-    // The index is clamped to the enum range, which matches the titles array.
+    // The index is clamped to the offered range, which matches the titles array.
     return ApolloTabBarHideStyleOptionTitles()[ApolloTabBarHideStyleCurrentOptionIndex()];
 }
 
@@ -143,7 +152,7 @@ static void TabBarHideStyleRelayoutVisibleTabBars(void) {
 
 static void TabBarHideStyleSet(ApolloTabBarHideStyle style) {
     style = (ApolloTabBarHideStyle)MIN(ApolloTabBarHideStyleMinimize,
-                                      MAX(ApolloTabBarHideStyleLeft, style));
+                                      MAX(ApolloTabBarHideStyleFirstOption(), style));
     if (sTabBarHideStyle != style) {
         sTabBarHideStyle = style;
         [[NSUserDefaults standardUserDefaults] setInteger:style
@@ -174,7 +183,7 @@ void ApolloTabBarHideBarsSetEnabled(BOOL enabled) {
 }
 
 void ApolloTabBarHideStyleApplyOptionIndex(NSInteger optionIndex) {
-    TabBarHideStyleSet((ApolloTabBarHideStyle)optionIndex);   // clamps
+    TabBarHideStyleSet((ApolloTabBarHideStyle)(optionIndex + ApolloTabBarHideStyleFirstOption()));   // clamps
     TabBarHideStyleReconcileRuntime();
 }
 

@@ -137,7 +137,9 @@ extern Class ApolloClassUIContextMenuPlatformMetricsGlass;
 extern Class ApolloClassUIContinuousSelectionGestureRecognizer;
 extern Class ApolloClassUICornerConfiguration;
 extern Class ApolloClassUIDropShadowView;
+extern Class ApolloClassUIFloatingTabBar;
 extern Class ApolloClassUIFloatingTabBarSelectionContainerView;
+extern Class ApolloClassUIFloatingTabBarItemView;
 extern Class ApolloClassUIGlassEffect;
 // UIKit._UITabBarItemPlatterView (Swift): the tab platter of the iOS 27 floating/side-rail tab bar.
 extern Class ApolloClassUITabBarItemPlatterView;

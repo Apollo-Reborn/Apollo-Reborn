@@ -15,6 +15,7 @@
 #import "ipad/ApolloPaneLayout.h"
 #import "ipad/ApolloPaneSplitViewController.h"
 #import "ApolloUserAvatars.h"
+#import "ApolloIPadTabBarBottom.h"
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
 #import "ApolloSwiftRuntime.h"
@@ -86,13 +87,15 @@ static BOOL ApolloNativeHideBarsOnScrollPreferenceEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyNativeHideBarsOnScroll];
 }
 
+// UIKit's minimize can't move the iPad top tabs, so every style takes the
+// custom path there. iPad's bottom tabs are UIKit's bar and need nothing.
 static BOOL ApolloTabBarCustomPresentationEnabled(void) {
-    return ApolloTabBarHideStyleUsesCustomPresentation(sTabBarHideStyle);
+    return ApolloTabBarHideStyleUsesCustomPresentation(sTabBarHideStyle) || ApolloIPadTabsNeedScrollHiding();
 }
 
 static BOOL ApolloTabBarManualNativeMorphEnabled(void) {
-    return sTabBarHideStyle == ApolloTabBarHideStyleLeft ||
-           sTabBarHideStyle == ApolloTabBarHideStyleRight;
+    return (sTabBarHideStyle == ApolloTabBarHideStyleLeft ||
+            sTabBarHideStyle == ApolloTabBarHideStyleRight) && !ApolloIPadTabsNeedScrollHiding();
 }
 
 static ApolloTabBarMinimizeBehavior ApolloDesiredTabBarMinimizeBehavior(BOOL enabled) {
@@ -858,7 +861,9 @@ static void ApolloSetTabBarPresentationHidden(UITabBarController *tbc,
     if (hidden && state.scrollToTopOwner &&
         state.scrollToTopOwner.navigationController.topViewController == state.scrollToTopOwner) return;
     ApolloTabBarHideStyle style = sTabBarHideStyle;
-    if (style == ApolloTabBarHideStyleMinimize || (!hidden && state.compactPill)) {
+    // Minimize's pill grows out of UIKit's bottom bar, which the iPad top tabs lack.
+    BOOL minimizes = style == ApolloTabBarHideStyleMinimize && !ApolloIPadTabsNeedScrollHiding();
+    if (minimizes || (!hidden && state.compactPill)) {
         ApolloSetMinimizePresentation(tbc, hidden && style == ApolloTabBarHideStyleMinimize, animated, reason);
         return;
     }

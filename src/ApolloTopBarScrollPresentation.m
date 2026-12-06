@@ -9,6 +9,7 @@
 #import <math.h>
 #import <string.h>
 #import "ApolloClasses.h"
+#import "ApolloIPadTabBarBottom.h"
 
 static char kApolloTopBarScrollStateKey;
 static char kApolloTopBarScrollToTopActiveKey;
@@ -445,9 +446,20 @@ static void ApolloTopBarAnimate(ApolloTopBarScrollState *state, CGFloat from, CG
     for (ApolloTopBarHeaderPart *part in state.headerParts) ApolloTopBarCopyAnimationToHeader(state, part);
 }
 
+// iPad's top tabs sit above the header, so every path that hides or reveals
+// the selected tab's header moves them too (a push reveals it directly).
+static void ApolloTopBarSyncIPadTopTabs(UINavigationController *controller, BOOL animated) {
+    UITabBarController *tabs = controller.tabBarController;
+    if (!tabs || tabs.selectedViewController != controller) return;
+    ApolloIPadTopTabsSetHeaderHidden(tabs, ApolloTopBarState(controller).hidden, animated);
+}
+
 void ApolloTopBarRestoreNavigationController(UINavigationController *controller) {
     ApolloTopBarScrollState *state = ApolloTopBarState(controller);
-    if (!state) return;
+    if (!state) {
+        ApolloTopBarSyncIPadTopTabs(controller, NO);
+        return;
+    }
     state.generation++;
     ApolloTopBarRestoreHeaderParts(state);
     [sApolloTopBarActiveStates removeObject:state];
@@ -456,9 +468,10 @@ void ApolloTopBarRestoreNavigationController(UINavigationController *controller)
     state.bar.accessibilityElementsHidden = state.originalAccessibilityHidden;
     objc_setAssociatedObject(controller, &kApolloTopBarScrollStateKey, nil,
         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloTopBarSyncIPadTopTabs(controller, NO);
 }
 
-static void ApolloTopBarSetNavigationHidden(UINavigationController *controller, BOOL hidden,
+static void ApolloTopBarApplyNavigationHidden(UINavigationController *controller, BOOL hidden,
     BOOL animated, NSString *reason) {
     if (!controller) return;
     if (ApolloDuoUsesAdaptiveBars()) {
@@ -526,6 +539,12 @@ static void ApolloTopBarSetNavigationHidden(UINavigationController *controller, 
     ApolloTopBarAnimate(state, from, state.hiddenOffset, animated);
     ApolloLog(@"[AutoHideTopBar] %@ offset=%.1f headerEffects=%lu reason=%@",
         hidden ? @"hidden" : @"revealed", state.hiddenOffset, (unsigned long)state.headerParts.count, reason);
+}
+
+static void ApolloTopBarSetNavigationHidden(UINavigationController *controller, BOOL hidden,
+    BOOL animated, NSString *reason) {
+    ApolloTopBarApplyNavigationHidden(controller, hidden, animated, reason);
+    ApolloTopBarSyncIPadTopTabs(controller, animated);
 }
 
 void ApolloTopBarRevealNavigationController(UINavigationController *controller, NSString *reason) {
