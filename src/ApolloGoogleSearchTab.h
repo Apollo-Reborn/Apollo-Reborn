@@ -1,8 +1,8 @@
 #import <UIKit/UIKit.h>
 
 // Search tab "Google" mode glue (ApolloGoogleSearchTab.m). Apollo's
-// SearchViewController is hooked in exactly one place, ApolloSearchTabFixes.xm;
-// those hooks call these entry points.
+// SearchViewController search hooks live in ApolloSearchTabFixes.xm; those
+// hooks call these entry points.
 
 #ifdef __cplusplus
 extern "C" {
