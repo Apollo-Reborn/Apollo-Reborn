@@ -238,6 +238,44 @@ int main(void) {
         CHECK(comments.gateWarning == nil && comments.waitingForRateLimit, "only a list of posts is gated; the others keep their rate-limit wait");
         ApolloListRecordGate(nil, @"Content Advisory", @"Drugs", nil);
     }
+
+    // A profile's empty Posts (issue #1829): which listing paths are a profile's posts, and what
+    // the list says in place of Apollo's "No submitted posts".
+    {
+        CHECK([ApolloListSubmittedUsername(@"user/TheIType/submitted.json") isEqualToString:@"TheIType"], "a profile's posts path names the profile");
+        CHECK([ApolloListSubmittedUsername(@"/user/TheIType/submitted/.json") isEqualToString:@"TheIType"], "slashes around the path don't matter");
+        CHECK([ApolloListSubmittedUsername(@"user/TheIType/submitted") isEqualToString:@"TheIType"], "nor does the extension");
+        CHECK(ApolloListSubmittedUsername(@"user/TheIType/upvoted.json") == nil, "a profile's upvoted posts aren't its posts");
+        CHECK(ApolloListSubmittedUsername(@"user/TheIType/comments.json") == nil, "nor its comments");
+        CHECK(ApolloListSubmittedUsername(@"r/submitted/hot.json") == nil, "a subreddit named submitted isn't a profile");
+        CHECK(ApolloListSubmittedUsername(@"user/submitted") == nil, "a path too short for a list isn't one");
+        CHECK(ApolloListSubmittedUsername(nil) == nil, "no path, no profile");
+
+        ApolloListLoadState *posts = State(nil);
+        posts.kind = ApolloListKindPosts;
+        posts.username = @"TheIType";
+        posts.requestUsername = @"someoneelse";
+        CHECK(ApolloListHiddenPostsText(posts) == nil, "a list still loading keeps Apollo's state");
+        posts.outcome = ApolloListOutcomeEmpty;
+        CHECK([ApolloListHiddenPostsText(posts) isEqualToString:@"No posts to show.\nu/⁠TheIType may keep their posts hidden."],
+              "someone else's empty posts may be hidden");
+        posts.requestUsername = nil;
+        CHECK(ApolloListHiddenPostsText(posts) != nil, "signed out (the API key's app-only token) is someone else too");
+        posts.requestUsername = @"theitype";
+        CHECK(ApolloListHiddenPostsText(posts) == nil, "the account's own empty posts are no posts, as Apollo says");
+        posts.requestUsername = @"someoneelse";
+        posts.timeFiltered = YES;
+        CHECK([ApolloListHiddenPostsText(posts) isEqualToString:@"No posts in this time range"], "a time range says so, like Comments");
+        posts.timeFiltered = NO;
+        posts.outcome = ApolloListOutcomeFailed;
+        CHECK(ApolloListHiddenPostsText(posts) == nil, "a failed page isn't an empty one");
+        posts.outcome = ApolloListOutcomeEmpty;
+        posts.username = nil;
+        CHECK(ApolloListHiddenPostsText(posts) == nil, "Home, a subreddit or a profile's upvoted keep Apollo's text");
+        posts.username = @"TheIType";
+        posts.kind = ApolloListKindUserComments;
+        CHECK(ApolloListHiddenPostsText(posts) == nil, "only a Posts list");
+    }
     if (failures) {
         NSLog(@"%d list rate-limit check(s) failed", failures);
         return 1;
