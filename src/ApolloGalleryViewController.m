@@ -11,6 +11,7 @@
 #import "ApolloGalleryMediaActions.h"
 #import "ApolloCommon.h"
 #import "ApolloDeviceGeometry.h"
+#import "ApolloDuoUIKitCompatibility.h"
 #import "ApolloTagFilters.h"
 #import "ApolloThemeRuntime.h"
 #import "TagFiltersViewController.h"
@@ -1127,6 +1128,7 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self apollo_applyImmersiveNavigationAppearance];
+    [self apollo_installDuoBackItem];
 }
 
 - (void)dealloc {
@@ -1735,7 +1737,33 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
         [buttons addObject:sort];
     }
     [buttons addObject:self.filterBarButtonItem];
+    // On the unfolded Duo in landscape, UIKit would stack these in the
+    // trailing rail over the grid. Keep them in the top bar, which hides
+    // with the header while the grid scrolls.
+    if (@available(iOS 27.1, *)) {
+        for (UIBarButtonItem *button in buttons) button.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
+    }
     self.navigationItem.rightBarButtonItems = buttons;
+}
+
+// UIKit puts the system Back in the Duo's trailing rail, where it sits over
+// the grid; a Back item of our own can stay in the top bar with the others.
+- (void)apollo_installDuoBackItem {
+    if (@available(iOS 27.1, *)) {
+        NSArray<UIViewController *> *stack = self.navigationController.viewControllers;
+        if (!ApolloDeviceIsDuo() || self.navigationItem.hidesBackButton
+            || stack.count < 2 || stack.firstObject == self) return;
+        __weak typeof(self) weakSelf = self;
+        UIAction *action = [UIAction actionWithTitle:@"Back" image:[UIImage systemImageNamed:@"chevron.left"]
+                                          identifier:nil handler:^(__unused UIAction *sender) {
+            [weakSelf.navigationController popViewControllerAnimated:YES];
+        }];
+        UIBarButtonItem *back = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        back.accessibilityLabel = @"Back";
+        back.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
+        self.navigationItem.hidesBackButton = YES;
+        self.navigationItem.leftBarButtonItems = [@[back] arrayByAddingObjectsFromArray:self.navigationItem.leftBarButtonItems ?: @[]];
+    }
 }
 
 // A filled glyph while a filter is narrowing things down, so it's obvious at a
