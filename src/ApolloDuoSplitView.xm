@@ -6533,6 +6533,35 @@ BOOL ApolloDuoSplitForwardInSplit(UINavigationController *navigation) {
     return YES;
 }
 
+// Apollo's link router pushes onto the tab's outer stack, which the Search,
+// Inbox and Profile splits read as a sidebar pick that replaces the detail
+// column. A link tapped inside the detail page (a Community Highlights card
+// on a subreddit opened from Search) belongs on top of that page instead, so
+// Back returns to it. The router can push a run loop turn after the tap, so
+// the note lasts up to two seconds and the next outer push uses it up.
+static __weak UIView *sDuoSplitLinkSourceView;
+static CFTimeInterval sDuoSplitLinkSourceDeadline;
+
+void ApolloDuoSplitNoteLinkSource(UIView *view) {
+    sDuoSplitLinkSourceView = view;
+    sDuoSplitLinkSourceDeadline = CACurrentMediaTime() + 2.0;
+}
+
+static BOOL ApolloDuoSplitPushOntoLinkSource(ApolloDuoSplitState *state, UINavigationController *nav,
+                                             UIViewController *page, BOOL animated) {
+    if (nav != state.outer) return NO;
+    UIView *source = sDuoSplitLinkSourceView;
+    BOOL fresh = CACurrentMediaTime() < sDuoSplitLinkSourceDeadline;
+    sDuoSplitLinkSourceView = nil;
+    // The Posts split already opens these beside the feed.
+    if (!source || !fresh || !state.split || state.changing || state.feed) return NO;
+    UIViewController *detail = state.secondary.topViewController;
+    if (!source.window || !detail.isViewLoaded || ![source isDescendantOfView:detail.view]) return NO;
+    ApolloLog(@"[DuoSplit] %@ link from the detail page pushed %@ onto it", state.kind, NSStringFromClass(page.class));
+    [state.secondary pushViewController:page animated:animated];
+    return YES;
+}
+
 // Apollo opens a Reddit link in whichever tab is showing. On Duo Settings is
 // a split, so a subreddit or post opened from Safari there landed in the
 // Settings detail column and stayed. Open it from the Posts tab instead.
@@ -6565,6 +6594,7 @@ static BOOL ApolloDuoSplitRoutePush(UINavigationController *nav, UIViewControlle
         [page isKindOfClass:UISplitViewController.class]) return NO;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(nav, YES);
     if (ApolloDuoSplitRouteSettingsRedditContent(state, page, animated)) return YES;
+    if (ApolloDuoSplitPushOntoLinkSource(state, nav, page, animated)) return YES;
     if (state.feed && !state.changing && state.host.listPinned) {
         // Any navigation (a list pick, a shortcut, an opened link) ends the
         // pinned drawer; the paths below place the page in its column.
