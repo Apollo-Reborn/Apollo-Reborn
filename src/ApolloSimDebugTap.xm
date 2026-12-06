@@ -3789,6 +3789,119 @@ static void ApolloSimDebugTapNotification(CFNotificationCenterRef center, void *
             ApolloSimDebugTypeText(payload);
             return;
         }
+        // "staleselect [extra]": deliver a row selection to the on-screen list's
+        // ListAdapter for row objects.count + extra (default 0), one past the end:
+        // the state #1846 crashed in (Texture's table still had a row the adapter's
+        // objects no longer did when the tap's deferred selection arrived). Goes
+        // through every hook on -[ListAdapter tableNode:didSelectRowAtIndexPath:],
+        // the same chain as the crash report. Without the guard Apollo traps here.
+        if ([contents hasPrefix:@"staleselect"]) {
+            NSInteger extra = MAX(0, [[contents substringFromIndex:@"staleselect".length] integerValue]);
+            // The tallest on-screen ASTableView whose tableNode is driven by a
+            // ListAdapter (comments, inbox, profile lists).
+            Class adapterClass = objc_getClass("_TtC6Apollo11ListAdapter");
+            Class tableClass = objc_getClass("ASTableView");
+            SEL tableNodeSel = NSSelectorFromString(@"tableNode");
+            __block UIScrollView *best = nil;
+            __block id tableNode = nil, adapter = nil;
+            __block void (^walk)(UIView *) = nil;
+            void (^visit)(UIView *) = ^(UIView *view) {
+                if (view.hidden || view.alpha <= 0.01) return;
+                if (tableClass && [view isKindOfClass:tableClass] && [view respondsToSelector:tableNodeSel]) {
+                    id node = ((id (*)(id, SEL))objc_msgSend)(view, tableNodeSel);
+                    id delegate = [node respondsToSelector:@selector(delegate)] ? ((id (*)(id, SEL))objc_msgSend)(node, @selector(delegate)) : nil;
+                    UIScrollView *scroll = (UIScrollView *)view;
+                    if (adapterClass && [delegate isKindOfClass:adapterClass] &&
+                        (!best || scroll.contentSize.height > best.contentSize.height)) {
+                        best = scroll; tableNode = node; adapter = delegate;
+                    }
+                }
+                for (UIView *subview in view.subviews) walk(subview);
+            };
+            walk = visit;
+            for (UIWindow *window in ApolloAllWindows()) {
+                if (!window.hidden) visit(window);
+            }
+            walk = nil;
+            Ivar objectsIvar = adapterClass ? class_getInstanceVariable(adapterClass, "objects") : NULL;
+            if (!adapter || ![adapter isKindOfClass:adapterClass] || !objectsIvar) {
+                ApolloLog(@"[SimDebugTap] staleselect: no ListAdapter-backed list on screen (%@)", NSStringFromClass([best class]));
+                return;
+            }
+            uintptr_t buffer = *(uintptr_t *)((uint8_t *)(__bridge void *)adapter + ivar_getOffset(objectsIvar));
+            NSInteger count = buffer ? *(NSInteger *)(buffer + 0x10) : 0;
+            NSIndexPath *stale = [NSIndexPath indexPathForRow:count + extra inSection:0];
+            ApolloLog(@"[SimDebugTap] staleselect: selecting row %ld of %ld in %@", (long)stale.row, (long)count,
+                      NSStringFromClass([adapter class]));
+            ((void (*)(id, SEL, id, id))objc_msgSend)(adapter, @selector(tableNode:didSelectRowAtIndexPath:), tableNode, stale);
+            ApolloLog(@"[SimDebugTap] staleselect: returned without a crash");
+            return;
+        }
+        // "markedtext <text>": put <text> in the first-responder text view as marked
+        // (provisional) text at the caret, the way a Japanese/Chinese keyboard or an
+        // inline prediction does before it's committed. Apollo's composer
+        // textViewDidChange: returns early while markedTextRange is set, so this
+        // checks whether a u/ or r/ suggestion picked in that state leaves the
+        // search open (#1770). On iOS 27.1 it doesn't: the pick commits the marked
+        // text first, and the search ends.
+        if ([contents hasPrefix:@"markedtext "]) {
+            NSString *payload = [[contents substringFromIndex:@"markedtext ".length]
+                stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            __block UITextView *field = nil;
+            __block void (^walk)(UIView *) = nil;
+            void (^visit)(UIView *) = ^(UIView *view) {
+                if (field) return;
+                if ([view isKindOfClass:UITextView.class] && view.isFirstResponder) { field = (UITextView *)view; return; }
+                for (UIView *subview in view.subviews) walk(subview);
+            };
+            walk = visit;
+            for (UIWindow *window in ApolloAllWindows()) {
+                if (!window.hidden) visit(window);
+            }
+            walk = nil;
+            if (!field) {
+                ApolloLog(@"[SimDebugTap] markedtext: no first-responder text view");
+                return;
+            }
+            [field setMarkedText:payload selectedRange:NSMakeRange(payload.length, 0)];
+            ApolloLog(@"[SimDebugTap] markedtext: set '%@' (markedTextRange %@)", payload,
+                      field.markedTextRange ? @"set" : @"nil");
+            return;
+        }
+        // "stalemention": leave the on-screen composer the way an r/ suggestion pick
+        // does when Apollo's textViewDidChange: never ends the search inside it:
+        // searchType = subreddit (0), beginningSearchPosition = nil. That is the state
+        // the #1770 report trapped in on the next keystroke (brk 0x1001b9548).
+        if ([contents hasPrefix:@"stalemention"]) {
+            Class composerClass = objc_getClass("_TtC6Apollo21ComposeViewController");
+            Ivar typeIvar = composerClass ? class_getInstanceVariable(composerClass, "searchType") : NULL;
+            Ivar startIvar = composerClass ? class_getInstanceVariable(composerClass, "beginningSearchPosition") : NULL;
+            __block UITextView *field = nil;
+            __block void (^walk)(UIView *) = nil;
+            void (^visit)(UIView *) = ^(UIView *view) {
+                if (field) return;
+                if ([view isKindOfClass:UITextView.class] && view.isFirstResponder) { field = (UITextView *)view; return; }
+                for (UIView *subview in view.subviews) walk(subview);
+            };
+            walk = visit;
+            for (UIWindow *window in ApolloAllWindows()) {
+                if (!window.hidden) visit(window);
+            }
+            walk = nil;
+            id composer = field.delegate;
+            if (!typeIvar || !startIvar || ![composer isKindOfClass:composerClass]) {
+                ApolloLog(@"[SimDebugTap] stalemention: no composer on screen (delegate %@)", NSStringFromClass([composer class]));
+                return;
+            }
+            uint8_t *base = (uint8_t *)(__bridge void *)composer;
+            uint8_t *start = base + ivar_getOffset(startIvar);
+            ApolloLog(@"[SimDebugTap] stalemention: searchType %u -> 0, start %@ -> nil", base[ivar_getOffset(typeIvar)],
+                      (start[sizeof(NSInteger)] & 1) ? @"nil" : @(*(NSInteger *)start));
+            base[ivar_getOffset(typeIvar)] = 0;
+            *(NSInteger *)start = 0;
+            start[sizeof(NSInteger)] = 1;
+            return;
+        }
         BOOL isSwipe = [contents hasPrefix:@"swipe "];
         BOOL isPinch = [contents hasPrefix:@"pinch "];
         BOOL isHold = [contents hasPrefix:@"hold "];
