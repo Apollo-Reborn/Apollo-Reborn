@@ -128,8 +128,9 @@ typedef NS_ENUM(NSInteger, ApolloActionMenuPlacement) {
 // path has no equivalent escape hatch — the shared row cell covers it).
 @property (nonatomic, copy, nullable) void (^buildElement)(id actionController, NSMutableArray<UIMenuElement *> *children);
 
-// Legacy replacement rows only (ApolloActionMenuSetLegacyReplacementRows): YES
-// shows Apollo's own checkmark on the row, for sheets that pick one value.
+// Legacy path: YES shows Apollo's own checkmark on the row, for sheets that pick
+// one value. Applies to replacement rows (ApolloActionMenuSetLegacyReplacementRows)
+// and injected rows.
 @property (nonatomic, copy, nullable) BOOL (^checked)(id actionController);
 
 // Called before Apollo handles a native row in a matched sheet. Both classic
