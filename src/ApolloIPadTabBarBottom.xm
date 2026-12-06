@@ -9,6 +9,7 @@
 
 #import "ApolloThemeRuntime.h"
 #import "ApolloClasses.h"
+#import "ipad/ApolloPaneLayout.h"
 
 static char kIPadSearchReservation;
 static char kIPadBottomTabsKey;
@@ -139,7 +140,9 @@ static UIView *ApolloIPadNavigationButtonHit(UINavigationBar *bar, CGPoint point
 
 static void ApolloIPadUpdateTabPlacement(UITabBarController *tabs) {
     if (!IsLiquidGlass()) return;
-    BOOL bottom = sIPadTabBarBottom;
+    // iPad Layout keeps UIKit's top tabs and hides the Tab Bar Position row, so
+    // a Bottom choice saved before it was turned on must not hide them.
+    BOOL bottom = sIPadTabBarBottom && !ApolloPaneLayoutActive();
     if (@available(iOS 18.0, *)) {
         if (tabs.isTabBarHidden != bottom) [tabs setTabBarHidden:bottom animated:NO];
     }
