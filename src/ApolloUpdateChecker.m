@@ -157,7 +157,8 @@ static NSURL *ApolloUpdateNotesSourceURL(ApolloUpdateInfo *info) {
 }
 
 // Reads the source JSON at `url` (apps[].versions[].localizedDescription carries every release's
-// notes) and hands it to `parse` off the main queue. `json` is nil when the fetch failed.
+// notes) and hands it to `parse` off the main queue. `json` is nil when the fetch failed or
+// returned something that isn't a source.
 static void ApolloUpdateFetchNotesSource(NSURL *url, void (^parse)(id _Nullable json)) {
     if (!url) { parse(nil); return; }
     NSURLSession *session = ApolloUpdateSession();
@@ -166,7 +167,7 @@ static void ApolloUpdateFetchNotesSource(NSURL *url, void (^parse)(id _Nullable 
         id json = nil;
         if (data && !error && (status == 200 || url.isFileURL)) {
             json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if (![json isKindOfClass:NSDictionary.class]) json = nil;
+            if (!ApolloUpdateIsReleaseNotesSource(json)) json = nil;
         }
         ApolloLog(@"[update] notes fetch status=%ld error=%@ parsed=%d",
                   (long)status, error.localizedDescription ?: @"none", json != nil);

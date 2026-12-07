@@ -217,9 +217,9 @@ static ApolloUpdateReleaseNotes *ApolloUpdateNotesEntry(NSString *version, id da
     return notes;
 }
 
-// Every release in `sourceJSON` that `wanted` accepts, newest first, at most 8.
-static NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesMatching(id sourceJSON, BOOL (^wanted)(NSString *version)) {
-    if (![sourceJSON isKindOfClass:NSDictionary.class]) return @[];
+// The source's Apollo entry, else its first app.
+static NSDictionary *ApolloUpdateSourceApp(id sourceJSON) {
+    if (![sourceJSON isKindOfClass:NSDictionary.class]) return nil;
     NSArray *apps = [sourceJSON[@"apps"] isKindOfClass:NSArray.class] ? sourceJSON[@"apps"] : nil;
     NSDictionary *app = nil;
     for (id candidate in apps) {
@@ -227,6 +227,17 @@ static NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesMatching(id 
         if (!app) app = candidate;
         if ([candidate[@"bundleIdentifier"] isEqual:@"com.christianselig.Apollo"]) { app = candidate; break; }
     }
+    return app;
+}
+
+BOOL ApolloUpdateIsReleaseNotesSource(id sourceJSON) {
+    NSDictionary *app = ApolloUpdateSourceApp(sourceJSON);
+    return [app[@"versions"] isKindOfClass:NSArray.class] || ApolloUpdateString(app[@"version"]) != nil;
+}
+
+// Every release in `sourceJSON` that `wanted` accepts, newest first, at most 8.
+static NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesMatching(id sourceJSON, BOOL (^wanted)(NSString *version)) {
+    NSDictionary *app = ApolloUpdateSourceApp(sourceJSON);
     if (!app) return @[];
 
     NSMutableArray<ApolloUpdateReleaseNotes *> *result = [NSMutableArray array];
