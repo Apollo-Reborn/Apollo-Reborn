@@ -425,6 +425,7 @@ static char kApolloPaneScenePreferredWidthKey;
     NSArray<UIViewController *> *_apollo_sidebarPostsStack;
     ApolloPaneDividerControl *_apollo_grabber;
     ApolloPaneGeometryScheduler *_apollo_geometryScheduler;
+    CGFloat _apollo_collapsedTabAreaInset;
     BOOL _apollo_hasGrabberGeometry;
     BOOL _apollo_lastGrabberHidden;
     CGRect _apollo_lastGrabberFrame;
@@ -2429,10 +2430,34 @@ apply:
     [_apollo_geometryScheduler requestAfterCoordinator:self.transitionCoordinator];
 }
 
+// Expanded, UIKit starts the columns below the floating tabs. Collapsed, the
+// one full-width column only clears the status bar, so its navigation bar and
+// title sit under the tabs. Reserve the tabs' area as the full-width gallery
+// does; the guide moves up when the sidebar replaces the tabs.
+- (void)apollo_reserveCollapsedTabArea {
+    CGFloat reserved = 0.0;
+    if (@available(iOS 26.0, *)) {
+        UILayoutGuide *guide = self.tabBarController.contentLayoutGuide;
+        if (self.isCollapsed && guide.owningView.window && self.view.window) {
+            CGRect available = [guide.owningView convertRect:guide.layoutFrame toView:self.view];
+            CGFloat inheritedTop = self.view.safeAreaInsets.top - _apollo_collapsedTabAreaInset;
+            reserved = MAX(0.0, CGRectGetMinY(available) - inheritedTop);
+        }
+    }
+    if (fabs(reserved - _apollo_collapsedTabAreaInset) <= 0.5) return;
+    UIEdgeInsets insets = self.additionalSafeAreaInsets;
+    insets.top += reserved - _apollo_collapsedTabAreaInset;
+    _apollo_collapsedTabAreaInset = reserved;
+    self.additionalSafeAreaInsets = insets;
+    ApolloLog(@"[PaneTabArea] tab %ld collapsed=%d reserved %.0fpt",
+              (long)self.apollo_tabIndex, self.isCollapsed, reserved);
+}
+
 - (void)apollo_applyResolvedGeometry {
 #if APOLLO_SIM_BUILD
     _apollo_simGeometryRefreshCount++;
 #endif
+    [self apollo_reserveCollapsedTabArea];
     [self apollo_synchronizePreferredPrimaryWidth];
     [(ApolloPaneColumnHostViewController *)self.apollo_detailHost
         apollo_scheduleListColumnGeometryRefresh];
