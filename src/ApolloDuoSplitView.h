@@ -1,6 +1,9 @@
 #import <UIKit/UIKit.h>
 __BEGIN_DECLS
 void ApolloDuoSplitScheduleUpdate(void);
+/// A link tapped in `view` is about to go through Apollo's URL router; if it
+/// opens from a split's detail page, the page it opens is pushed on top of it.
+void ApolloDuoSplitNoteLinkSource(UIView *view);
 /// The feed sidebar setting changed; Posts lays it out again.
 void ApolloDuoSplitFeedSidebarChanged(void);
 BOOL ApolloDuoSplitIsResizing(void);

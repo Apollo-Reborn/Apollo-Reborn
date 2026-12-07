@@ -799,6 +799,10 @@ static void ApolloFYPerformFromMenu(id actionController) {
     spec.hidesNativeCheckmarks = ^BOOL(__unused id actionController) {
         return ApolloFYActiveForHome();
     };
+    // Classic sheet: For You carries the checkmark while it's the active feed.
+    spec.checked = ^BOOL(__unused id actionController) {
+        return ApolloFYActiveForHome();
+    };
     // Glass menu: For You leads the sort list in its own group, checked while
     // it's the active feed, and every native sort row switches it off first.
     spec.buildElement = ^(id actionController, NSMutableArray<UIMenuElement *> *children) {

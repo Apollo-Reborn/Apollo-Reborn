@@ -9,8 +9,10 @@
 //     card — repaint with the Selection token while pressed.
 //
 // Everything keys on the cached dynamic tokens from ApolloThemeRuntime, so light/
-// dark resolves itself — no per-mode lookup, no currentTraitCollection. A token
-// getter returning nil (runtime inactive) is the universal guard.
+// dark resolves itself on UIKit views — no per-mode lookup, no
+// currentTraitCollection. Texture node backgrounds are the exception (see
+// ApplyNodeHighlight). A token getter returning nil (runtime inactive) is the
+// universal guard.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -284,11 +286,19 @@ static void ApplyAccentImageNode(id cell) {
 // ---------------------------------------------------------------------------
 
 // Repaint the visible card the node darkens on press with the Selection token;
-// the node's own %orig restores its colour on release.
+// the node's own %orig restores its color on release. Apollo's Texture predates
+// dynamic colors and resolves a node background with the ambient traits, which
+// during a touch are the system's light/dark rather than Apollo's window, so
+// resolve it against the cell's view first.
 static void ApplyNodeHighlight(id node, BOOL highlighted) {
     if (!ApolloThemeRuntimeIsActive() || !highlighted) return;
     UIColor *sel = SelectionToken();
     if (!sel) return;
+    if (NSThread.isMainThread && [node respondsToSelector:@selector(isNodeLoaded)]
+        && ((BOOL (*)(id, SEL))objc_msgSend)(node, @selector(isNodeLoaded))) {
+        UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(node, @selector(view));
+        if (view.window) sel = [sel resolvedColorWithTraitCollection:view.traitCollection];
+    }
     // Profile feature rows darken a child inset card (insideNode); post/comment
     // cells darken the node itself.
     id target = ApolloObjectIvar(node, "insideNode");
