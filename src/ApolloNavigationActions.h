@@ -40,10 +40,15 @@ void ApolloNavigationActionsAccentItem(UIBarButtonItem *item);
 // back expanded when the items return.
 void ApolloNavigationActionsCollapse(UINavigationItem *item);
 
-// Physical bar coordinates. Keep the collapsed reservation for stable title
-// width; the expanded edge is used only for optional collision displacement.
+// Physical bar coordinates; during a push or pop, where the actions will
+// settle. Keep the collapsed reservation for stable title width; the expanded
+// edge displaces the title and, only when it is pinned, also caps its width.
 CGRect ApolloNavigationActionsCollapsedFrame(UINavigationBar *navigationBar);
 CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *navigationBar);
+// The expanded frame when the page cannot collapse its actions (Collapse
+// Navigation Actions off), so the pill is a fixed edge rather than a
+// transient overlay. CGRectNull otherwise.
+CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *navigationBar);
 
 // Excludes action views from title measurement. Discover once per traversal;
 // do not cache across layout/content changes.
