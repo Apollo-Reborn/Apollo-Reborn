@@ -359,8 +359,9 @@ void ApolloSetLinkPreviewCardColorHex(NSString *hex);
 // Whether the experimental native Polls feature (voting + creation) is enabled.
 // Off by default; toggled from Settings → Polls (UDKeyPollsEnabled). All poll
 // entry points — the poll-node tap handler, remembered-vote reconciliation, the
-// compose "Poll" post type, and the quick-menu Poll entry — gate on this, so
-// with it off the tweak leaves Apollo's stock behavior completely untouched.
+// compose "Poll" post type, and the quick-menu Poll entry — gate on this. With
+// it off, Apollo's stock behavior is untouched apart from a one-time prompt on
+// the first open poll tapped, offering to turn it on.
 BOOL ApolloPollsFeatureEnabled(void);
 
 // ApolloPollCompose: quick post-type picker for the subreddit "..." menu.

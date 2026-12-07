@@ -768,6 +768,9 @@ static NSString *const UDKeyChatMessagesUnreadOnly = @"ChatMessagesUnreadOnly";
 // of UDKeyWebJSONEnabled: turning polls on does NOT reroute the request
 // pipeline; it only unlocks the poll tap handler and the compose "Poll" type.
 static NSString *const UDKeyPollsEnabled = @"PollsEnabled";
+// Set once the user answers the one-time "Vote in Apollo?" prompt that
+// ApolloPollVoting.xm shows on an open poll while Polls is off.
+static NSString *const UDKeyPollsInAppOfferAnswered = @"PollsInAppOfferAnswered";
 // Horizontal alignment of poll option text (ApolloPollOptionAlignment).
 // Default Center (0).
 static NSString *const UDKeyPollOptionAlignment = @"PollOptionAlignment";

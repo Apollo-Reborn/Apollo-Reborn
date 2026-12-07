@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #include <limits.h>
 #import "ApolloClasses.h"
+#import "UserDefaultConstants.h"
 
 #if APOLLO_SIM_BUILD
 #define ApolloPollDiagnosticLog(format, ...) \
@@ -48,6 +49,7 @@ BOOL ApolloPollsFeatureEnabled(void) {
 @end
 @interface NSObject (ApolloPollVotingRuntime)
 - (void)modelObjectUpdatedNotificationReceived:(id)notification;
+- (void)pollNodeTappedWithSender:(id)sender;
 // Texture's UIView (AsyncDisplayKit) category: _ASDisplayView -> its node.
 - (id)asyncdisplaykit_node;
 - (UIView *)view;
@@ -1693,6 +1695,66 @@ static void ApolloPollApplyOptionTextAlignment(id optionNode) {
 }
 %end
 
+// With Polls off, Apollo opens an unvoted poll on reddit.com in its in-app
+// browser, which has its own Reddit sign-in (signed out, a private
+// subreddit's poll shows "Page not found"). Offer in-app voting once before
+// that. Returns YES when the prompt took over the tap.
+static BOOL ApolloPollOfferInAppVoting(id header, id sender) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults boolForKey:UDKeyPollsInAppOfferAnswered]) return NO;
+    // Any explicit Polls choice (the settings switch, a restored backup) is an answer.
+    if ([defaults objectForKey:UDKeyPollsEnabled]) return NO;
+    // In-app voting needs a signed-in account.
+    if (ApolloActiveAccountUsername().length == 0) return NO;
+    RDKLink *link = ApolloObjectIvar(header, "link");
+    RDKPoll *poll = link.poll;
+    if (!poll || poll.hasPollEnded || poll.userSelectionIdentifier.length > 0) return NO;
+    id pollNode = [sender isMemberOfClass:ApolloClassPollNode] ? sender : ApolloObjectIvar(header, "pollNode");
+    UIViewController *presenter = ApolloPollPresenter(pollNode);
+    if (!presenter) return NO;
+
+    __weak id weakHeader = header;
+    __weak id weakSender = sender;
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Vote in Apollo?"
+                         message:@"Turn on Polls to vote right here with your Reddit account "
+                                  "instead of on reddit.com. You can change this later in "
+                                  "Settings → Apollo Reborn → Polls."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *turnOn = [UIAlertAction actionWithTitle:@"Turn On Polls"
+                                                     style:UIAlertActionStyleDefault
+                                                   handler:^(__unused UIAlertAction *action) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setBool:YES forKey:UDKeyPollsInAppOfferAnswered];
+        [defaults setBool:YES forKey:UDKeyPollsEnabled];
+        sPollsFeatureEnabled = YES;
+        ApolloLog(@"[PollVoting] poll prompt: Polls turned on");
+        id strongHeader = weakHeader;
+        RDKLink *currentLink = ApolloObjectIvar(strongHeader, "link");
+        if (!currentLink) return;
+        // PollNode builds its rows once, so republish the post to rebuild the
+        // header with the radio list and Vote button.
+        ApolloPollReconcileRememberedVote(currentLink, ApolloActiveAccountUsername());
+        ApolloPollPublishLinkUpdate(currentLink, ApolloObjectIvar(strongHeader, "pollNode"));
+    }];
+    UIAlertAction *browser = [UIAlertAction actionWithTitle:@"Open in Browser"
+                                                      style:UIAlertActionStyleDefault
+                                                    handler:^(__unused UIAlertAction *action) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:UDKeyPollsInAppOfferAnswered];
+        ApolloLog(@"[PollVoting] poll prompt: kept the browser");
+        id strongHeader = weakHeader;
+        id strongSender = weakSender ?: ApolloObjectIvar(strongHeader, "pollNode");
+        // Re-enter the hooked action; with the prompt answered it runs Apollo's flow.
+        [strongHeader pollNodeTappedWithSender:strongSender];
+    }];
+    [alert addAction:turnOn];
+    [alert addAction:browser];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    alert.preferredAction = turnOn;
+    [presenter presentViewController:alert animated:YES completion:nil];
+    return YES;
+}
+
 // The selector is implemented by CommentsHeaderCellNode (in its Apollo Swift
 // extension), not CommentsHeaderSectionController. The cell's actionDelegate is
 // the section controller and owns the model refresh method used after voting.
@@ -1738,6 +1800,7 @@ static void ApolloPollApplyOptionTextAlignment(id optionNode) {
 
 - (void)pollNodeTappedWithSender:(id)sender {
     if (!ApolloPollsFeatureEnabled()) {
+        if (ApolloPollOfferInAppVoting(self, sender)) return;
         ApolloPollPrepareOriginalFlowIfNeeded();
         %orig;
         return;
