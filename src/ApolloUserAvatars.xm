@@ -5996,6 +5996,12 @@ static void ApolloIPadBottomTabButtonLayout(UIView *button) {
     for (UIView *view in button.subviews) {
         if (!imageView && [view isKindOfClass:UIImageView.class]) imageView = (UIImageView *)view;
         else if (!label && [view isKindOfClass:UILabel.class]) label = (UILabel *)view;
+        // iOS 27 puts the name inside a title wrapper view.
+        else if (!label) {
+            for (UIView *inner in view.subviews) {
+                if ([inner isKindOfClass:UILabel.class]) { label = (UILabel *)inner; break; }
+            }
+        }
     }
     if (!imageView || !label) return;
     BOOL avatar = ApolloProfileTabAppliedAvatarForItem(ApolloProfileTabItemForIconImageView(imageView)) != nil;
@@ -6009,7 +6015,8 @@ static void ApolloIPadBottomTabButtonLayout(UIView *button) {
         CGSize fitted = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
         label.bounds = CGRectMake(0, 0, MIN(ceil(fitted.width), CGRectGetWidth(button.bounds) - 8.0), ceil(fitted.height));
     }
-    (showsImage ? (UIView *)imageView : label).center = CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds));
+    UIView *shown = showsImage ? (UIView *)imageView : label;
+    shown.center = [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds)) toView:shown.superview];
 }
 
 %hook _UITabButton
