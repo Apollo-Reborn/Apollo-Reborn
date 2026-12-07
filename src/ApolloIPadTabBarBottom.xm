@@ -1,7 +1,10 @@
 // iPad Liquid Glass uses text tabs at the top or bottom, with separate
-// title/search rows beneath the top tabs.
+// title/search rows beneath the top tabs. Under UIKit's top tabs (Liquid Glass
+// or the classic look) the Search tab shows a search button that swaps the
+// tabs for its field.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -9,6 +12,7 @@
 
 #import "ApolloThemeRuntime.h"
 #import "ApolloClasses.h"
+#import "ApolloSwiftRuntime.h"
 #import "ipad/ApolloPaneLayout.h"
 
 static char kIPadSearchReservation;
@@ -19,6 +23,11 @@ static char kIPadButtonRowHosts;
 static char kIPadButtonRowReservation;
 static char kIPadButtonNativeFrame;
 static char kIPadButtonApplyingFrame;
+static char kIPadSearchOpening;
+static char kIPadSearchButtonItem;
+static char kIPadSearchCancelItem;
+static char kIPadSearchHidTabs;
+static char kIPadSearchSettlePending;
 
 // Search reserves a row on the navigation controller so UIKit measures its
 // search field before presentation. Only the native button platter should
@@ -138,13 +147,95 @@ static UIView *ApolloIPadNavigationButtonHit(UINavigationBar *bar, CGPoint point
 }
 @end
 
+// A Liquid Glass build keeps UIKit's floating tabs at the top in the classic
+// appearance too. Tab Bar Position only applies with Liquid Glass on.
+static BOOL ApolloIPadTabsFloatAtTop(void) {
+    return IsLiquidGlass() ? !sIPadTabBarBottom : ApolloLiquidGlassCanToggle();
+}
+
+static BOOL ApolloIPadNavUnderFloatingTabs(UINavigationController *nav) {
+    UITabBarController *tabs = nav.tabBarController;
+    return ApolloIPadTabsFloatAtTop() && tabs && nav.parentViewController == tabs &&
+        nav.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
+}
+
+// The Search tab's field is its title view, so under floating tabs it shares
+// their row. There the Search root shows a search button instead, and an open
+// search hides the tabs (iPadOS 18+) to give the field that row.
+static BOOL ApolloIPadSearchUsesButton(UINavigationController *nav, UIViewController *page) {
+    if (@available(iOS 18.0, *)) {
+        return page && [page isKindOfClass:ApolloClassSearchViewController] &&
+            nav.viewControllers.firstObject == page && ApolloIPadNavUnderFloatingTabs(nav);
+    }
+    return NO;
+}
+
+static UISearchBar *ApolloIPadSearchBar(UIViewController *page) {
+    UIView *titleView = page.navigationItem.titleView;
+    if ([titleView isKindOfClass:UISearchBar.class]) return (UISearchBar *)titleView;
+    id value = ApolloObjectIvar(page, "searchBar");
+    return [value isKindOfClass:UISearchBar.class] ? value : nil;
+}
+
+// Open while the field is being opened, edited or holds a query, so returning
+// to a search with results keeps its field.
+static BOOL ApolloIPadSearchOpen(UIViewController *page) {
+    UISearchBar *bar = ApolloIPadSearchBar(page);
+    return bar && ([objc_getAssociatedObject(page, &kIPadSearchOpening) boolValue] ||
+        bar.text.length > 0 || bar.searchTextField.isFirstResponder);
+}
+
+static void ApolloIPadUpdateTabPlacement(UITabBarController *tabs);
+
+static BOOL ApolloIPadSearchHidesTabs(UITabBarController *tabs, BOOL current) {
+    if (![tabs.selectedViewController isKindOfClass:UINavigationController.class]) return NO;
+    UINavigationController *nav = (UINavigationController *)tabs.selectedViewController;
+    UIViewController *root = nav.viewControllers.firstObject;
+    if (!ApolloIPadSearchUsesButton(nav, root)) return NO;
+    // Moving the tabs during a back swipe resizes the page under the finger,
+    // and the swipe can still be cancelled until its animation ends, after the
+    // finger lifts. Settle them once it completes.
+    id<UIViewControllerTransitionCoordinator> coordinator = nav.transitionCoordinator;
+    if (coordinator.initiallyInteractive) {
+        if (objc_getAssociatedObject(nav, &kIPadSearchSettlePending)) return current;
+        objc_setAssociatedObject(nav, &kIPadSearchSettlePending, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UITabBarController *weakTabs = tabs;
+        __weak UINavigationController *weakNav = nav;
+        BOOL queued = [coordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UINavigationController *strongNav = weakNav;
+                if (strongNav) objc_setAssociatedObject(strongNav, &kIPadSearchSettlePending, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                UITabBarController *strongTabs = weakTabs;
+                if (strongTabs) ApolloIPadUpdateTabPlacement(strongTabs);
+            });
+        }];
+        if (queued) return current;
+        objc_setAssociatedObject(nav, &kIPadSearchSettlePending, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return nav.topViewController == root && ApolloIPadSearchOpen(root);
+}
+
 static void ApolloIPadUpdateTabPlacement(UITabBarController *tabs) {
-    if (!IsLiquidGlass()) return;
+    BOOL hidForSearch = [objc_getAssociatedObject(tabs, &kIPadSearchHidTabs) boolValue];
+    BOOL searching = ApolloIPadSearchHidesTabs(tabs, hidForSearch);
+    if (searching != hidForSearch) {
+        objc_setAssociatedObject(tabs, &kIPadSearchHidTabs, searching ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ApolloLog(@"[IPadSearchButton] tabs hidden for search=%d", searching);
+    }
+    if (!IsLiquidGlass()) {
+        // In the classic appearance only an open search hides the tabs.
+        if (@available(iOS 18.0, *)) {
+            if (searching && !tabs.isTabBarHidden) [tabs setTabBarHidden:YES animated:!hidForSearch];
+            else if (!searching && hidForSearch && tabs.isTabBarHidden) [tabs setTabBarHidden:NO animated:YES];
+        }
+        return;
+    }
     // iPad Layout keeps UIKit's top tabs and hides the Tab Bar Position row, so
     // a Bottom choice saved before it was turned on must not hide them.
     BOOL bottom = sIPadTabBarBottom && !ApolloPaneLayoutActive();
     if (@available(iOS 18.0, *)) {
-        if (tabs.isTabBarHidden != bottom) [tabs setTabBarHidden:bottom animated:NO];
+        BOOL hidden = bottom || searching;
+        if (tabs.isTabBarHidden != hidden) [tabs setTabBarHidden:hidden animated:searching != hidForSearch];
     }
     ApolloIPadBottomTabs *bar = objc_getAssociatedObject(tabs, &kIPadBottomTabsKey);
     if (bottom && !bar) {
@@ -177,9 +268,8 @@ static void ApolloIPadUpdateTabPlacement(UITabBarController *tabs) {
 
 static void ApolloIPadPrepareSearchReservation(UINavigationController *nav, UIViewController *page) {
     if (!nav) return;
-    UITabBarController *tabs = nav.tabBarController;
-    BOOL floating = IsLiquidGlass() && !sIPadTabBarBottom && tabs && nav.parentViewController == tabs &&
-        nav.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
+    // The Search root's field takes the tabs' row instead of a row of its own.
+    BOOL floating = IsLiquidGlass() && ApolloIPadNavUnderFloatingTabs(nav) && !ApolloIPadSearchUsesButton(nav, page);
     BOOL nativeSearch = page.navigationItem.searchController != nil || [page isKindOfClass:ApolloClassSearchViewController] ||
         ApolloNavigationTitleContainsNativeSearchSurface(page.navigationItem.titleView);
     // A native searchController already gets a separate row below the title
@@ -196,10 +286,81 @@ static void ApolloIPadPrepareSearchReservation(UINavigationController *nav, UIVi
     ApolloLog(@"[IPadSearchRow] reserved %.0fpt", wanted);
 }
 
+static void ApolloIPadSyncSearchButton(UIViewController *page, BOOL animated);
+
+static UIBarButtonItem *ApolloIPadSearchItem(UIViewController *page, BOOL cancel) {
+    char *key = cancel ? &kIPadSearchCancelItem : &kIPadSearchButtonItem;
+    UIBarButtonItem *item = objc_getAssociatedObject(page, key);
+    if (item) return item;
+    __weak UIViewController *weakPage = page;
+    UIAction *action = [UIAction actionWithHandler:^(__unused UIAction *sender) {
+        UIViewController *strongPage = weakPage;
+        UISearchBar *bar = ApolloIPadSearchBar(strongPage);
+        if (!bar) return;
+        if (!cancel) {
+            objc_setAssociatedObject(strongPage, &kIPadSearchOpening, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ApolloIPadSyncSearchButton(strongPage, YES);
+            [bar becomeFirstResponder];
+            ApolloLog(@"[IPadSearchButton] opened search");
+            return;
+        }
+        // Apollo's own Cancel clears the text and resets its suggestions and
+        // the landing page.
+        objc_setAssociatedObject(strongPage, &kIPadSearchOpening, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SEL cancelSelector = @selector(searchBarCancelButtonClicked:);
+        if ([strongPage respondsToSelector:cancelSelector]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(strongPage, cancelSelector, bar);
+        }
+        [bar resignFirstResponder];
+        ApolloIPadSyncSearchButton(strongPage, YES);
+        ApolloLog(@"[IPadSearchButton] closed search");
+    }];
+    if (cancel) {
+        item = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel primaryAction:action];
+    } else {
+        item = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        item.image = [UIImage systemImageNamed:@"magnifyingglass"];
+        item.accessibilityLabel = @"Search";
+    }
+    objc_setAssociatedObject(page, key, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return item;
+}
+
+static void ApolloIPadSyncSearchButton(UIViewController *page, BOOL animated) {
+    UISearchBar *bar = ApolloIPadSearchBar(page);
+    if (!bar) return;
+    UINavigationController *nav = page.navigationController;
+    BOOL button = ApolloIPadSearchUsesButton(nav, page);
+    BOOL open = button && ApolloIPadSearchOpen(page);
+    if (!button) objc_setAssociatedObject(page, &kIPadSearchOpening, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    // Apollo never hides the field itself, so its hidden state is ours.
+    BOOL hideField = button && !open;
+    if (hideField != bar.hidden) {
+        bar.hidden = hideField;
+        if (!hideField && animated && !UIAccessibilityIsReduceMotionEnabled()) {
+            bar.alpha = 0;
+            [UIView animateWithDuration:0.25 animations:^{ bar.alpha = 1; }];
+        }
+    }
+
+    // Leave any item Apollo itself puts there alone.
+    UINavigationItem *item = page.navigationItem;
+    UIBarButtonItem *current = item.rightBarButtonItem;
+    BOOL ours = current && (current == objc_getAssociatedObject(page, &kIPadSearchButtonItem) ||
+        current == objc_getAssociatedObject(page, &kIPadSearchCancelItem));
+    UIBarButtonItem *wanted = button && (!current || ours) ? ApolloIPadSearchItem(page, open) : (ours ? nil : current);
+    if (wanted != current) [item setRightBarButtonItem:wanted animated:animated];
+
+    if (nav.tabBarController) ApolloIPadUpdateTabPlacement(nav.tabBarController);
+}
+
 static void ApolloIPadRefreshControllerTree(UIViewController *vc) {
     if ([vc isKindOfClass:UITabBarController.class]) ApolloIPadUpdateTabPlacement((UITabBarController *)vc);
     if ([vc isKindOfClass:UINavigationController.class]) {
-        ApolloIPadPrepareSearchReservation((UINavigationController *)vc, ((UINavigationController *)vc).topViewController);
+        UIViewController *top = ((UINavigationController *)vc).topViewController;
+        ApolloIPadPrepareSearchReservation((UINavigationController *)vc, top);
+        if ([top isKindOfClass:ApolloClassSearchViewController]) ApolloIPadSyncSearchButton(top, NO);
         ApolloNavigationTitlePresentationRefresh(((UINavigationController *)vc).navigationBar);
     }
     for (UIViewController *child in vc.childViewControllers) ApolloIPadRefreshControllerTree(child);
@@ -230,6 +391,9 @@ static void ApolloIPadRefreshControllerTree(UIViewController *vc) {
         if (!nav) return;
         objc_setAssociatedObject(nav, &kIPadClearanceScheduled, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloIPadAlignNavigationButtons(nav);
+        // Catches the top page settling, e.g. after a cancelled back swipe
+        // from a search result to an open search.
+        if (nav.tabBarController) ApolloIPadUpdateTabPlacement(nav.tabBarController);
     });
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -239,6 +403,8 @@ static void ApolloIPadRefreshControllerTree(UIViewController *vc) {
 - (void)pushViewController:(UIViewController *)page animated:(BOOL)animated {
     ApolloIPadPrepareSearchReservation(self, page);
     %orig(page, animated);
+    // A result pushed from an open search brings the tabs back.
+    if (self.tabBarController) ApolloIPadUpdateTabPlacement(self.tabBarController);
 }
 - (UIViewController *)popViewControllerAnimated:(BOOL)animated {
     if (self.viewControllers.count > 1) {
@@ -247,7 +413,9 @@ static void ApolloIPadRefreshControllerTree(UIViewController *vc) {
     return %orig(animated);
 }
 - (void)viewWillLayoutSubviews {
-    ApolloIPadPrepareSearchReservation(self, self.topViewController);
+    UIViewController *top = self.topViewController;
+    ApolloIPadPrepareSearchReservation(self, top);
+    if ([top isKindOfClass:ApolloClassSearchViewController]) ApolloIPadSyncSearchButton(top, NO);
     ApolloIPadAlignNavigationButtons(self);
     %orig;
 }
@@ -269,11 +437,30 @@ static void ApolloIPadRefreshControllerTree(UIViewController *vc) {
     ApolloIPadPrepareSearchReservation(page.navigationController, page);
     %orig;
     ApolloIPadPrepareSearchReservation(page.navigationController, page);
+    ApolloIPadSyncSearchButton(page, NO);
 }
 - (void)viewWillAppear:(BOOL)animated {
     UIViewController *page = (UIViewController *)self;
     ApolloIPadPrepareSearchReservation(page.navigationController, page);
+    ApolloIPadSyncSearchButton(page, NO);
     %orig(animated);
+}
+// Reselecting the tab and Apollo's own shortcuts focus the field directly.
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)bar {
+    %orig(bar);
+    ApolloIPadSyncSearchButton((UIViewController *)self, YES);
+}
+- (void)searchBarTextDidEndEditing:(UISearchBar *)bar {
+    %orig(bar);
+    UIViewController *page = (UIViewController *)self;
+    objc_setAssociatedObject(page, &kIPadSearchOpening, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Apollo's cancel (Esc on a keyboard) ends editing before it clears the
+    // text, so decide once that has run.
+    __weak UIViewController *weakPage = page;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *strongPage = weakPage;
+        if (strongPage) ApolloIPadSyncSearchButton(strongPage, YES);
+    });
 }
 %end
 %end

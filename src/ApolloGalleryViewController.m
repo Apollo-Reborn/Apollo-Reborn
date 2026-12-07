@@ -11,6 +11,7 @@
 #import "ApolloGalleryMediaActions.h"
 #import "ApolloCommon.h"
 #import "ApolloDeviceGeometry.h"
+#import "ApolloDuoUIKitCompatibility.h"
 #import "ApolloTagFilters.h"
 #import "ApolloThemeRuntime.h"
 #import "TagFiltersViewController.h"
@@ -21,6 +22,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "ApolloSwiftRuntime.h"
 #import "ApolloClasses.h"
 
 // Rows from the bottom at which the next batch starts loading.
@@ -653,6 +655,9 @@ static void *kApolloGalleryTileItemStatusContext = &kApolloGalleryTileItemStatus
 @property (nonatomic, strong, nullable) UIBarButtonItem *filterBarButtonItem;
 @property (nonatomic) NSInteger tileSizeIndex;
 @property (nonatomic, strong) UIPinchGestureRecognizer *tilePinch;
+// On the navigation container while the grid is on screen; begins only during
+// a Back swipe from the grid (-apollo_installBackSwipePinch).
+@property (nonatomic, strong) UIPinchGestureRecognizer *backSwipePinch;
 @property (nonatomic, copy) NSArray<NSNumber *> *pinchSizeIndices;
 @property (nonatomic, copy) NSArray<NSNumber *> *pinchTileWidths;
 @property (nonatomic, strong) NSIndexPath *pinchAnchor;
@@ -1127,11 +1132,13 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self apollo_applyImmersiveNavigationAppearance];
+    [self apollo_installDuoBackItem];
 }
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     for (ApolloGalleryImageRequest *request in _preparationWarmRequests) [request cancel];
+    [_backSwipePinch.view removeGestureRecognizer:_backSwipePinch];
 }
 
 // The grid is the one screen on Apollo's otherwise portrait-locked phone
@@ -1147,6 +1154,7 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
         [self setNeedsUpdateOfSupportedInterfaceOrientations];
     }
     [self apollo_showPinchIntroductionIfNeeded];
+    [self apollo_installBackSwipePinch];
     // Returning from another navigation screen or a cancelled swipe-back.
     // The over-fullscreen viewer explicitly resumes us after its dismissal.
     [self apollo_refreshTilePlayback];
@@ -1165,6 +1173,37 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
     };
     [self presentViewController:guide animated:YES completion:nil];
     [self apollo_stopAllTilePlayback];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [self.backSwipePinch.view removeGestureRecognizer:self.backSwipePinch];
+}
+
+// A zoom-out whose left finger lands first can start Apollo's Back swipe
+// before the second finger lands. UIKit then stops the leaving page taking new
+// touches, so that finger goes to the page underneath and the grid's own pinch
+// only ever has one. This pinch sits on the navigation container, which holds
+// both pages, so it gets both fingers.
+- (void)apollo_installBackSwipePinch {
+    UIView *container = self.navigationController.view;
+    if (!container) return;
+    if (!self.backSwipePinch) {
+        self.backSwipePinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(apollo_pinchTiles:)];
+        self.backSwipePinch.delegate = self;
+        // It covers the whole container; taps anywhere in it end on time.
+        self.backSwipePinch.delaysTouchesEnded = NO;
+    }
+    if (self.backSwipePinch.view != container) [container addGestureRecognizer:self.backSwipePinch];
+}
+
+// A page being popped has no navigationController, so ask the one that owns the
+// pinch's container.
+- (BOOL)apollo_isLeavingInBackSwipe {
+    UIResponder *owner = self.backSwipePinch.view.nextResponder;
+    if (![owner isKindOfClass:UINavigationController.class]) return NO;
+    id<UIViewControllerTransitionCoordinator> coordinator = ((UINavigationController *)owner).transitionCoordinator;
+    return coordinator.isInteractive && [coordinator viewControllerForKey:UITransitionContextFromViewControllerKey] == self;
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -1521,7 +1560,8 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
 #pragma mark Tile sizing
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer == self.tilePinch) {
+    if (gestureRecognizer == self.tilePinch || gestureRecognizer == self.backSwipePinch) {
+        if (gestureRecognizer == self.backSwipePinch && ![self apollo_isLeavingInBackSwipe]) return NO;
         return !self.galleryContextMenuActive && self.feed.items.count > 0 && self.collectionView.bounds.size.width > 0.0;
     }
     return YES;
@@ -1529,10 +1569,49 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
         shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    // The page underneath may already be tracking the second finger.
+    if (gestureRecognizer == self.backSwipePinch) return other != self.tilePinch;
     // A pinch can begin while a finger is already scrolling. Permit only
     // that pairing; the pinch still cancels a tile's pending selection.
-    return (gestureRecognizer == self.tilePinch && other == self.collectionView.panGestureRecognizer) ||
-           (other == self.tilePinch && gestureRecognizer == self.collectionView.panGestureRecognizer);
+    // A pinch can also start after Apollo's Back pan took the first finger:
+    // a zoom-out whose left finger lands first and moves right. The pinch
+    // then cancels that pan (-apollo_cancelNavigationPans).
+    return (gestureRecognizer == self.tilePinch && (other == self.collectionView.panGestureRecognizer ||
+                                                    [self apollo_isNavigationPan:other])) ||
+           (other == self.tilePinch && (gestureRecognizer == self.collectionView.panGestureRecognizer ||
+                                        [self apollo_isNavigationPan:gestureRecognizer]));
+}
+
+// ApolloNavigationController's own Back and Forward pans (not UIKit's). On
+// the Duo the gallery's stack sits in a split hosted by another navigation
+// controller, whose pans drive this Back, so collect every one whose view
+// encloses the grid.
+- (NSArray<UIGestureRecognizer *> *)apollo_navigationPans {
+    NSMutableArray<UIGestureRecognizer *> *pans = [NSMutableArray array];
+    for (UIView *view = self.viewIfLoaded; view; view = view.superview) {
+        UIResponder *owner = view.nextResponder;
+        if (![owner isKindOfClass:UINavigationController.class]) continue;
+        id left = ApolloObjectIvar(owner, "leftScreenEdgePanGestureRecognizer");
+        id right = ApolloObjectIvar(owner, "rightScreenEdgePanGestureRecognizer");
+        if ([left isKindOfClass:UIGestureRecognizer.class]) [pans addObject:left];
+        if ([right isKindOfClass:UIGestureRecognizer.class]) [pans addObject:right];
+    }
+    return pans;
+}
+
+- (BOOL)apollo_isNavigationPan:(UIGestureRecognizer *)gesture {
+    return gesture && [[self apollo_navigationPans] containsObject:gesture];
+}
+
+// Cancelling the pan springs its interactive Back back before the grid resizes.
+- (void)apollo_cancelNavigationPans {
+    for (UIGestureRecognizer *pan in [self apollo_navigationPans]) {
+        UIGestureRecognizerState state = pan.state;
+        if (state != UIGestureRecognizerStateBegan && state != UIGestureRecognizerStateChanged) continue;
+        pan.enabled = NO;
+        pan.enabled = YES;
+        ApolloLog(@"[Gallery] pinch began during a navigation swipe; swipe cancelled");
+    }
 }
 
 - (void)apollo_restorePinchAnchor {
@@ -1644,6 +1723,8 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
 
 - (void)apollo_pinchTiles:(UIPinchGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
+        if (gesture == self.backSwipePinch) ApolloLog(@"[Gallery] pinch began with a finger on the page under a Back swipe");
+        [self apollo_cancelNavigationPans];
         BOOL continuingSettlement = self.tileSizeSettlement != nil;
         self.pinchingTiles = YES;
         [self.tileSizeSettlement invalidate];
@@ -1735,7 +1816,33 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
         [buttons addObject:sort];
     }
     [buttons addObject:self.filterBarButtonItem];
+    // On the unfolded Duo in landscape, UIKit would stack these in the
+    // trailing rail over the grid. Keep them in the top bar, which hides
+    // with the header while the grid scrolls.
+    if (@available(iOS 27.1, *)) {
+        for (UIBarButtonItem *button in buttons) button.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
+    }
     self.navigationItem.rightBarButtonItems = buttons;
+}
+
+// UIKit puts the system Back in the Duo's trailing rail, where it sits over
+// the grid; a Back item of our own can stay in the top bar with the others.
+- (void)apollo_installDuoBackItem {
+    if (@available(iOS 27.1, *)) {
+        NSArray<UIViewController *> *stack = self.navigationController.viewControllers;
+        if (!ApolloDeviceIsDuo() || self.navigationItem.hidesBackButton
+            || stack.count < 2 || stack.firstObject == self) return;
+        __weak typeof(self) weakSelf = self;
+        UIAction *action = [UIAction actionWithTitle:@"Back" image:[UIImage systemImageNamed:@"chevron.left"]
+                                          identifier:nil handler:^(__unused UIAction *sender) {
+            [weakSelf.navigationController popViewControllerAnimated:YES];
+        }];
+        UIBarButtonItem *back = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        back.accessibilityLabel = @"Back";
+        back.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
+        self.navigationItem.hidesBackButton = YES;
+        self.navigationItem.leftBarButtonItems = [@[back] arrayByAddingObjectsFromArray:self.navigationItem.leftBarButtonItems ?: @[]];
+    }
 }
 
 // A filled glyph while a filter is narrowing things down, so it's obvious at a
