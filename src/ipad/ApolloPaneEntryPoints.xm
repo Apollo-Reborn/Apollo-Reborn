@@ -17,6 +17,7 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import "ApolloPaneLayout.h"
 #import "ApolloPaneSplitViewController.h"
 #import "ApolloPaneSidebar.h"
@@ -60,6 +61,100 @@ static NSArray<UIViewController *> *ApolloPaneActualTabChildren(UITabBarControll
     return children ?: @[];
 }
 
+// ---------------------------------------------------------------------------
+// Video autoplay visibility (issues #1837, #1483).
+//
+// Apollo decides whether a feed card's, a comments header's or a crosspost
+// header's video is on screen inside that cell's
+// cellNodeVisibilityEvent:inScrollView:withCellFrame: (LargePostCellNode
+// FUN_100307a14, RichMediaHeaderCellNode FUN_1002063d8, CommentsHeaderCellNode
+// FUN_10056c3b8). All three cast window.rootViewController.selectedViewController
+// to UINavigationController, read its navigationBar for the top edge, and answer
+// "not visible" when the cast fails. In pane mode the tab child is an
+// ApolloPaneSplitViewController, so no video is ever marked visible: a GIF never
+// starts loading (FUN_10057b104 only loads once the visible flag is set) and
+// sits on its blurred preview, and a shared v.redd.it player is paused on every
+// scroll check.
+//
+// While only those three native bodies run, selectedViewController exposes the
+// navigation controller that holds the cell (the list or the detail column),
+// so Apollo measures against the bar above that cell. Like the entry adapter,
+// nothing in the real hierarchy changes.
+// ---------------------------------------------------------------------------
+static NSMutableArray<NSArray *> *sApolloPaneAutoplayScopes;   // [tabs, navigation controller]
+
+static UINavigationController *ApolloPaneAutoplayScopedNavigation(UITabBarController *tabs) {
+    // The scope is only ever pushed and popped on the main thread.
+    if (!NSThread.isMainThread) return nil;
+    NSArray *scope = sApolloPaneAutoplayScopes.lastObject;
+    return scope && scope[0] == tabs ? scope[1] : nil;
+}
+
+// The navigation controller Apollo should measure this cell against, or nil to
+// leave the native check untouched (not pane mode, node not loaded, no tab root).
+static UINavigationController *ApolloPaneAutoplayNavigationForCell(id cellNode, UITabBarController **outTabs) {
+    if (!NSThread.isMainThread || !ApolloPaneLayoutActive()) return nil;
+    // Same guard as the native check's first step ([self view]), without
+    // forcing a view to load for a node that hasn't made one yet.
+    if (![cellNode respondsToSelector:@selector(isNodeLoaded)] ||
+        !((BOOL (*)(id, SEL))objc_msgSend)(cellNode, @selector(isNodeLoaded))) return nil;
+    UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(cellNode, @selector(view));
+    UIViewController *root = view.window.rootViewController;
+    if (![root isKindOfClass:UITabBarController.class]) return nil;
+    UITabBarController *tabs = (UITabBarController *)root;
+    UIViewController *selected = tabs.selectedViewController;
+    if (![selected isKindOfClass:[ApolloPaneSplitViewController class]]) return nil;
+
+    // The nearest view controller that owns the cell, then its navigation stack.
+    UINavigationController *nav = nil;
+    for (UIResponder *responder = view; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:UIViewController.class]) continue;
+        UIViewController *owner = (UIViewController *)responder;
+        nav = [owner isKindOfClass:UINavigationController.class]
+            ? (UINavigationController *)owner : owner.navigationController;
+        break;
+    }
+    // Only a stack inside the selected pane. Anything else (a cell in a
+    // presented sheet) gets the list column, as the entry adapter does; a
+    // non-pane build would have measured against the tab's own stack there.
+    BOOL insidePane = NO;
+    for (UIViewController *parent = nav; parent; parent = parent.parentViewController) {
+        if (parent == selected) { insidePane = YES; break; }
+    }
+    if (!insidePane) {
+        nav = [(ApolloPaneSplitViewController *)selected
+            apollo_navigationControllerForColumn:ApolloPaneColumnPrimary];
+    }
+    if (!nav) return nil;
+
+    // One line per cell class and column, not per scroll tick.
+    static NSMapTable *logged;
+    if (!logged) logged = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaquePersonality |
+                                                              NSPointerFunctionsOpaqueMemory
+                                                valueOptions:NSPointerFunctionsStrongMemory];
+    NSUInteger code = !insidePane ? 2 : (nav == [(ApolloPaneSplitViewController *)selected
+                                           apollo_navigationControllerForColumn:ApolloPaneColumnPrimary] ? 0 : 1);
+    Class cellClass = object_getClass(cellNode);
+    NSUInteger seen = [[logged objectForKey:cellClass] unsignedIntegerValue];
+    if (!(seen & (1u << code))) {
+        [logged setObject:@(seen | (1u << code)) forKey:cellClass];
+        ApolloLog(@"[PaneAutoplay] %@ checks video visibility against the %@ navigation bar",
+                  NSStringFromClass(cellClass),
+                  code == 0 ? @"list column's" : code == 1 ? @"detail column's" : @"list column's (cell outside the pane)");
+    }
+    if (outTabs) *outTabs = tabs;
+    return nav;
+}
+
+static void ApolloPaneAutoplayBegin(UITabBarController *tabs, UINavigationController *nav) {
+    if (!sApolloPaneAutoplayScopes) sApolloPaneAutoplayScopes = [NSMutableArray array];
+    [sApolloPaneAutoplayScopes addObject:@[tabs, nav]];
+}
+
+static void ApolloPaneAutoplayEnd(void) {
+    [sApolloPaneAutoplayScopes removeLastObject];
+}
+
 static UIViewController *ApolloPaneActualChildForSyntheticChild(UITabBarController *tabBarController,
                                                                  UIViewController *candidate) {
     if (!candidate) return candidate;
@@ -81,6 +176,9 @@ static UIViewController *ApolloPaneActualChildForSyntheticChild(UITabBarControll
 
 - (UIViewController *)selectedViewController {
     UIViewController *actual = %orig;
+    // Autoplay visibility scope first: it names the exact stack holding the cell.
+    UINavigationController *autoplayNav = ApolloPaneAutoplayScopedNavigation(self);
+    if (autoplayNav && [actual isKindOfClass:[ApolloPaneSplitViewController class]]) return autoplayNav;
     if (!ApolloPaneNativeEntryCompatibilityActive(self) ||
         ![actual isKindOfClass:[ApolloPaneSplitViewController class]]) return actual;
     UIViewController *compatible = [(ApolloPaneSplitViewController *)actual
@@ -239,9 +337,87 @@ static UIViewController *ApolloPaneActualChildForSyntheticChild(UITabBarControll
 
 %end
 
+// The three native autoplay checks described above. Each body reads
+// selectedViewController once (after its super call) to measure the cell; the
+// scope covers only that call. Other tweak hooks on these selectors (unmute,
+// PiP, swipe-back, scrubber) don't read the tab controller.
+%group ApolloPaneAutoplayGroup
+
+%hook PaneAutoplayFeedCell
+
+- (void)cellNodeVisibilityEvent:(unsigned long long)event
+                   inScrollView:(UIScrollView *)scrollView
+                  withCellFrame:(CGRect)cellFrame {
+    UITabBarController *tabs = nil;
+    UINavigationController *nav = event < 2 ? ApolloPaneAutoplayNavigationForCell(self, &tabs) : nil;
+    if (!nav) { %orig; return; }
+    ApolloPaneAutoplayBegin(tabs, nav);
+    @try {
+        %orig;
+    } @finally {
+        ApolloPaneAutoplayEnd();
+    }
+}
+
+%end
+
+%hook PaneAutoplayMediaHeaderCell
+
+- (void)cellNodeVisibilityEvent:(unsigned long long)event
+                   inScrollView:(UIScrollView *)scrollView
+                  withCellFrame:(CGRect)cellFrame {
+    UITabBarController *tabs = nil;
+    UINavigationController *nav = event < 2 ? ApolloPaneAutoplayNavigationForCell(self, &tabs) : nil;
+    if (!nav) { %orig; return; }
+    ApolloPaneAutoplayBegin(tabs, nav);
+    @try {
+        %orig;
+    } @finally {
+        ApolloPaneAutoplayEnd();
+    }
+}
+
+%end
+
+%hook PaneAutoplayCrosspostHeaderCell
+
+- (void)cellNodeVisibilityEvent:(unsigned long long)event
+                   inScrollView:(UIScrollView *)scrollView
+                  withCellFrame:(CGRect)cellFrame {
+    UITabBarController *tabs = nil;
+    UINavigationController *nav = event < 2 ? ApolloPaneAutoplayNavigationForCell(self, &tabs) : nil;
+    if (!nav) { %orig; return; }
+    ApolloPaneAutoplayBegin(tabs, nav);
+    @try {
+        %orig;
+    } @finally {
+        ApolloPaneAutoplayEnd();
+    }
+}
+
+%end
+
+%end
+
 %ctor {
     if (!ApolloPaneLayoutEnabled()) return;
     %init(ApolloPaneEntryPointsGroup);
     ApolloPaneEntryPointsSetReady();
     ApolloLog(@"[PaneEntry] installed scoped native-entry compatibility adapter");
+
+    Class feedCell = objc_getClass("_TtC6Apollo17LargePostCellNode");
+    Class mediaHeaderCell = objc_getClass("_TtC6Apollo23RichMediaHeaderCellNode");
+    Class crosspostHeaderCell = objc_getClass("_TtC6Apollo22CommentsHeaderCellNode");
+    SEL visibility = @selector(cellNodeVisibilityEvent:inScrollView:withCellFrame:);
+    if (class_getInstanceMethod(feedCell, visibility) &&
+        class_getInstanceMethod(mediaHeaderCell, visibility) &&
+        class_getInstanceMethod(crosspostHeaderCell, visibility)) {
+        %init(ApolloPaneAutoplayGroup,
+              PaneAutoplayFeedCell = feedCell,
+              PaneAutoplayMediaHeaderCell = mediaHeaderCell,
+              PaneAutoplayCrosspostHeaderCell = crosspostHeaderCell);
+        ApolloLog(@"[PaneAutoplay] installed: feed, comments header and crosspost header videos measure against their own column");
+    } else {
+        ApolloLogError(@"[PaneAutoplay] cell classes missing; iPad Layout videos keep native visibility");
+    }
 }
