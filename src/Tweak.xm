@@ -27,6 +27,7 @@
 #import "ApolloBarkNotifications.h"
 #import "ApolloLiquidGlassIconSelectionState.h"
 #import "ApolloState.h"
+#import "ApolloPiPPolicy.h"
 #import "ApolloDuoRail.h"
 #import "ApolloDuoCompatibility.h"
 #import "ApolloTranslation.h"
@@ -4438,6 +4439,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyPictureInPictureSkipButtons: @NO,
                                     UDKeyPictureInPictureSkipSeconds: @10,
                                     UDKeyPictureInPictureProgressBar: @NO,
+                                    UDKeyPictureInPictureSoundConflict: @(ApolloPiPSoundConflictClosePiP),
+                                    UDKeyPictureInPictureUnmuteOnOpen: @(ApolloPiPUnmuteOnOpenNever),
+                                    UDKeyPictureInPictureReturnToPost: @YES,
                                     UDKeyTagFilterEnabled: @NO,
                                     UDKeyNSFWBlurOverride: @0,
                                     UDKeyTagFilterMode: @"blur",
@@ -4970,6 +4974,20 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
         [standardDefaults setInteger:sPiPSkipSeconds forKey:UDKeyPictureInPictureSkipSeconds];
     }
     sPiPProgressBar = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPictureInPictureProgressBar];
+    // Sound settings: clamp through the policy's mappers (out-of-range -> the
+    // registered default) and write the clamped value back when it changed.
+    NSInteger storedSoundConflict = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPictureInPictureSoundConflict];
+    sPiPSoundConflict = ApolloPiPSoundConflictFromStored(storedSoundConflict);
+    if (sPiPSoundConflict != storedSoundConflict) {
+        [standardDefaults setInteger:sPiPSoundConflict forKey:UDKeyPictureInPictureSoundConflict];
+    }
+    NSInteger storedUnmuteOnOpen = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPictureInPictureUnmuteOnOpen];
+    sPiPUnmuteOnOpen = ApolloPiPUnmuteOnOpenFromStored(storedUnmuteOnOpen);
+    if (sPiPUnmuteOnOpen != storedUnmuteOnOpen) {
+        [standardDefaults setInteger:sPiPUnmuteOnOpen forKey:UDKeyPictureInPictureUnmuteOnOpen];
+    }
+    // PiP return-to-post toggle (registered default YES).
+    sPiPReturnToPost = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPictureInPictureReturnToPost];
 
     // Tag filter feature hydration.
     sNSFWBlurOverride = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyNSFWBlurOverride];
