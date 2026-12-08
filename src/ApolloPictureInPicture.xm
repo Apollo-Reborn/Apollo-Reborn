@@ -656,6 +656,13 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // time — possible=0).
 @property (nonatomic, assign) BOOL nativePiPBornUnderPlayback;
 @property (nonatomic, assign) BOOL inlineNativePiPBornUnderPlayback;
+// YES between the inline controller's WillStart and DidStart/failed/stop
+// callbacks. In that window the controller is STARTING but
+// pictureInPictureActive is still NO, so the "idle" disarm must treat it as
+// busy — nil-ing its delegate / dropping the strong ref mid-start can fail the
+// start or leave the PiP that does appear with no delegate (no restore, no
+// card hide/show, no end-of-clip rewind).
+@property (nonatomic, assign) BOOL inlineNativePiPStarting;
 
 // YES for a card created from the fullscreen viewer's PiP button. Such a card
 // has no inline video-node identity (owned players only) — it floats until
@@ -2412,6 +2419,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // here would be paired with a failsafe that pauses Apollo's PiP away.
         // A controller armed earlier for this same player (feed unmute) is
         // retired too, so it can't compete with the viewer's at a home swipe.
+        // The disarm helper leaves a PiP that is active or starting alone.
         if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(player)) {
             BOOL retiringArmed = (self.inlineNativePlayer == player);
             if (retiringArmed) [self disarmInlineNativePiPIfIdle];
@@ -2452,6 +2460,9 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 if (self.inlineNativePiP.pictureInPictureActive) return; // never retarget mid-PiP
                 [self disarmInlineNativePiPIfIdle];
             }
+            // The disarm refused (PiP active or starting): replacing the
+            // controller now would drop the one AVKit is starting.
+            if (self.inlineNativePiP) return;
         }
         if (![AVPictureInPictureController isPictureInPictureSupported]) return;
 
@@ -2481,6 +2492,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         controller.delegate = (id<AVPictureInPictureControllerDelegate>)self;
         controller.canStartPictureInPictureAutomaticallyFromInline = YES;
         self.inlineNativePiP = controller;
+        self.inlineNativePiPStarting = NO; // a fresh controller has not started anything
         self.inlineNativePlayer = player;
         self.inlineNativeVideoNode = videoNode;
         self.inlineNativePiPBornUnderPlayback =
@@ -2541,8 +2553,15 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         AVPictureInPictureController *controller = self.inlineNativePiP;
         if (!controller) return;
         if (controller.pictureInPictureActive) return; // system PiP running — leave it
+        if (self.inlineNativePiPStarting) {
+            // WillStart fired but PiP isn't active yet — tearing the controller
+            // down now would break the start or orphan the resulting PiP.
+            ApolloLog(@"[PiP] Inline native PiP disarm skipped — PiP is starting");
+            return;
+        }
         controller.delegate = nil;
         self.inlineNativePiP = nil;
+        self.inlineNativePiPStarting = NO;
         self.inlineNativePlayer = nil;
         self.inlineNativeVideoNode = nil;
         ApolloLog(@"[PiP] Inline native PiP disarmed");
@@ -2552,10 +2571,20 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
     ApolloLog(@"[PiP] Native PiP starting — hiding in-app card");
     self.card.hidden = YES;
+    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = YES;
+}
+
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller == self.inlineNativePiP) {
+        // pictureInPictureActive is YES from here, which guards the disarm on its own.
+        self.inlineNativePiPStarting = NO;
+        ApolloLog(@"[PiP] Inline native PiP started");
+    }
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
     ApolloLog(@"[PiP] Native PiP stopped");
+    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = NO;
     // X-closed from the home screen (app still backgrounded): the handoff is
     // over and the player is stopped — release the handoff claim so music we
     // paused gets its resume cue now. A stop that restores into the app runs
@@ -2590,6 +2619,7 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller
     failedToStartPictureInPictureWithError:(NSError *)error {
     ApolloLogError(@"[PiP] Native PiP failed to start: %@", error);
+    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = NO;
 }
 
 // =============================================================================
