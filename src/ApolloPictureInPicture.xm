@@ -714,8 +714,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // none. latestSoundDecisionIsAudible is its value.
 @property (nonatomic, assign) NSUInteger soundDecisionAt;
 @property (nonatomic, assign) BOOL latestSoundDecisionIsAudible;
-// Bumped when the app backgrounds: every pending repair ends (System PiP or
-// the user owns playback from there).
+// Bumped when the app backgrounds or the card loses its audio session: every
+// pending repair ends (System PiP or the user owns playback from there).
 @property (nonatomic, assign) NSUInteger handoffRepairEpoch;
 @property (nonatomic, assign) BOOL resumeOnForeground;
 // YES once this PiP session has played audibly (it claimed the Playback audio
@@ -2057,6 +2057,12 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // user's play after the interruption re-raises Playback (-playPauseTapped).
     if ([self cardIsDeliberatelyAudible]) self.sessionClaimedAudibly = YES;
     self.sessionLost = YES;
+    // A lost audio session ends every pending repair, as backgrounding does:
+    // from here the card's interruption handling owns playback and sound (a
+    // card left paused stays paused until the user plays it,
+    // -resolveSessionReturn: branch d), so neither the fullscreen hand-off
+    // fixup nor the mute safety net may resume or re-claim it afterwards.
+    self.handoffRepairEpoch++;
     // -cardHoldsSound now reads NO regardless of the player's rate/muted at
     // this instant, so the explicit stop releases at once (no debounce, no
     // expiry timer needed: the hold is already gone).
@@ -4893,7 +4899,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         }
         NSString *run = fullRestore ? @"+250ms" : @"+700ms";
         if (card.handoffRepairEpoch != epoch) {
-            ApolloLog(@"[PiP] Fullscreen fixup (%@) skipped: the app went to the background since (System PiP or the user owns playback)", run);
+            ApolloLog(@"[PiP] Fullscreen fixup (%@) skipped: the app went to the background or the card lost its audio session since (System PiP or the user owns playback)", run);
             return;
         }
         if (card.pausedForOtherVideo) {
