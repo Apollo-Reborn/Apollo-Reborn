@@ -104,9 +104,18 @@ static void TestShouldHoldOverVisibleHome(void) {
 // pausedForOtherVideo.
 static void TestFullscreenRepairMayRun(void) {
     CHECK(ApolloPiPFullscreenRepairMayRun(3, 3, NO), "no decision since scheduling: repair runs");
-    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused, played or muted since: repair skipped");
+    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused or played since: repair skipped");
     CHECK(!ApolloPiPFullscreenRepairMayRun(3, 3, YES), "paused for another video, count unchanged: repair skipped");
     CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, YES), "count changed and paused for another video: repair skipped");
+}
+
+// Audible half of the fixup: args are scheduled sound count, current sound
+// count, otherVideoHasSound.
+static void TestFullscreenAudibleRestoreMayRun(void) {
+    CHECK(ApolloPiPFullscreenAudibleRestoreMayRun(2, 2, NO), "no sound decision, no yield: audible restore runs");
+    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 3, NO), "user muted or unmuted since: audible restore skipped");
+    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 2, YES), "another video has the sound: audible restore skipped");
+    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 3, YES), "sound decision and yield: audible restore skipped");
 }
 
 int main(void) {
@@ -119,6 +128,7 @@ int main(void) {
         TestHeaderAfterCardClose();
         TestStoredValues();
         TestFullscreenRepairMayRun();
+        TestFullscreenAudibleRestoreMayRun();
     }
     if (sFailures) {
         fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);

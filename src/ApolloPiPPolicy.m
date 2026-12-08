@@ -66,10 +66,20 @@ BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillO
 }
 
 // Fullscreen -> card hand-off: a deferred fixup only repairs state nobody has
-// decided since it was scheduled. Any change in the decision count (play/pause
-// or mute tap, PiP Keeps Sound pause) or a pause for another video wins.
+// decided since it was scheduled. Any change in the playback decision count
+// (play/pause tap, PiP Keeps Sound pause, backgrounding) or a pause for another
+// video wins. Mute decisions are NOT covered here: they are counted separately
+// (see ApolloPiPFullscreenAudibleRestoreMayRun) so a mute never cancels the
+// rate repair that keeps a silent card playing.
 BOOL ApolloPiPFullscreenRepairMayRun(NSUInteger scheduledDecisionCount, NSUInteger currentDecisionCount, BOOL pausedForOtherVideo) {
     return scheduledDecisionCount == currentDecisionCount && !pausedForOtherVideo;
+}
+
+// The audible half of the fixup (unmute + claim the session) may only run when
+// nobody decided the card's sound since scheduling (a speaker tap either way,
+// the session-back mute) and no other video took the sound meanwhile.
+BOOL ApolloPiPFullscreenAudibleRestoreMayRun(NSUInteger scheduledSoundDecisionCount, NSUInteger currentSoundDecisionCount, BOOL otherVideoHasSound) {
+    return scheduledSoundDecisionCount == currentSoundDecisionCount && !otherVideoHasSound;
 }
 
 // Design doc "Settings" > 1: stored 0/1 map to their case, anything else

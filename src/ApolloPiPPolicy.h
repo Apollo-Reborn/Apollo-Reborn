@@ -74,10 +74,17 @@ FOUNDATION_EXPORT BOOL ApolloPiPHeaderMutedAfterCardClose(NSInteger unmuteCommen
 FOUNDATION_EXPORT BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillOnScreen, BOOL inCommentsHeader, BOOL isCardsOwnHomeNode);
 
 // Fullscreen -> card hand-off: whether a deferred fixup (scheduled with the
-// card's decision count) may still repair play/mute state. A deliberate tap or
-// a PiP Keeps Sound pause since then (count changed, or paused for another
-// video) must stick, so the repair is skipped.
+// card's playback decision count) may still repair play state. A deliberate
+// play/pause tap or a PiP Keeps Sound pause since then (count changed, or
+// paused for another video) must stick, so the repair is skipped. Mute taps are
+// counted separately and do not cancel the repair.
 FOUNDATION_EXPORT BOOL ApolloPiPFullscreenRepairMayRun(NSUInteger scheduledDecisionCount, NSUInteger currentDecisionCount, BOOL pausedForOtherVideo);
+
+// Fullscreen -> card hand-off: whether the fixup may still make the card
+// audible. YES only when the card's sound decision count (speaker taps, the
+// session-back mute) is unchanged since scheduling and no other video has taken
+// the sound; otherwise the card must never be unmuted by the fixup.
+FOUNDATION_EXPORT BOOL ApolloPiPFullscreenAudibleRestoreMayRun(NSUInteger scheduledSoundDecisionCount, NSUInteger currentSoundDecisionCount, BOOL otherVideoHasSound);
 
 // Design doc, "Settings" > 1 and 2: stored value -> enum, out of range -> default (2).
 FOUNDATION_EXPORT ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored);
