@@ -4849,16 +4849,16 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
                       fullRestore ? @"+250ms" : @"+700ms");
             return;
         }
-        // Another video got the sound since scheduling, so the card is neither unmuted nor restarted over it.
-        if (card.yieldedToPlayer != scheduledYieldedPlayer) {
-            ApolloLog(@"[PiP] Fullscreen fixup (%@) skipped: another video got the sound",
+        // Another video got the sound since scheduling: the card is not unmuted, and is resumed only if silent.
+        BOOL otherVideoHasSound = (card.yieldedToPlayer != scheduledYieldedPlayer);
+        if (otherVideoHasSound) {
+            ApolloLog(@"[PiP] Fullscreen fixup (%@): another video has the sound, so the card is not unmuted and is resumed only if silent",
                       fullRestore ? @"+250ms" : @"+700ms");
-            return;
         }
         // wasPlaying gates the audible restore too: an unmuted-but-PAUSED video
         // must not claim the exclusive Playback session (it would stop other
         // apps' audio behind a card playing nothing).
-        if (fullRestore && !wasMuted && !card.cardIsGifContent && wasPlaying) {
+        if (fullRestore && !wasMuted && !card.cardIsGifContent && wasPlaying && !otherVideoHasSound) {
             // Mirror the card's own unmute path (muteTapped): exclusive
             // Playback first — Apollo's Ambient silences an unmuted player.
             if (fixupPlayer.muted) {
@@ -4881,7 +4881,8 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             // rate KVO, so report the (now deliberately audible) card here.
             [card noteSoundHoldingChanged];
         }
-        if (wasPlaying && fixupPlayer.rate == 0) {
+        if (wasPlaying && fixupPlayer.rate == 0
+            && (!otherVideoHasSound || fixupPlayer.muted || card.cardIsGifContent)) {
             PiPRewindIfStoppedAtEnd(fixupPlayer);
             [fixupPlayer play];
         }
