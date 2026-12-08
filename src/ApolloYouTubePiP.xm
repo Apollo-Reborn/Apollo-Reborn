@@ -64,7 +64,7 @@ static NSString *sYTPiPMode = @"inline";
 // owns the PiP session: set when a video reports entering PiP, cleared when it
 // leaves PiP for anything but fullscreen. While set, only that video's reports
 // count; nil means no PiP session and every report counts. Reset with every new
-// player.
+// player. A `gone` report from the owner's frame (pagehide) also clears it.
 static NSString *sYTPiPOwnerKey = nil;
 
 // Apollo's window-hidden teardown for one controller. It goes into the map the
@@ -133,12 +133,14 @@ static NSString *const kYTPiPScript = @""
 // side can tell which element spoke when a page has more than one.
 "  var frameToken = Math.random().toString(36).slice(2);"
 "  var videoCount = 0;"
+"  var wiredKeys = [];"
 "  function post(m, key) { try { window.webkit.messageHandlers.apolloYouTubePiP.postMessage(m + '@' + key); } catch (e) {} }"
 "  function wire(v) {"
 "    if (v.__apolloYTPiP) { return; }"
 "    v.__apolloYTPiP = true;"
 "    var key = frameToken + '.' + (videoCount++);"
 "    v.__apolloYTPiPKey = key;"
+"    wiredKeys.push(key);"
 "    v.addEventListener('webkitpresentationmodechanged', function () { post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); });"
 "    v.addEventListener('playing', function () { post('play:1', key); });"
 "    v.addEventListener('pause', function () { post('play:0', key); });"
@@ -148,6 +150,9 @@ static NSString *const kYTPiPScript = @""
 "  function scan() { var vs = document.getElementsByTagName('video'); for (var i = 0; i < vs.length; i++) { wire(vs[i]); } }"
 "  new MutationObserver(scan).observe(document, { childList: true, subtree: true });"
 "  scan();"
+// The frame is unloading or navigating: tell the native side each of its videos
+// is gone, so a PiP owner that never posts a final mode report stops filtering.
+"  window.addEventListener('pagehide', function () { for (var i = 0; i < wiredKeys.length; i++) { post('gone', wiredKeys[i]); } });"
 // Pause bridge (ApolloYTPiP_PauseForAppAudio): the native side calls
 // window.__apolloYTPiPPause() in the main frame; each frame pauses its own
 // <video> elements and forwards the request to its iframes (YouTube's player
@@ -416,11 +421,21 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
         if (reportKey.length == 0 || reportKey.length > 64) reportKey = nil;
     }
     BOOL isPlayReport = [body hasPrefix:@"play:"];
-    if (![body hasPrefix:@"mode:"] && !isPlayReport) return;
+    BOOL isGoneReport = [body isEqualToString:@"gone"];
+    if (![body hasPrefix:@"mode:"] && !isPlayReport && !isGoneReport) return;
     // Only the current YouTube web view speaks for the player: a stale report
     // from an older view must not run a later video's teardown.
     if (message.webView != sYTPiPCurrentWebView) {
-        if (!isPlayReport) ApolloLog(@"[YTPiP] ignoring %@ from a web view that is not the current YouTube player", body);
+        if (!isPlayReport && !isGoneReport) ApolloLog(@"[YTPiP] ignoring %@ from a web view that is not the current YouTube player", body);
+        return;
+    }
+    if (isGoneReport) {
+        // The owner's frame unloaded without a final mode report. Only lift the
+        // report filter (back to the pre-ownership behaviour); no teardown.
+        if (reportKey && sYTPiPOwnerKey && [reportKey isEqualToString:sYTPiPOwnerKey]) {
+            sYTPiPOwnerKey = nil;
+            ApolloLog(@"[YTPiP] PiP owner's frame went away; later reports count again");
+        }
         return;
     }
     if (isPlayReport) {
