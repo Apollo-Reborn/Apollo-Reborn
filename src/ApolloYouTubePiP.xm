@@ -195,11 +195,17 @@ static NSString *const kYTPiPScript = @""
 // asynchronous, so a request made while the video was in PiP can land after
 // PiP ended, when the same element (or a new video) plays inline or
 // fullscreen again. Only a video still in picture-in-picture is paused; the
-// mode read is the one the mode reports above use.
+// mode read is the one the mode reports above use. A detached video still in
+// picture-in-picture is paused too: the document walk can't see it, but scan()
+// keeps it in `wired`, so that list is walked for the disconnected ones.
 "  function pauseAll() {"
 "    var n = 0; var vs = document.getElementsByTagName('video');"
 "    for (var i = 0; i < vs.length; i++) {"
 "      try { if (!vs[i].paused && vs[i].webkitPresentationMode === 'picture-in-picture') { vs[i].pause(); n++; } } catch (e) {}"
+"    }"
+"    for (var w = 0; w < wired.length; w++) {"
+"      var dv = wired[w].v;"
+"      try { if (!dv.isConnected && !dv.paused && dv.webkitPresentationMode === 'picture-in-picture') { dv.pause(); n++; } } catch (e) {}"
 "    }"
 "    var fs = document.getElementsByTagName('iframe');"
 "    for (var j = 0; j < fs.length; j++) { try { fs[j].contentWindow.postMessage('apolloYTPiP:pause', '*'); } catch (e) {} }"
