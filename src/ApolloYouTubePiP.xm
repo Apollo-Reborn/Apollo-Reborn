@@ -64,8 +64,12 @@ static NSString *sYTPiPMode = @"inline";
 // owns the PiP session: set when a video reports entering PiP, cleared when it
 // leaves PiP for anything but fullscreen. While set, only that video's reports
 // count; nil means no PiP session and every report counts. Reset with every new
-// player. A `gone` report from the owner's frame (pagehide) ends its PiP session
-// as an exit to inline: it clears the owner and runs as mode:inline.
+// player. The owner is also cleared, as an exit to inline (ApolloYTPiPOwnerGone),
+// when: the owner's frame reports `gone` (pagehide, or the script noticing the
+// owning <video> was removed from the DOM); a new main-frame document starts in
+// the current web view (`doc` report: navigation, reload, or the reload after a
+// content-process crash); or WebKit terminates the web content process (no
+// pagehide ever runs then; see ApolloYTPiPProcessWatcher).
 static NSString *sYTPiPOwnerKey = nil;
 
 // Apollo's window-hidden teardown for one controller. It goes into the map the
@@ -134,26 +138,51 @@ static NSString *const kYTPiPScript = @""
 // side can tell which element spoke when a page has more than one.
 "  var frameToken = Math.random().toString(36).slice(2);"
 "  var videoCount = 0;"
-"  var wiredKeys = [];"
+// The wired elements themselves, not just their keys: scan() drops the ones that
+// left the DOM without a final presentation-mode event or a pagehide.
+"  var wired = [];"
 "  function post(m, key) { try { window.webkit.messageHandlers.apolloYouTubePiP.postMessage(m + '@' + key); } catch (e) {} }"
+// Document-start report: lets the native side know every earlier document of
+// this web view is gone (navigation, reload, reload after a process crash).
+"  post('doc', frameToken + '.doc');"
 "  function wire(v) {"
 "    if (v.__apolloYTPiP) { return; }"
 "    v.__apolloYTPiP = true;"
 "    var key = frameToken + '.' + (videoCount++);"
 "    v.__apolloYTPiPKey = key;"
-"    wiredKeys.push(key);"
-"    v.addEventListener('webkitpresentationmodechanged', function () { post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); });"
-"    v.addEventListener('playing', function () { post('play:1', key); });"
-"    v.addEventListener('pause', function () { post('play:0', key); });"
-"    v.addEventListener('ended', function () { post('play:0', key); });"
+"    wired.push({ v: v, key: key });"
+// A listener reports only while its key is still the element's current one: an
+// element dropped and later re-inserted is re-wired under a new key, and the old
+// listeners (still attached) must not speak for it under the old key.
+"    function live() { return v.__apolloYTPiPKey === key; }"
+"    v.addEventListener('webkitpresentationmodechanged', function () { if (!live()) { return; } post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); });"
+"    v.addEventListener('playing', function () { if (live()) { post('play:1', key); } });"
+"    v.addEventListener('pause', function () { if (live()) { post('play:0', key); } });"
+"    v.addEventListener('ended', function () { if (live()) { post('play:0', key); } });"
 "    if (!v.paused) { post('play:1', key); }"
 "  }"
-"  function scan() { var vs = document.getElementsByTagName('video'); for (var i = 0; i < vs.length; i++) { wire(vs[i]); } }"
+// First drop the wired videos that are no longer in the document (the
+// MutationObserver runs this on every childList change, removals included):
+// report each as gone so a PiP owner removed or replaced without a final mode
+// event stops filtering its replacement, clear its flag so the same element is
+// re-wired with a new key if it is inserted again, then wire any new videos.
+"  function scan() {"
+"    for (var k = wired.length - 1; k >= 0; k--) {"
+"      var entry = wired[k];"
+"      if (!entry.v.isConnected) {"
+"        post('gone', entry.key);"
+"        wired.splice(k, 1);"
+"        entry.v.__apolloYTPiP = false;"
+"        entry.v.__apolloYTPiPKey = null;"
+"      }"
+"    }"
+"    var vs = document.getElementsByTagName('video'); for (var i = 0; i < vs.length; i++) { wire(vs[i]); }"
+"  }"
 "  new MutationObserver(scan).observe(document, { childList: true, subtree: true });"
 "  scan();"
 // The frame is unloading or navigating: tell the native side each of its videos
 // is gone, so a PiP owner that never posts a final mode report stops filtering.
-"  window.addEventListener('pagehide', function () { for (var i = 0; i < wiredKeys.length; i++) { post('gone', wiredKeys[i]); } });"
+"  window.addEventListener('pagehide', function () { for (var i = 0; i < wired.length; i++) { post('gone', wired[i].key); } });"
 // Pause bridge (ApolloYTPiP_PauseForAppAudio): the native side calls
 // window.__apolloYTPiPPause() in the main frame; each frame pauses its own
 // <video> elements and forwards the request to its iframes (YouTube's player
@@ -402,87 +431,10 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
 
 #pragma mark - Message handler
 
-@interface ApolloYouTubePiPHandler : NSObject <WKScriptMessageHandler>
-@end
-
-@implementation ApolloYouTubePiPHandler
-
-- (void)userContentController:(WKUserContentController *)userContentController
-      didReceiveScriptMessage:(WKScriptMessage *)message {
-    NSString *rawBody = [message.body isKindOfClass:[NSString class]] ? message.body : nil;
-    // Reports end in '@<key>', the sending <video>'s identity; split at the LAST
-    // '@'. `body` is the plain "mode:..."/"play:..." string the logic below
-    // already handles; a report without a key leaves it nil.
-    NSString *body = rawBody;
-    NSString *reportKey = nil;
-    NSRange atRange = [rawBody rangeOfString:@"@" options:NSBackwardsSearch];
-    if (atRange.location != NSNotFound) {
-        body = [rawBody substringToIndex:atRange.location];
-        reportKey = [rawBody substringFromIndex:atRange.location + 1];
-        if (reportKey.length == 0 || reportKey.length > 64) reportKey = nil;
-    }
-    BOOL isPlayReport = [body hasPrefix:@"play:"];
-    BOOL isGoneReport = [body isEqualToString:@"gone"];
-    if (![body hasPrefix:@"mode:"] && !isPlayReport && !isGoneReport) return;
-    // Only the current YouTube web view speaks for the player: a stale report
-    // from an older view must not run a later video's teardown.
-    if (message.webView != sYTPiPCurrentWebView) {
-        if (!isPlayReport && !isGoneReport) ApolloLog(@"[YTPiP] ignoring %@ from a web view that is not the current YouTube player", body);
-        return;
-    }
-    NSString *mode = nil;
-    BOOL fromGone = NO;
-    BOOL wasHoldingBeforeGone = NO;
-    if (isGoneReport) {
-        // The owner's frame unloaded without a final mode report, so its video
-        // can no longer be in PiP: the owner's `gone` ends the PiP session as an
-        // exit to inline. Clear the owner (later reports count again), stop
-        // treating it as playing, and fall into the shared mode handling as if
-        // it had posted mode:inline. A `gone` from a non-owner, or with no
-        // owner, is ignored.
-        if (!(reportKey && sYTPiPOwnerKey && [reportKey isEqualToString:sYTPiPOwnerKey])) return;
-        sYTPiPOwnerKey = nil;
-        ApolloLog(@"[YTPiP] PiP owner's frame went away; treating it as PiP exiting to inline");
-        // Before sYTPiPPlaying changes, so the hold-change notification sees it.
-        wasHoldingBeforeGone = ApolloYTPiP_HoldsBackAutomaticUnmute();
-        sYTPiPPlaying = NO;
-        mode = @"inline";
-        fromGone = YES;
-    }
-    if (isPlayReport) {
-        // During a PiP session only the owner's play/pause counts: a second
-        // <video> pausing must not release the hold while the PiP video plays.
-        if (!ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)) {
-            ApolloLog(@"[YTPiP] ignoring %@ from %@: PiP owner is %@", body, reportKey, sYTPiPOwnerKey);
-            return;
-        }
-        BOOL playing = [body isEqualToString:@"play:1"];
-        if (playing == sYTPiPPlaying) return;
-        BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
-        sYTPiPPlaying = playing;
-        ApolloYTPiPNoteHoldChanged(wasHolding, playing ? @"play" : @"pause");
-        // Resuming in PiP: an Apollo video may have taken the sound while
-        // YouTube was paused, leaving the session non-mixable Playback
-        // (ActivatePlaybackAudioSession uses options 0), which interrupts
-        // WebKit's YouTube session. Order matters: NoteHoldChanged above has
-        // silenced whatever Apollo video had the sound first.
-        if (playing && [sYTPiPMode isEqualToString:@"picture-in-picture"]) {
-            ApolloYTPiPYieldSession(@"YouTube PiP resumed");
-        }
-        return;
-    }
-    if (!fromGone) {
-        mode = [body substringFromIndex:5];
-        if (mode.length > 40) mode = [mode substringToIndex:40];
-        // A non-owner may only report entering PiP (which takes ownership); any
-        // other mode from it belongs to a different <video> than the PiP one.
-        if (sYTPiPOwnerKey && !ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)
-            && ![mode isEqualToString:@"picture-in-picture"]) {
-            ApolloLog(@"[YTPiP] ignoring mode %@ from %@: PiP owner is %@", mode, reportKey, sYTPiPOwnerKey);
-            return;
-        }
-        sYTPiPOwnerKey = ApolloPiPYouTubeOwnerAfterModeReport(sYTPiPOwnerKey, reportKey, mode);
-    }
+// The shared mode-change handling: a presentation-mode report, or the owner's
+// `gone` (fromGone, run as mode:inline with the hold state captured before the
+// playing flag was cleared).
+static void ApolloYTPiPApplyMode(NSString *mode, BOOL fromGone, BOOL wasHoldingBeforeGone) {
     if ([mode isEqualToString:sYTPiPMode]) {
         // Already inline: only the playing flag may have changed on a `gone`.
         if (fromGone) ApolloYTPiPNoteHoldChanged(wasHoldingBeforeGone, @"PiP owner gone");
@@ -531,6 +483,124 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
     // After the session yield above, so a re-applied feed unmute sets its own
     // session on top.
     ApolloYTPiPNoteHoldChanged(wasHolding, [@"mode " stringByAppendingString:mode]);
+}
+
+// The PiP owner's video can no longer be in PiP (its frame unloaded, it left the
+// DOM, a new main-frame document replaced it, or the web content process died):
+// end the session as an exit to inline. Clears the owner (later reports count
+// again), stops treating the video as playing and runs the shared mode handling
+// as if it had posted mode:inline. Main thread only (WebKit calls every caller there).
+static void ApolloYTPiPOwnerGone(NSString *why) {
+    sYTPiPOwnerKey = nil;
+    ApolloLog(@"[YTPiP] PiP owner gone (%@); treating it as PiP exiting to inline", why);
+    // Before sYTPiPPlaying changes, so the hold-change notification sees it.
+    BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+    sYTPiPPlaying = NO;
+    ApolloYTPiPApplyMode(@"inline", YES, wasHolding);
+}
+
+// WebKit tells the navigation delegate when the web content process dies, and no
+// pagehide runs then. YouTubePlayerController does not adopt WKNavigationDelegate,
+// so the web view's delegate is free: the tweak installs this one, implementing
+// ONLY the termination callback (every other WKNavigationDelegate method is
+// optional and absent, so navigation behaves as before).
+@interface ApolloYTPiPProcessWatcher : NSObject <WKNavigationDelegate>
+@end
+
+@implementation ApolloYTPiPProcessWatcher
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (webView != sYTPiPCurrentWebView) return;
+    if (!sYTPiPOwnerKey && [sYTPiPMode isEqualToString:@"inline"]) return;
+    ApolloYTPiPOwnerGone(@"web content process terminated");
+}
+@end
+
+// navigationDelegate is weak: hold the watcher strongly.
+static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
+
+
+@interface ApolloYouTubePiPHandler : NSObject <WKScriptMessageHandler>
+@end
+
+@implementation ApolloYouTubePiPHandler
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    NSString *rawBody = [message.body isKindOfClass:[NSString class]] ? message.body : nil;
+    // Reports end in '@<key>', the sending <video>'s identity; split at the LAST
+    // '@'. `body` is the plain "mode:..."/"play:..." string the logic below
+    // already handles; a report without a key leaves it nil.
+    NSString *body = rawBody;
+    NSString *reportKey = nil;
+    NSRange atRange = [rawBody rangeOfString:@"@" options:NSBackwardsSearch];
+    if (atRange.location != NSNotFound) {
+        body = [rawBody substringToIndex:atRange.location];
+        reportKey = [rawBody substringFromIndex:atRange.location + 1];
+        if (reportKey.length == 0 || reportKey.length > 64) reportKey = nil;
+    }
+    BOOL isPlayReport = [body hasPrefix:@"play:"];
+    BOOL isGoneReport = [body isEqualToString:@"gone"];
+    BOOL isDocReport = [body isEqualToString:@"doc"];
+    if (![body hasPrefix:@"mode:"] && !isPlayReport && !isGoneReport && !isDocReport) return;
+    // Only the current YouTube web view speaks for the player: a stale report
+    // from an older view must not run a later video's teardown.
+    if (message.webView != sYTPiPCurrentWebView) {
+        if (!isPlayReport && !isGoneReport && !isDocReport) ApolloLog(@"[YTPiP] ignoring %@ from a web view that is not the current YouTube player", body);
+        return;
+    }
+    if (isDocReport) {
+        // A new document started. From the MAIN frame, every earlier document of
+        // this web view is gone (navigation, reload, or a reload after a
+        // content-process crash), so an owner from one of them is dead. A
+        // sub-frame's document start says nothing about the owner.
+        if (!message.frameInfo.isMainFrame || !sYTPiPOwnerKey) return;
+        ApolloYTPiPOwnerGone(@"new main-frame document");
+        return;
+    }
+    if (isGoneReport) {
+        // The owner's frame unloaded (or its video left the DOM) without a final
+        // mode report, so it can no longer be in PiP. A `gone` from a non-owner,
+        // or with no owner, is ignored.
+        if (!(reportKey && sYTPiPOwnerKey && [reportKey isEqualToString:sYTPiPOwnerKey])) return;
+        ApolloYTPiPOwnerGone(@"owner's frame or video went away");
+        return;
+    }
+    NSString *mode = nil;
+    if (isPlayReport) {
+        // During a PiP session only the owner's play/pause counts: a second
+        // <video> pausing must not release the hold while the PiP video plays.
+        if (!ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)) {
+            ApolloLog(@"[YTPiP] ignoring %@ from %@: PiP owner is %@", body, reportKey, sYTPiPOwnerKey);
+            return;
+        }
+        BOOL playing = [body isEqualToString:@"play:1"];
+        if (playing == sYTPiPPlaying) return;
+        BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+        sYTPiPPlaying = playing;
+        ApolloYTPiPNoteHoldChanged(wasHolding, playing ? @"play" : @"pause");
+        // Resuming in PiP: an Apollo video may have taken the sound while
+        // YouTube was paused, leaving the session non-mixable Playback
+        // (ActivatePlaybackAudioSession uses options 0), which interrupts
+        // WebKit's YouTube session. Order matters: NoteHoldChanged above has
+        // silenced whatever Apollo video had the sound first.
+        if (playing && [sYTPiPMode isEqualToString:@"picture-in-picture"]) {
+            ApolloYTPiPYieldSession(@"YouTube PiP resumed");
+        }
+        return;
+    }
+    {
+        mode = [body substringFromIndex:5];
+        if (mode.length > 40) mode = [mode substringToIndex:40];
+        // A non-owner may only report entering PiP (which takes ownership); any
+        // other mode from it belongs to a different <video> than the PiP one.
+        if (sYTPiPOwnerKey && !ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)
+            && ![mode isEqualToString:@"picture-in-picture"]) {
+            ApolloLog(@"[YTPiP] ignoring mode %@ from %@: PiP owner is %@", mode, reportKey, sYTPiPOwnerKey);
+            return;
+        }
+        sYTPiPOwnerKey = ApolloPiPYouTubeOwnerAfterModeReport(sYTPiPOwnerKey, reportKey, mode);
+    }
+    ApolloYTPiPApplyMode(mode, NO, NO);
 }
 
 @end
@@ -596,6 +666,15 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
     [controller addScriptMessageHandler:handler name:kYTPiPMessageName];
     WKWebView *result = %orig;
     sYTPiPCurrentWebView = result;
+    // Content-process termination: no pagehide runs, so only the navigation
+    // delegate can tell us. Apollo's player does not set one; if it ever does,
+    // we do not displace it and rely on the document-start report instead.
+    if (result.navigationDelegate == nil) {
+        if (!sYTPiPProcessWatcher) sYTPiPProcessWatcher = [ApolloYTPiPProcessWatcher new];
+        result.navigationDelegate = sYTPiPProcessWatcher;
+    } else {
+        ApolloLog(@"[YTPiP] YouTube web view already has a navigation delegate; process-termination detection unavailable, relying on the document-start report");
+    }
     return result;
 }
 
