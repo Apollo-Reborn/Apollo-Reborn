@@ -666,7 +666,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // not read it: its other callers keep their existing behaviour.
 @property (nonatomic, assign) BOOL inlineNativePiPStarting;
 // A disarm the fullscreen guard asked for while the inline controller was
-// starting; carried out when that start fails or the PiP stops.
+// starting or active; carried out when that start fails or the PiP stops, and
+// only if fullscreen still owns the player by then.
 @property (nonatomic, assign) BOOL inlineNativePiPDisarmWhenIdle;
 
 // YES for a card created from the fullscreen viewer's PiP button. Such a card
@@ -2425,13 +2426,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // A controller armed earlier for this same player (feed unmute) is
         // retired too, so it can't compete with the viewer's at a home swipe.
         // The disarm helper leaves an active PiP alone; one that is still
-        // starting is not torn down mid-start — its retire is deferred until
-        // the start fails or the PiP stops.
+        // starting is not torn down mid-start, and an active one can't be
+        // retired now — either way the retire is deferred until the start
+        // settles or the PiP stops.
         if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(player)) {
             BOOL retiringArmed = (self.inlineNativePlayer == player);
-            if (retiringArmed && self.inlineNativePiPStarting) {
+            if (retiringArmed && (self.inlineNativePiPStarting || self.inlineNativePiP.pictureInPictureActive)) {
                 self.inlineNativePiPDisarmWhenIdle = YES;
-                ApolloLog(@"[PiP] Inline native PiP is starting — fullscreen retire deferred until the start settles");
+                ApolloLog(@"[PiP] Inline native PiP is starting or active — fullscreen retire deferred until the start settles or the PiP stops");
             } else if (retiringArmed) {
                 [self disarmInlineNativePiPIfIdle];
             }
@@ -2573,6 +2575,20 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     }
 }
 
+// Settles a retire the fullscreen guard deferred. Fullscreen may have been
+// dismissed since, and the feed may have reclaimed the player — then this
+// controller is the feed's legitimate one again, so only retire it while
+// fullscreen still owns the player.
+- (void)carryOutDeferredInlineNativePiPRetire {
+    self.inlineNativePiPDisarmWhenIdle = NO;
+    if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(self.inlineNativePlayer)) {
+        ApolloLog(@"[PiP] Carrying out the deferred fullscreen retire");
+        [self disarmInlineNativePiPIfIdle];
+    } else {
+        ApolloLog(@"[PiP] Deferred fullscreen retire dropped — fullscreen no longer owns the player; keeping the inline controller");
+    }
+}
+
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
     ApolloLog(@"[PiP] Native PiP starting — hiding in-app card");
     self.card.hidden = YES;
@@ -2612,12 +2628,11 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     if (controller == self.inlineNativePiP) {
         PiPRewindIfStoppedAtEnd(self.inlineNativePlayer);
         // The fullscreen guard asked to retire this controller while it was
-        // starting; the PiP has stopped now, so carry that out (after the
-        // rewind above, which needs inlineNativePlayer).
+        // starting or active; the PiP has stopped now, so settle that (after
+        // the rewind above, which needs inlineNativePlayer).
         if (self.inlineNativePiPDisarmWhenIdle) {
-            self.inlineNativePiPDisarmWhenIdle = NO;
-            ApolloLog(@"[PiP] Inline PiP stopped — carrying out the deferred fullscreen retire");
-            [self disarmInlineNativePiPIfIdle];
+            ApolloLog(@"[PiP] Inline PiP stopped — settling the deferred fullscreen retire");
+            [self carryOutDeferredInlineNativePiPRetire];
         }
     }
 }
@@ -2635,9 +2650,8 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
     if (controller == self.inlineNativePiP) {
         self.inlineNativePiPStarting = NO;
         if (self.inlineNativePiPDisarmWhenIdle) {
-            self.inlineNativePiPDisarmWhenIdle = NO;
-            ApolloLog(@"[PiP] Inline start failed — carrying out the deferred fullscreen retire");
-            [self disarmInlineNativePiPIfIdle];
+            ApolloLog(@"[PiP] Inline start failed — settling the deferred fullscreen retire");
+            [self carryOutDeferredInlineNativePiPRetire];
         }
     }
 }
