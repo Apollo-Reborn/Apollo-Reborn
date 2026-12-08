@@ -29,7 +29,11 @@
 //
 //   * Posts: once the page has been handled, ask ListAdapter to re-evaluate the
 //     list (tableNode:numberOfRowsInSection: schedules its empty-view pass), so
-//     Apollo's own empty state replaces the spinner.
+//     Apollo's own empty state replaces the spinner. On someone else's profile
+//     that state was "No submitted posts", which read as a bug when the user had
+//     plainly posted (the post the profile was opened from, issue #1829: 12 of
+//     30 recent r/all posters returned no posts to anyone else). There Apollo's
+//     label says what the Comments list says (below), with "posts".
 //   * The other lists with nothing in them, and any of them after a failure:
 //     while that outcome stands, hide each spinner ListAdapter installs as the
 //     list's empty view (it removes and re-creates the view on every update)
@@ -142,7 +146,12 @@ typedef struct {
 @interface ApolloListLoadState : NSObject
 @property (nonatomic) ApolloListKind kind;
 @property (nonatomic) ApolloListOutcome outcome;
+// The profile whose list this is: a profile's Comments, or a profile's Posts
+// (user/<name>/submitted); nil for any other list. This and timeFiltered
+// describe the first page the list last showed, which can be an older one
+// than this state was made for (ApolloListRecordFirstPage).
 @property (nonatomic, copy) NSString *username;
+// Sorted by Top or Controversial over less than all time.
 @property (nonatomic) BOOL timeFiltered;
 // The API-Key-Free account that sent this first page, lowercased; nil for an
 // API-key account.
@@ -202,6 +211,22 @@ static void ApolloListRecordOutcome(ApolloListLoadState *state, ApolloListOutcom
     if (!state) return;
     state.outcome = outcome;
     state.waitingForRateLimit = outcome == ApolloListOutcomeFailed && listEmpty && ApolloListStateHold(state) > 0;
+}
+
+// Records how a first page ended (ApolloListRecordOutcome) together with what
+// that page asked for, as the list's empty state describes it: the profile and
+// whether it was over a time range. Both go on the list's current state, so a
+// page that arrives after a newer one has started is described as itself: an
+// empty All Time page that comes back after Top > Week went out says the
+// profile may hide its posts, not "No posts in this time range". `username`
+// and `timeFiltered` are the page's own, taken when it went out, never read
+// back from a state an older page may have written over since.
+static void ApolloListRecordFirstPage(ApolloListLoadState *state, ApolloListOutcome outcome, BOOL listEmpty,
+                                      NSString *username, BOOL timeFiltered) {
+    if (!state) return;
+    ApolloListRecordOutcome(state, outcome, listEmpty);
+    state.username = username;
+    state.timeFiltered = timeFiltered;
 }
 
 // Records whether the first page whose outcome was just recorded on `state`
@@ -366,11 +391,40 @@ static void ApolloListScheduleRateLimitRetry(NSTimeInterval delay) {
     });
 }
 
+#pragma mark - A profile's empty Posts
+
+// The profile a user/<name>/submitted listing path is for ("user/x/submitted.json"),
+// or nil for any other path (a profile's upvoted, a subreddit, Home).
+static NSString *ApolloListSubmittedUsername(NSString *path) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
+        if (part.length > 0) [parts addObject:part];
+    }
+    // RedditKit's paths start with the listing: "user", the name, the list.
+    if (parts.count < 3 || ![parts[0] isEqualToString:@"user"]) return nil;
+    return [parts[2].stringByDeletingPathExtension isEqualToString:@"submitted"] ? parts[1] : nil;
+}
+
+// What a profile's empty Posts list says in place of Apollo's "No submitted
+// posts", or nil to leave Apollo's. Reddit answers someone else's posts with
+// an empty page when they hide them from their profile, and nothing in that
+// answer or their about.json says which it is, so it says both, like the
+// Comments list. Their own posts always come back to the account that wrote
+// them, so there an empty list is no posts, as Apollo says.
+static NSString *ApolloListHiddenPostsText(ApolloListLoadState *state) {
+    if (state.kind != ApolloListKindPosts || state.outcome != ApolloListOutcomeEmpty || state.username.length == 0) return nil;
+    if ([state.username.lowercaseString isEqualToString:state.requestUsername]) return nil;
+    if (state.timeFiltered) return @"No posts in this time range";
+    // U+2060 WORD JOINER: UILabel otherwise wraps between "u/" and the name.
+    return [NSString stringWithFormat:@"No posts to show.\nu/\u2060%@ may keep their posts hidden.", state.username];
+}
+
 // End of the rate-limit decisions.
 
 static ApolloListSlot sListSlots[4];
 static NSUInteger sListSlotCount;
 static Class sEmptySpinnerClass;
+static Class sEmptyStateLabelClass;
 static Ivar sAdapterEmptyViewIvar;
 // Live controllers that own one of the lists, so a request can be matched to
 // the list that made it.
@@ -387,6 +441,8 @@ static char kApolloListGateAcceptedKey;
 // On the controller: the last warning it opened on its own
 // (ApolloListGateShownKey).
 static char kApolloListGateShownKey;
+// On an EmptyStateLabel this file reworded: the text Apollo gave it.
+static char kApolloListNativeTextKey;
 
 // State lives on the ListAdapter, so a screen with two lists (Friends) keeps
 // one per list.
@@ -625,6 +681,45 @@ static void ApolloListApply(id adapter) {
     } else {
         ApolloListRestoreSpinner(spinner);
     }
+}
+
+// Apollo's empty state for a profile's Posts list (PostsViewController's
+// emptyView(for:), a Swift protocol witness with no ObjC entry point), as its
+// EmptyStateLabel shows it.
+static NSString *const kApolloListNativeNoPostsText = @"No submitted posts";
+
+// Set while this file writes a label's text, so -setText: can tell its own
+// writes from Apollo's.
+static BOOL sListRewordingLabel;
+
+// Someone else's Posts list came back empty: say they may hide their posts
+// (ApolloListHiddenPostsText). The label is ListAdapter's empty view: a new
+// one comes with most empty-view passes (rotation, a fold), and this runs for
+// each as it reaches the window and whenever Apollo sets its text. A list that
+// stays empty through a new first page (another sort) can keep its label, so
+// each first page's end runs this again for the label installed then, and the
+// label keeps the text Apollo gave it to go back to (the account's own Posts
+// after a switch). Its frame is the same 250x200 box the spinner gets, room
+// for three lines.
+static void ApolloListRewordEmptyLabel(UILabel *label) {
+    if (![NSThread isMainThread] || sListControllers.count == 0 || !label.window || ![label.superview isKindOfClass:UITableView.class]) return;
+    NSString *native = objc_getAssociatedObject(label, &kApolloListNativeTextKey) ?: label.text;
+    if (![native isEqualToString:kApolloListNativeNoPostsText]) return;
+    ApolloListLoadState *state = ApolloListStateFor(ApolloListAdapterForTableView(label.superview));
+    NSString *hidden = ApolloListHiddenPostsText(state);
+    NSString *text = hidden ?: native;
+    if ([label.text isEqualToString:text]) return;
+    if (hidden) {
+        ApolloLog(@"[ListEmptyState] u/%@'s Posts came back empty; saying they may keep them hidden%@", state.username,
+                  state.timeFiltered ? @" (time range)" : @"");
+    } else {
+        ApolloLog(@"[ListEmptyState] Posts list back to Apollo's \"%@\"", native);
+    }
+    objc_setAssociatedObject(label, &kApolloListNativeTextKey, hidden ? native : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    label.numberOfLines = 0;
+    sListRewordingLabel = YES;
+    label.text = text;
+    sListRewordingLabel = NO;
 }
 
 #pragma mark - Reddit's content warning
@@ -1275,9 +1370,14 @@ static void ApolloListFinishFirstPage(id adapter, NSString *path, ApolloListOutc
         dispatch_async(dispatch_get_main_queue(), ^{ ApolloListOpenGateOnItsOwn(weakAdapter); });
     }
     // Posts: let Apollo pick its own empty state ("No submitted posts", a
-    // subreddit's issue). A failure it has nothing for comes back as a
-    // spinner, which the spinner hook replaces again.
-    if (state.kind == ApolloListKindPosts) ApolloListReevaluateEmptyView(adapter);
+    // subreddit's issue; the label hook rewords the first on someone else's
+    // profile). A failure it has nothing for comes back as a spinner, which
+    // the spinner hook replaces again.
+    if (state.kind == ApolloListKindPosts) {
+        ApolloListReevaluateEmptyView(adapter);
+        id emptyView = object_getIvar(adapter, sAdapterEmptyViewIvar);
+        if ([emptyView isKindOfClass:sEmptyStateLabelClass]) ApolloListRewordEmptyLabel(emptyView);
+    }
 }
 
 // The API-Key-Free account sending a first page, lowercased, or nil for an
@@ -1470,6 +1570,9 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
 @interface ApolloListEmptySpinner : UIActivityIndicatorView
 @end
 
+@interface ApolloListEmptyStateLabel : UILabel
+@end
+
 %group ApolloListEmptyStateHooks
 
 // Register before Apollo's viewDidLoad: that's where the first page is requested.
@@ -1544,13 +1647,18 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
     state.adapter = adapter;
     state.controller = controller;
     state.refreshSelector = slot.refreshSelector;
-    if (kind == ApolloListKindUserComments) {
-        state.username = ApolloUsernameFromListingPath(path);
+    if (kind == ApolloListKindUserComments || kind == ApolloListKindPosts) {
+        state.username = kind == ApolloListKindUserComments ? ApolloUsernameFromListingPath(path) : ApolloListSubmittedUsername(path);
         NSString *time = [pagination respondsToSelector:@selector(dictionaryValue)] ? [pagination dictionaryValue][@"t"] : nil;
         state.timeFiltered = [time isKindOfClass:NSString.class] && time.length > 0 && ![time isEqualToString:@"all"];
     }
     objc_setAssociatedObject(adapter, &kApolloListStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloListApply(adapter);
+    // What this page asks for, for the completion to record with its outcome
+    // (ApolloListRecordFirstPage): `state` may be written over by an older
+    // page by the time this one comes back.
+    NSString *askedUsername = state.username;
+    BOOL askedTimeFiltered = state.timeFiltered;
 
     // Random / Random NSFW: pick this feed's next community here, where the
     // feed is known, leaving out the one it shows (its randomSubredditName,
@@ -1592,7 +1700,8 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
             completion(items, nextPagination, error);
             dispatch_async(dispatch_get_main_queue(), ^{
                 id strongAdapter = weakAdapter;
-                ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
+                ApolloListRecordFirstPage(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil,
+                                          askedUsername, askedTimeFiltered);
                 ApolloListNoteGate(strongAdapter, weakController, path, error);
                 ApolloListFinishFirstPage(strongAdapter, path, outcome, error);
             });
@@ -1601,7 +1710,8 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
         // Record the outcome before Apollo handles the page: ListAdapter can
         // re-install its spinner synchronously inside that call.
         id strongAdapter = weakAdapter;
-        ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
+        ApolloListRecordFirstPage(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil,
+                                  askedUsername, askedTimeFiltered);
         UIViewController *strongController = weakController;
         ApolloListNoteGate(strongAdapter, strongController, path, error);
         NSString *failedPick = items.count == 0 ? randomPick : nil;
@@ -1643,6 +1753,29 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
         if (ApolloListInstalledSpinner(strongAdapter) != strongSpinner) return;
         ApolloListApply(strongAdapter);
     });
+}
+
+%end
+
+%end
+
+// Its own group: without EmptyStateLabel only this wording is lost; the other
+// empty states still install.
+%group ApolloListEmptyStateLabelHooks
+
+%hook ApolloListEmptyStateLabel
+
+- (void)didMoveToWindow {
+    %orig;
+    ApolloListRewordEmptyLabel((UILabel *)self);
+}
+
+- (void)setText:(NSString *)text {
+    %orig;
+    if (sListRewordingLabel) return;
+    // Apollo's own text: what the label goes back to from now on.
+    objc_setAssociatedObject(self, &kApolloListNativeTextKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    ApolloListRewordEmptyLabel((UILabel *)self);
 }
 
 %end
@@ -1696,6 +1829,7 @@ static BOOL ApolloListAddSlot(Class controllerClass, const char *adapterName, co
     Class postsClass = objc_getClass("_TtC6Apollo19PostsViewController");
     Class friendsClass = objc_getClass("_TtC6Apollo21FriendsViewController");
     Class spinnerClass = objc_getClass("_TtC6Apollo17AutoThemedSpinner");
+    Class emptyLabelClass = objc_getClass("_TtC6Apollo15EmptyStateLabel");
     Class adapterClass = objc_getClass("_TtC6Apollo11ListAdapter");
     Class clientClass = objc_getClass("RDKClient");
     sAdapterEmptyViewIvar = adapterClass ? class_getInstanceVariable(adapterClass, "emptyView") : NULL;
@@ -1737,6 +1871,14 @@ static BOOL ApolloListAddSlot(Class controllerClass, const char *adapterName, co
         }];
     }
     ApolloLog(@"[ListEmptyState] Comments, Posts and Friends empty state hooks installed (reload after a rate limit)");
+    // Someone else's empty Posts (issue #1829) is reworded on Apollo's label.
+    if (emptyLabelClass) {
+        sEmptyStateLabelClass = emptyLabelClass;
+        %init(ApolloListEmptyStateLabelHooks, ApolloListEmptyStateLabel = emptyLabelClass);
+        ApolloLog(@"[ListEmptyState] Posts label hook installed (someone else's empty Posts may be hidden)");
+    } else {
+        ApolloLog(@"[ListEmptyState] Apollo.EmptyStateLabel not found; Posts label hook NOT installed");
+    }
     // Without RedditKit's error method a gated subreddit's failure carries no
     // warning, and its list stays the plain failed load it was.
     if (class_getClassMethod(clientClass, @selector(errorFromResponseObject:))) {
