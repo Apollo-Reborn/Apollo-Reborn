@@ -658,11 +658,16 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 @property (nonatomic, assign) BOOL inlineNativePiPBornUnderPlayback;
 // YES between the inline controller's WillStart and DidStart/failed/stop
 // callbacks. In that window the controller is STARTING but
-// pictureInPictureActive is still NO, so the "idle" disarm must treat it as
-// busy — nil-ing its delegate / dropping the strong ref mid-start can fail the
-// start or leave the PiP that does appear with no delegate (no restore, no
-// card hide/show, no end-of-clip rewind).
+// pictureInPictureActive is still NO. The fullscreen guard in
+// armInlineNativePiPForVideoNode:player: reads it so it does not retire the
+// controller mid-start (nil-ing its delegate / dropping the strong ref can fail
+// the start or leave the PiP that does appear with no delegate); it defers the
+// retire instead (inlineNativePiPDisarmWhenIdle). The shared disarm helper does
+// not read it: its other callers keep their existing behaviour.
 @property (nonatomic, assign) BOOL inlineNativePiPStarting;
+// A disarm the fullscreen guard asked for while the inline controller was
+// starting; carried out when that start fails or the PiP stops.
+@property (nonatomic, assign) BOOL inlineNativePiPDisarmWhenIdle;
 
 // YES for a card created from the fullscreen viewer's PiP button. Such a card
 // has no inline video-node identity (owned players only) — it floats until
@@ -2419,10 +2424,17 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // here would be paired with a failsafe that pauses Apollo's PiP away.
         // A controller armed earlier for this same player (feed unmute) is
         // retired too, so it can't compete with the viewer's at a home swipe.
-        // The disarm helper leaves a PiP that is active or starting alone.
+        // The disarm helper leaves an active PiP alone; one that is still
+        // starting is not torn down mid-start — its retire is deferred until
+        // the start fails or the PiP stops.
         if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(player)) {
             BOOL retiringArmed = (self.inlineNativePlayer == player);
-            if (retiringArmed) [self disarmInlineNativePiPIfIdle];
+            if (retiringArmed && self.inlineNativePiPStarting) {
+                self.inlineNativePiPDisarmWhenIdle = YES;
+                ApolloLog(@"[PiP] Inline native PiP is starting — fullscreen retire deferred until the start settles");
+            } else if (retiringArmed) {
+                [self disarmInlineNativePiPIfIdle];
+            }
             ApolloLog(@"[PiP] Not arming inline native PiP — player %p is presented fullscreen (Apollo's viewer owns PiP for it); retired armed inline controller: %@", player, retiringArmed ? @"yes" : @"no");
             return;
         }
@@ -2460,9 +2472,6 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 if (self.inlineNativePiP.pictureInPictureActive) return; // never retarget mid-PiP
                 [self disarmInlineNativePiPIfIdle];
             }
-            // The disarm refused (PiP active or starting): replacing the
-            // controller now would drop the one AVKit is starting.
-            if (self.inlineNativePiP) return;
         }
         if (![AVPictureInPictureController isPictureInPictureSupported]) return;
 
@@ -2493,6 +2502,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         controller.canStartPictureInPictureAutomaticallyFromInline = YES;
         self.inlineNativePiP = controller;
         self.inlineNativePiPStarting = NO; // a fresh controller has not started anything
+        self.inlineNativePiPDisarmWhenIdle = NO;
         self.inlineNativePlayer = player;
         self.inlineNativeVideoNode = videoNode;
         self.inlineNativePiPBornUnderPlayback =
@@ -2553,15 +2563,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         AVPictureInPictureController *controller = self.inlineNativePiP;
         if (!controller) return;
         if (controller.pictureInPictureActive) return; // system PiP running — leave it
-        if (self.inlineNativePiPStarting) {
-            // WillStart fired but PiP isn't active yet — tearing the controller
-            // down now would break the start or orphan the resulting PiP.
-            ApolloLog(@"[PiP] Inline native PiP disarm skipped — PiP is starting");
-            return;
-        }
         controller.delegate = nil;
         self.inlineNativePiP = nil;
         self.inlineNativePiPStarting = NO;
+        self.inlineNativePiPDisarmWhenIdle = NO;
         self.inlineNativePlayer = nil;
         self.inlineNativeVideoNode = nil;
         ApolloLog(@"[PiP] Inline native PiP disarmed");
@@ -2606,6 +2611,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // still be backgrounded.
     if (controller == self.inlineNativePiP) {
         PiPRewindIfStoppedAtEnd(self.inlineNativePlayer);
+        // The fullscreen guard asked to retire this controller while it was
+        // starting; the PiP has stopped now, so carry that out (after the
+        // rewind above, which needs inlineNativePlayer).
+        if (self.inlineNativePiPDisarmWhenIdle) {
+            self.inlineNativePiPDisarmWhenIdle = NO;
+            ApolloLog(@"[PiP] Inline PiP stopped — carrying out the deferred fullscreen retire");
+            [self disarmInlineNativePiPIfIdle];
+        }
     }
 }
 
@@ -2619,7 +2632,14 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller
     failedToStartPictureInPictureWithError:(NSError *)error {
     ApolloLogError(@"[PiP] Native PiP failed to start: %@", error);
-    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = NO;
+    if (controller == self.inlineNativePiP) {
+        self.inlineNativePiPStarting = NO;
+        if (self.inlineNativePiPDisarmWhenIdle) {
+            self.inlineNativePiPDisarmWhenIdle = NO;
+            ApolloLog(@"[PiP] Inline start failed — carrying out the deferred fullscreen retire");
+            [self disarmInlineNativePiPIfIdle];
+        }
+    }
 }
 
 // =============================================================================
