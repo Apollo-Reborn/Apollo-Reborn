@@ -4911,7 +4911,16 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         }
         BOOL shouldBeAudible = !card.cardIsGifContent
             && ApolloPiPHandoffShouldBeAudible(!wasMuted, soundDecided, card.latestSoundDecisionIsAudible);
-        if (shouldBeAudible && (fullRestore || !fixupPlayer.muted)) {
+        // A lost session (audio interruption) is resolved by the
+        // interruption-end / session-back handling, and only a user act
+        // re-claims it; the claim path below clears the mark even when the
+        // activation fails, so the fixup must not run it while the mark is set.
+        BOOL audibleSkippedForLostSession = shouldBeAudible && card.sessionLost
+            && (fullRestore || !fixupPlayer.muted);
+        if (audibleSkippedForLostSession) {
+            ApolloLog(@"[PiP] Fullscreen fixup (%@): audible restore skipped — the audio session is lost (interruption-end handling owns it)", run);
+        }
+        if (shouldBeAudible && !card.sessionLost && (fullRestore || !fixupPlayer.muted)) {
             // Make (or keep) the card audible through the card's own claim
             // path: it silences the video the card had yielded to first,
             // raises the Playback session, unmutes, syncs the card's icon and
@@ -4940,6 +4949,12 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             card.sessionClaimedAudibly = NO;
         }
         if (fixupPlayer.rate == 0) {
+            if (playDecided && (PiPPlayerStoppedAtEnd(fixupPlayer) || PiPPlayerParkedAtExactEnd(fixupPlayer))) {
+                // The user's play already ran; the video finishing afterwards
+                // is not a dismissal pause to repair, so don't rewind/replay it.
+                ApolloLog(@"[PiP] Fullscreen fixup (%@): the video finished after the user's play — leaving it at its end", run);
+                return;
+            }
             PiPRewindIfStoppedAtEnd(fixupPlayer);
             [fixupPlayer play];
         }
