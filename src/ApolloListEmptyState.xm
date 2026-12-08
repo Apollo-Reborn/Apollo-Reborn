@@ -147,7 +147,9 @@ typedef struct {
 @property (nonatomic) ApolloListKind kind;
 @property (nonatomic) ApolloListOutcome outcome;
 // The profile whose list this is: a profile's Comments, or a profile's Posts
-// (user/<name>/submitted); nil for any other list.
+// (user/<name>/submitted); nil for any other list. This and timeFiltered
+// describe the first page the list last showed, which can be an older one
+// than this state was made for (ApolloListRecordFirstPage).
 @property (nonatomic, copy) NSString *username;
 // Sorted by Top or Controversial over less than all time.
 @property (nonatomic) BOOL timeFiltered;
@@ -209,6 +211,22 @@ static void ApolloListRecordOutcome(ApolloListLoadState *state, ApolloListOutcom
     if (!state) return;
     state.outcome = outcome;
     state.waitingForRateLimit = outcome == ApolloListOutcomeFailed && listEmpty && ApolloListStateHold(state) > 0;
+}
+
+// Records how a first page ended (ApolloListRecordOutcome) together with what
+// that page asked for, as the list's empty state describes it: the profile and
+// whether it was over a time range. Both go on the list's current state, so a
+// page that arrives after a newer one has started is described as itself: an
+// empty All Time page that comes back after Top > Week went out says the
+// profile may hide its posts, not "No posts in this time range". `username`
+// and `timeFiltered` are the page's own, taken when it went out, never read
+// back from a state an older page may have written over since.
+static void ApolloListRecordFirstPage(ApolloListLoadState *state, ApolloListOutcome outcome, BOOL listEmpty,
+                                      NSString *username, BOOL timeFiltered) {
+    if (!state) return;
+    ApolloListRecordOutcome(state, outcome, listEmpty);
+    state.username = username;
+    state.timeFiltered = timeFiltered;
 }
 
 // Records whether the first page whose outcome was just recorded on `state`
@@ -1636,6 +1654,11 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
     }
     objc_setAssociatedObject(adapter, &kApolloListStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloListApply(adapter);
+    // What this page asks for, for the completion to record with its outcome
+    // (ApolloListRecordFirstPage): `state` may be written over by an older
+    // page by the time this one comes back.
+    NSString *askedUsername = state.username;
+    BOOL askedTimeFiltered = state.timeFiltered;
 
     // Random / Random NSFW: pick this feed's next community here, where the
     // feed is known, leaving out the one it shows (its randomSubredditName,
@@ -1677,7 +1700,8 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
             completion(items, nextPagination, error);
             dispatch_async(dispatch_get_main_queue(), ^{
                 id strongAdapter = weakAdapter;
-                ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
+                ApolloListRecordFirstPage(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil,
+                                          askedUsername, askedTimeFiltered);
                 ApolloListNoteGate(strongAdapter, weakController, path, error);
                 ApolloListFinishFirstPage(strongAdapter, path, outcome, error);
             });
@@ -1686,7 +1710,8 @@ extern "C" void ApolloListFailedBannerAttached(UIView *banner) {
         // Record the outcome before Apollo handles the page: ListAdapter can
         // re-install its spinner synchronously inside that call.
         id strongAdapter = weakAdapter;
-        ApolloListRecordOutcome(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil);
+        ApolloListRecordFirstPage(ApolloListStateFor(strongAdapter), outcome, ApolloListInstalledSpinner(strongAdapter) != nil,
+                                  askedUsername, askedTimeFiltered);
         UIViewController *strongController = weakController;
         ApolloListNoteGate(strongAdapter, strongController, path, error);
         NSString *failedPick = items.count == 0 ? randomPick : nil;

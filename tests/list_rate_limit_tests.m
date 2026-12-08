@@ -276,6 +276,50 @@ int main(void) {
         posts.kind = ApolloListKindUserComments;
         CHECK(ApolloListHiddenPostsText(posts) == nil, "only a Posts list");
     }
+
+    // An All Time page that comes back after Top > Week has gone out on the same list (#1864 review).
+    // A new first page replaces the list's state, and a page's completion records on whichever state
+    // is current, so each page brings what it asked for, taken when it went out.
+    {
+        ApolloListLoadState *(^firstPage)(BOOL) = ^(BOOL timeFiltered) {
+            ApolloListLoadState *state = State(nil);
+            state.username = @"TheIType";
+            state.requestUsername = @"someoneelse";
+            state.timeFiltered = timeFiltered;
+            return state;
+        };
+        NSString *const hidden = @"No posts to show.\nu/⁠TheIType may keep their posts hidden.";
+        NSString *const range = @"No posts in this time range";
+
+        // All Time goes out, then Top > Week; All Time comes back first, then Week.
+        ApolloListLoadState *allTime = firstPage(NO);
+        NSString *allTimeUsername = allTime.username;
+        BOOL allTimeFiltered = allTime.timeFiltered;
+        ApolloListLoadState *week = firstPage(YES); // now the list's state
+        NSString *weekUsername = week.username;
+        BOOL weekFiltered = week.timeFiltered;
+        ApolloListRecordFirstPage(week, ApolloListOutcomeEmpty, YES, allTimeUsername, allTimeFiltered);
+        CHECK([ApolloListHiddenPostsText(week) isEqualToString:hidden],
+              "an empty All Time page arriving after Week went out says the posts may be hidden, not a time range");
+        ApolloListRecordFirstPage(week, ApolloListOutcomeEmpty, YES, weekUsername, weekFiltered);
+        CHECK([ApolloListHiddenPostsText(week) isEqualToString:range], "the Week page that follows it says a time range");
+
+        // Week comes back first and All Time last: Apollo shows All Time's page, so its text stays.
+        week = firstPage(YES);
+        ApolloListRecordFirstPage(week, ApolloListOutcomeEmpty, YES, weekUsername, weekFiltered);
+        CHECK([ApolloListHiddenPostsText(week) isEqualToString:range], "Week's own empty page says a time range");
+        ApolloListRecordFirstPage(week, ApolloListOutcomeEmpty, YES, allTimeUsername, allTimeFiltered);
+        CHECK([ApolloListHiddenPostsText(week) isEqualToString:hidden], "a late All Time page after it is described as All Time");
+
+        // A late All Time page that brought posts: no message, and Week's empty page after it still says a time range.
+        week = firstPage(YES);
+        ApolloListRecordFirstPage(week, ApolloListOutcomeNone, NO, allTimeUsername, allTimeFiltered);
+        CHECK(ApolloListHiddenPostsText(week) == nil, "a late page with posts in it shows them, no message");
+        ApolloListRecordFirstPage(week, ApolloListOutcomeEmpty, NO, weekUsername, weekFiltered);
+        CHECK([ApolloListHiddenPostsText(week) isEqualToString:range], "Week's empty page after it says a time range");
+
+        ApolloListRecordFirstPage(nil, ApolloListOutcomeEmpty, YES, @"TheIType", NO); // a list with no state: no crash
+    }
     if (failures) {
         NSLog(@"%d list rate-limit check(s) failed", failures);
         return 1;
