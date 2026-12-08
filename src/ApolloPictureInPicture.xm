@@ -700,8 +700,9 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 @property (nonatomic, assign) BOOL active;
 @property (nonatomic, assign) BOOL restoring;
 @property (nonatomic, assign) NSUInteger generation;      // invalidates stale async blocks
-// Counts deliberate playback decisions (play/pause tap, the PiP Keeps Sound
-// pause, backgrounding) so deferred repairs can tell they were overtaken.
+// Counts deliberate playback decisions (a pause tap, the PiP Keeps Sound
+// pause, backgrounding) so deferred repairs can tell they were overtaken. A
+// play tap is not counted: the repairs only ever play and restore sound.
 @property (nonatomic, assign) NSUInteger playbackDecisionCount;
 // Counts mute/unmute decisions (the speaker tap in either direction, the
 // session-back mute). Kept apart from playbackDecisionCount so a mute stops a
@@ -3059,8 +3060,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)playPauseTapped {
     AVPlayer *player = self.player;
     if (!player) return;
-    self.playbackDecisionCount++;
     if (player.rate != 0) {
+        // Only a pause is a decision a fixup would undo; a play tap decides
+        // nothing it would override, so it leaves the count alone.
+        self.playbackDecisionCount++;
         // An audible card owns its Playback session even when it got it
         // without the card's own claim (a player adopted already audible):
         // mark it claimed, so play re-raises Playback after Apollo has
@@ -3866,6 +3869,10 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
     }
 
     if (!self.active) return;
+    // Any backgrounding ends a pending fullscreen fixup, in both branches below
+    // (System PiP owns playback from here; a pause through its controls must
+    // not be undone, and a fixup must not play the card in the background).
+    self.playbackDecisionCount++;
     BOOL nativeMayTakeOver = NO;
     if (@available(iOS 15.0, *)) {
         nativeMayTakeOver = sPiPNativeEnabled && self.nativePiP != nil;
@@ -3921,7 +3928,6 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         }
         return;
     }
-    self.playbackDecisionCount++; // a pending fullscreen fixup must not play it in the background
     if (self.player.rate != 0) {
         ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
         self.resumeOnForeground = YES;
@@ -4851,7 +4857,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             || card.player != fixupPlayer) {
             return; // the card this fixup was scheduled for is gone
         }
-        // A deliberate pause/play (or a PiP Keeps Sound pause) since this was
+        // A deliberate pause (or a PiP Keeps Sound pause, or backgrounding) since this was
         // scheduled must stick: repairing now would undo the user's choice.
         // Mute decisions are handled below: they only gate the audible parts.
         if (!ApolloPiPFullscreenRepairMayRun(scheduledDecisionCount, card.playbackDecisionCount,
@@ -4875,6 +4881,10 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         BOOL audibleMayRun = ApolloPiPFullscreenAudibleRestoreMayRun(scheduledSoundDecisionCount,
                                                                      card.soundDecisionCount,
                                                                      otherVideoHasSound);
+        // A sound decision since scheduling means the card's sound state is now
+        // the user's own (an unmute reclaims the sound from whatever else is
+        // audible, a mute leaves it muted), so it may resume even though
+        // another video had the sound when this was scheduled.
         BOOL soundDecided = (card.soundDecisionCount != scheduledSoundDecisionCount);
         if (fullRestore && !wasMuted && !card.cardIsGifContent && wasPlaying && audibleMayRun) {
             // Mirror the card's own unmute path (muteTapped): exclusive
@@ -4918,7 +4928,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             card.sessionClaimedAudibly = NO;
         }
         if (wasPlaying && fixupPlayer.rate == 0
-            && (!otherVideoHasSound || fixupPlayer.muted || card.cardIsGifContent)) {
+            && (!otherVideoHasSound || fixupPlayer.muted || card.cardIsGifContent || soundDecided)) {
             PiPRewindIfStoppedAtEnd(fixupPlayer);
             [fixupPlayer play];
         }

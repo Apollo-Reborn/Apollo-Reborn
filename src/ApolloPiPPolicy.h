@@ -75,7 +75,7 @@ FOUNDATION_EXPORT BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOO
 
 // Fullscreen -> card hand-off: whether a deferred fixup (scheduled with the
 // card's playback decision count) may still repair play state. A deliberate
-// play/pause tap or a PiP Keeps Sound pause since then (count changed, or
+// pause tap or a PiP Keeps Sound pause since then (count changed, or
 // paused for another video) must stick, so the repair is skipped. Mute taps are
 // counted separately and do not cancel the repair.
 FOUNDATION_EXPORT BOOL ApolloPiPFullscreenRepairMayRun(NSUInteger scheduledDecisionCount, NSUInteger currentDecisionCount, BOOL pausedForOtherVideo);

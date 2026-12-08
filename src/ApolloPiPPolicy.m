@@ -67,7 +67,7 @@ BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillO
 
 // Fullscreen -> card hand-off: a deferred fixup only repairs state nobody has
 // decided since it was scheduled. Any change in the playback decision count
-// (play/pause tap, PiP Keeps Sound pause, backgrounding) or a pause for another
+// (pause tap, PiP Keeps Sound pause, backgrounding) or a pause for another
 // video wins. Mute decisions are NOT covered here: they are counted separately
 // (see ApolloPiPFullscreenAudibleRestoreMayRun) so a mute never cancels the
 // rate repair that keeps a silent card playing.

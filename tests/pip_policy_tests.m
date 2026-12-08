@@ -104,7 +104,7 @@ static void TestShouldHoldOverVisibleHome(void) {
 // pausedForOtherVideo.
 static void TestFullscreenRepairMayRun(void) {
     CHECK(ApolloPiPFullscreenRepairMayRun(3, 3, NO), "no decision since scheduling: repair runs");
-    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused or played since: repair skipped");
+    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused since: repair skipped");
     CHECK(!ApolloPiPFullscreenRepairMayRun(3, 3, YES), "paused for another video, count unchanged: repair skipped");
     CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, YES), "count changed and paused for another video: repair skipped");
 }
