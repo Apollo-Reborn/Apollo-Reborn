@@ -100,22 +100,24 @@ static void TestShouldHoldOverVisibleHome(void) {
     CHECK(ApolloPiPShouldHoldOverVisibleHome(YES, YES, YES, YES), "pinned, own header, ON: holds");
 }
 
-// Deferred fullscreen fixup: args are scheduled count, current count,
-// pausedForOtherVideo.
-static void TestFullscreenRepairMayRun(void) {
-    CHECK(ApolloPiPFullscreenRepairMayRun(3, 3, NO), "no decision since scheduling: repair runs");
-    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused since: repair skipped");
-    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 3, YES), "paused for another video, count unchanged: repair skipped");
-    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, YES), "count changed and paused for another video: repair skipped");
+// Hand-off play/pause: args are wasPlaying, playDecidedSince, latest is play.
+static void TestHandoffShouldPlay(void) {
+    CHECK(ApolloPiPHandoffShouldPlay(YES, NO, NO), "no decision, was playing: plays");
+    CHECK(!ApolloPiPHandoffShouldPlay(NO, NO, YES), "no decision, was paused: stays paused");
+    CHECK(!ApolloPiPHandoffShouldPlay(YES, YES, NO), "pause decided since, was playing: stays paused");
+    CHECK(!ApolloPiPHandoffShouldPlay(NO, YES, NO), "pause decided since, was paused: stays paused");
+    CHECK(ApolloPiPHandoffShouldPlay(YES, YES, YES), "play decided since, was playing: plays");
+    CHECK(ApolloPiPHandoffShouldPlay(NO, YES, YES), "play decided since, was paused: plays");
 }
 
-// Audible half of the fixup: args are scheduled sound count, current sound
-// count, otherVideoHasSound.
-static void TestFullscreenAudibleRestoreMayRun(void) {
-    CHECK(ApolloPiPFullscreenAudibleRestoreMayRun(2, 2, NO), "no sound decision, no yield: audible restore runs");
-    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 3, NO), "user muted or unmuted since: audible restore skipped");
-    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 2, YES), "another video has the sound: audible restore skipped");
-    CHECK(!ApolloPiPFullscreenAudibleRestoreMayRun(2, 3, YES), "sound decision and yield: audible restore skipped");
+// Hand-off sound: args are wasAudible, soundDecidedSince, latest is audible.
+static void TestHandoffShouldBeAudible(void) {
+    CHECK(ApolloPiPHandoffShouldBeAudible(YES, NO, NO), "no decision, was audible: audible");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(NO, NO, YES), "no decision, was muted: muted");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(YES, YES, NO), "silence decided since, was audible: silent");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(NO, YES, NO), "silence decided since, was muted: silent");
+    CHECK(ApolloPiPHandoffShouldBeAudible(YES, YES, YES), "audible decided since, was audible: audible");
+    CHECK(ApolloPiPHandoffShouldBeAudible(NO, YES, YES), "audible decided since, was muted: audible");
 }
 
 int main(void) {
@@ -127,8 +129,8 @@ int main(void) {
         TestRemember();
         TestHeaderAfterCardClose();
         TestStoredValues();
-        TestFullscreenRepairMayRun();
-        TestFullscreenAudibleRestoreMayRun();
+        TestHandoffShouldPlay();
+        TestHandoffShouldBeAudible();
     }
     if (sFailures) {
         fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);

@@ -65,21 +65,18 @@ BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillO
     return (!inCommentsHeader || isCardsOwnHomeNode) && (pinnedHomeStillOnScreen || !returnToPost);
 }
 
-// Fullscreen -> card hand-off: a deferred fixup only repairs state nobody has
-// decided since it was scheduled. Any change in the playback decision count
-// (pause tap, PiP Keeps Sound pause, backgrounding) or a pause for another
-// video wins. Mute decisions are NOT covered here: they are counted separately
-// (see ApolloPiPFullscreenAudibleRestoreMayRun) so a mute never cancels the
-// rate repair that keeps a silent card playing.
-BOOL ApolloPiPFullscreenRepairMayRun(NSUInteger scheduledDecisionCount, NSUInteger currentDecisionCount, BOOL pausedForOtherVideo) {
-    return scheduledDecisionCount == currentDecisionCount && !pausedForOtherVideo;
+// Fullscreen -> card hand-off: the latest play/pause decision made since a
+// deferred repair was scheduled wins; with none, the repair restores the
+// playback the fullscreen viewer had.
+BOOL ApolloPiPHandoffShouldPlay(BOOL wasPlaying, BOOL playDecidedSince, BOOL latestPlayDecisionIsPlay) {
+    return playDecidedSince ? latestPlayDecisionIsPlay : wasPlaying;
 }
 
-// The audible half of the fixup (unmute + claim the session) may only run when
-// nobody decided the card's sound since scheduling (a speaker tap either way,
-// the session-back mute) and no other video took the sound meanwhile.
-BOOL ApolloPiPFullscreenAudibleRestoreMayRun(NSUInteger scheduledSoundDecisionCount, NSUInteger currentSoundDecisionCount, BOOL otherVideoHasSound) {
-    return scheduledSoundDecisionCount == currentSoundDecisionCount && !otherVideoHasSound;
+// Same for the card's sound: the latest sound decision since scheduling (the
+// user's speaker tap or play-to-reclaim, the session-back mute, another video
+// taking the sound) wins; with none, the fullscreen viewer's sound is restored.
+BOOL ApolloPiPHandoffShouldBeAudible(BOOL wasAudible, BOOL soundDecidedSince, BOOL latestSoundDecisionIsAudible) {
+    return soundDecidedSince ? latestSoundDecisionIsAudible : wasAudible;
 }
 
 // Design doc "Settings" > 1: stored 0/1 map to their case, anything else
