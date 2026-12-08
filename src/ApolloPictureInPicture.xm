@@ -4877,11 +4877,12 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     NSUInteger generation = cardController.generation;
     NSUInteger epoch = cardController.handoffRepairEpoch;
     NSUInteger clock = cardController.decisionClock;
-    // fullRestore = YES only on the first run (+250ms, dance settled): it may
-    // unmute the card. The second run (+700ms) is a straggler net (a trailing
-    // unpause/interruption can re-pause a beat later): it never unmutes a
-    // muted card, and re-claims only for a card that is still unmuted, so the
-    // video it had yielded to is silenced before it resumes.
+    // fullRestore = YES only on the first run (+250ms, dance settled): it
+    // restores sound through the card's claim path (and may unmute the card).
+    // The second run (+700ms) is a rate-only straggler net, as at the base (a
+    // trailing unpause/interruption can re-pause a beat later): it never
+    // touches the audio session and never resumes an unmuted card over
+    // another audible video.
     void (^fixup)(BOOL) = ^(BOOL fullRestore) {
         AVPlayer *fixupPlayer = weakPlayer;
         if (!fixupPlayer) return;
@@ -4915,12 +4916,11 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         // interruption-end / session-back handling, and only a user act
         // re-claims it; the claim path below clears the mark even when the
         // activation fails, so the fixup must not run it while the mark is set.
-        BOOL audibleSkippedForLostSession = shouldBeAudible && card.sessionLost
-            && (fullRestore || !fixupPlayer.muted);
+        BOOL audibleSkippedForLostSession = fullRestore && shouldBeAudible && card.sessionLost;
         if (audibleSkippedForLostSession) {
             ApolloLog(@"[PiP] Fullscreen fixup (%@): audible restore skipped — the audio session is lost (interruption-end handling owns it)", run);
         }
-        if (shouldBeAudible && !card.sessionLost && (fullRestore || !fixupPlayer.muted)) {
+        if (fullRestore && shouldBeAudible && !card.sessionLost) {
             // Make (or keep) the card audible through the card's own claim
             // path: it silences the video the card had yielded to first,
             // raises the Playback session, unmutes, syncs the card's icon and
@@ -4948,11 +4948,24 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             if (card.richMediaNode) ApolloVideoUnmute_SyncMuteButtonIcon(card.richMediaNode, YES);
             card.sessionClaimedAudibly = NO;
         }
+        if (!fullRestore && shouldBeAudible && !fixupPlayer.muted && fixupPlayer.rate == 0) {
+            AVPlayer *yielded = card.yieldedToPlayer;
+            if (yielded && yielded != card.player && !yielded.muted) {
+                // The +700ms run never claims the session, so resuming this
+                // unmuted card would sound over the video that has the sound.
+                // The user's play takes it back through -playPauseTapped's
+                // claim path.
+                ApolloLog(@"[PiP] Fullscreen fixup (%@): the card is unmuted but paused while another video has the sound — leaving it paused", run);
+                return;
+            }
+        }
         if (fixupPlayer.rate == 0) {
-            if (playDecided && (PiPPlayerStoppedAtEnd(fixupPlayer) || PiPPlayerParkedAtExactEnd(fixupPlayer))) {
-                // The user's play already ran; the video finishing afterwards
-                // is not a dismissal pause to repair, so don't rewind/replay it.
-                ApolloLog(@"[PiP] Fullscreen fixup (%@): the video finished after the user's play — leaving it at its end", run);
+            if (playDecided) {
+                // The user's play already ran, so this pause is a straggler (or
+                // the video really finished). Don't rewind: play resumes a video
+                // paused near its end, and a finished one stays at its end.
+                ApolloLog(@"[PiP] Fullscreen fixup (%@): a play was decided and the card is paused — resuming without a rewind", run);
+                [fixupPlayer play];
                 return;
             }
             PiPRewindIfStoppedAtEnd(fixupPlayer);
