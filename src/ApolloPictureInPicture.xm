@@ -4276,8 +4276,6 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             BOOL wasPlaying = owned.rate != 0;
             ApolloVideoUnmute_ClearProtectionIfPlayer(owned);
             [owned setMuted:YES];
-            // A pending fullscreen fixup must not unmute the card again.
-            controller.playbackDecisionCount++;
             if (controller.richMediaNode) ApolloVideoUnmute_SyncMuteButtonIcon(controller.richMediaNode, YES);
             // The other video owns the Playback session now: never hand it
             // back to Ambient from here, and don't let a later close of this
