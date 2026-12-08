@@ -139,7 +139,9 @@ static NSString *const kYTPiPScript = @""
 "  var frameToken = Math.random().toString(36).slice(2);"
 "  var videoCount = 0;"
 // The wired elements themselves, not just their keys: scan() drops the ones that
-// left the DOM without a final presentation-mode event or a pagehide.
+// left the DOM without a final presentation-mode event or a pagehide, except a
+// detached video still in picture-in-picture (WebKit lets it keep playing), which
+// stays wired and listening until it leaves PiP.
 "  var wired = [];"
 "  function post(m, key) { try { window.webkit.messageHandlers.apolloYouTubePiP.postMessage(m + '@' + key); } catch (e) {} }"
 // Document-start report: lets the native side know every earlier document of
@@ -155,21 +157,23 @@ static NSString *const kYTPiPScript = @""
 // element dropped and later re-inserted is re-wired under a new key, and the old
 // listeners (still attached) must not speak for it under the old key.
 "    function live() { return v.__apolloYTPiPKey === key; }"
-"    v.addEventListener('webkitpresentationmodechanged', function () { if (!live()) { return; } post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); });"
+"    v.addEventListener('webkitpresentationmodechanged', function () { if (!live()) { return; } post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); if (!v.isConnected && v.webkitPresentationMode !== 'picture-in-picture') { scan(); } });"
 "    v.addEventListener('playing', function () { if (live()) { post('play:1', key); } });"
 "    v.addEventListener('pause', function () { if (live()) { post('play:0', key); } });"
 "    v.addEventListener('ended', function () { if (live()) { post('play:0', key); } });"
 "    if (!v.paused) { post('play:1', key); }"
 "  }"
-// First drop the wired videos that are no longer in the document (the
-// MutationObserver runs this on every childList change, removals included):
+// First drop the wired videos that are no longer in the document and not in
+// picture-in-picture (the MutationObserver runs this on every childList change,
+// removals included; a detached video still in PiP stays wired, and its own
+// presentation-mode listener runs this again once it leaves PiP):
 // report each as gone so a PiP owner removed or replaced without a final mode
 // event stops filtering its replacement, clear its flag so the same element is
 // re-wired with a new key if it is inserted again, then wire any new videos.
 "  function scan() {"
 "    for (var k = wired.length - 1; k >= 0; k--) {"
 "      var entry = wired[k];"
-"      if (!entry.v.isConnected) {"
+"      if (!entry.v.isConnected && entry.v.webkitPresentationMode !== 'picture-in-picture') {"
 "        post('gone', entry.key);"
 "        wired.splice(k, 1);"
 "        entry.v.__apolloYTPiP = false;"
