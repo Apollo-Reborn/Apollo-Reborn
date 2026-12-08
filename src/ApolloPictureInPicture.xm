@@ -2410,8 +2410,12 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // Apollo's fullscreen viewer shares this player (feed autoplay) and its
         // own controller starts system PiP for it; a second controller armed
         // here would be paired with a failsafe that pauses Apollo's PiP away.
+        // A controller armed earlier for this same player (feed unmute) is
+        // retired too, so it can't compete with the viewer's at a home swipe.
         if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(player)) {
-            ApolloLog(@"[PiP] Not arming inline native PiP — player %p is presented fullscreen (Apollo's viewer owns PiP for it)", player);
+            BOOL retiringArmed = (self.inlineNativePlayer == player);
+            if (retiringArmed) [self disarmInlineNativePiPIfIdle];
+            ApolloLog(@"[PiP] Not arming inline native PiP — player %p is presented fullscreen (Apollo's viewer owns PiP for it); retired armed inline controller: %@", player, retiringArmed ? @"yes" : @"no");
             return;
         }
         NSMutableArray *ownControllers = [NSMutableArray array];
