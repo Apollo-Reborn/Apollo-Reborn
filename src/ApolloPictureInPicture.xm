@@ -2095,6 +2095,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         self.sessionLost = NO;
         ApolloVideoUnmute_ClearProtectionIfPlayer(player);
         [player setMuted:YES];
+        self.playbackDecisionCount++; // a pending fullscreen fixup must not unmute it
         if (self.richMediaNode) ApolloVideoUnmute_SyncMuteButtonIcon(self.richMediaNode, YES);
         // The card no longer owns the Playback session: a later close of this
         // card must not hand it back to Ambient under another video's sound.
@@ -3171,13 +3172,15 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 
 - (void)resumeIfPausedShortlyAfterMute {
     NSUInteger generation = self.generation;
+    NSUInteger scheduledDecisionCount = self.playbackDecisionCount;
     __weak __typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         ApolloPiPController *strongSelf = weakSelf;
         if (!strongSelf || !strongSelf.active || strongSelf.generation != generation) return;
-        // A deliberate pause since then (PiP Keeps Sound) must stick.
-        if (strongSelf.pausedForOtherVideo) return;
+        // A deliberate pause since then (a pause tap, PiP Keeps Sound) must stick.
+        if (!ApolloPiPFullscreenRepairMayRun(scheduledDecisionCount, strongSelf.playbackDecisionCount,
+                                             strongSelf.pausedForOtherVideo)) return;
         AVPlayer *current = strongSelf.player;
         if (current && current.rate == 0) {
             ApolloLog(@"[PiP] Player got paused ~150ms after mute — resuming");
@@ -3913,6 +3916,7 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
         self.resumeOnForeground = YES;
         [self.player pause];
+        self.playbackDecisionCount++; // a pending fullscreen fixup must not play it in the background
     }
 }
 
@@ -4259,6 +4263,10 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // header B — the claim alone would leave B audible.
             if (!cardHeldSound && newAudiblePlayer) {
                 controller.yieldedToPlayer = newAudiblePlayer;
+                // The card may only be muted for the moment (the fullscreen
+                // hand-off's mute dance): a pending fixup must not unmute it
+                // over the video that now has the sound.
+                controller.playbackDecisionCount++;
                 ApolloLog(@"[PiP] Card didn't hold the sound - noting %p as the video it yielded to", newAudiblePlayer);
             }
             return;
