@@ -64,7 +64,8 @@ static NSString *sYTPiPMode = @"inline";
 // owns the PiP session: set when a video reports entering PiP, cleared when it
 // leaves PiP for anything but fullscreen. While set, only that video's reports
 // count; nil means no PiP session and every report counts. Reset with every new
-// player. A `gone` report from the owner's frame (pagehide) also clears it.
+// player. A `gone` report from the owner's frame (pagehide) ends its PiP session
+// as an exit to inline: it clears the owner and runs as mode:inline.
 static NSString *sYTPiPOwnerKey = nil;
 
 // Apollo's window-hidden teardown for one controller. It goes into the map the
@@ -429,14 +430,24 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
         if (!isPlayReport && !isGoneReport) ApolloLog(@"[YTPiP] ignoring %@ from a web view that is not the current YouTube player", body);
         return;
     }
+    NSString *mode = nil;
+    BOOL fromGone = NO;
+    BOOL wasHoldingBeforeGone = NO;
     if (isGoneReport) {
-        // The owner's frame unloaded without a final mode report. Only lift the
-        // report filter (back to the pre-ownership behaviour); no teardown.
-        if (reportKey && sYTPiPOwnerKey && [reportKey isEqualToString:sYTPiPOwnerKey]) {
-            sYTPiPOwnerKey = nil;
-            ApolloLog(@"[YTPiP] PiP owner's frame went away; later reports count again");
-        }
-        return;
+        // The owner's frame unloaded without a final mode report, so its video
+        // can no longer be in PiP: the owner's `gone` ends the PiP session as an
+        // exit to inline. Clear the owner (later reports count again), stop
+        // treating it as playing, and fall into the shared mode handling as if
+        // it had posted mode:inline. A `gone` from a non-owner, or with no
+        // owner, is ignored.
+        if (!(reportKey && sYTPiPOwnerKey && [reportKey isEqualToString:sYTPiPOwnerKey])) return;
+        sYTPiPOwnerKey = nil;
+        ApolloLog(@"[YTPiP] PiP owner's frame went away; treating it as PiP exiting to inline");
+        // Before sYTPiPPlaying changes, so the hold-change notification sees it.
+        wasHoldingBeforeGone = ApolloYTPiP_HoldsBackAutomaticUnmute();
+        sYTPiPPlaying = NO;
+        mode = @"inline";
+        fromGone = YES;
     }
     if (isPlayReport) {
         // During a PiP session only the owner's play/pause counts: a second
@@ -460,22 +471,28 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
         }
         return;
     }
-    NSString *mode = [body substringFromIndex:5];
-    if (mode.length > 40) mode = [mode substringToIndex:40];
-    // A non-owner may only report entering PiP (which takes ownership); any
-    // other mode from it belongs to a different <video> than the PiP one.
-    if (sYTPiPOwnerKey && !ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)
-        && ![mode isEqualToString:@"picture-in-picture"]) {
-        ApolloLog(@"[YTPiP] ignoring mode %@ from %@: PiP owner is %@", mode, reportKey, sYTPiPOwnerKey);
+    if (!fromGone) {
+        mode = [body substringFromIndex:5];
+        if (mode.length > 40) mode = [mode substringToIndex:40];
+        // A non-owner may only report entering PiP (which takes ownership); any
+        // other mode from it belongs to a different <video> than the PiP one.
+        if (sYTPiPOwnerKey && !ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)
+            && ![mode isEqualToString:@"picture-in-picture"]) {
+            ApolloLog(@"[YTPiP] ignoring mode %@ from %@: PiP owner is %@", mode, reportKey, sYTPiPOwnerKey);
+            return;
+        }
+        sYTPiPOwnerKey = ApolloPiPYouTubeOwnerAfterModeReport(sYTPiPOwnerKey, reportKey, mode);
+    }
+    if ([mode isEqualToString:sYTPiPMode]) {
+        // Already inline: only the playing flag may have changed on a `gone`.
+        if (fromGone) ApolloYTPiPNoteHoldChanged(wasHoldingBeforeGone, @"PiP owner gone");
         return;
     }
-    sYTPiPOwnerKey = ApolloPiPYouTubeOwnerAfterModeReport(sYTPiPOwnerKey, reportKey, mode);
-    if ([mode isEqualToString:sYTPiPMode]) return;
     ApolloLog(@"[YTPiP] presentation mode %@ -> %@", sYTPiPMode, mode);
     // Captured before the update: the fullscreen branch must tell a PiP restore
     // from a plain inline -> fullscreen transition.
     NSString *previousMode = sYTPiPMode;
-    BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+    BOOL wasHolding = fromGone ? wasHoldingBeforeGone : ApolloYTPiP_HoldsBackAutomaticUnmute();
     sYTPiPMode = [mode copy];
     // A mode change cancels any pending session yield retries.
     sYTPiPYieldGeneration++;
