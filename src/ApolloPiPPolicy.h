@@ -83,6 +83,18 @@ FOUNDATION_EXPORT BOOL ApolloPiPHandoffShouldPlay(BOOL wasPlaying, BOOL playDeci
 // taking the sound) wins; with none, the fullscreen viewer's sound is restored.
 FOUNDATION_EXPORT BOOL ApolloPiPHandoffShouldBeAudible(BOOL wasAudible, BOOL soundDecidedSince, BOOL latestSoundDecisionIsAudible);
 
+// YouTube PiP: every page-script report carries the sending <video>'s key. The
+// PiP owner after a presentation-mode report: entering picture-in-picture makes
+// the reporter the owner (only one video can be in PiP, so the newest entrant
+// wins, which also recovers from a lost exit report); fullscreen from the owner
+// keeps it (a restore from PiP keeps the hold); any other mode from the owner
+// clears it; a report from a non-owner leaves the owner unchanged.
+FOUNDATION_EXPORT NSString *_Nullable ApolloPiPYouTubeOwnerAfterModeReport(NSString *_Nullable owner, NSString *_Nullable reportKey, NSString *mode);
+
+// YouTube PiP: whether a report counts. With no owner (no PiP session) every
+// report does; with one, only the owner's. A nil key with an owner set is NO.
+FOUNDATION_EXPORT BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey);
+
 // Design doc, "Settings" > 1 and 2: stored value -> enum, out of range -> default (2).
 FOUNDATION_EXPORT ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored);
 FOUNDATION_EXPORT ApolloPiPUnmuteOnOpen ApolloPiPUnmuteOnOpenFromStored(NSInteger stored);

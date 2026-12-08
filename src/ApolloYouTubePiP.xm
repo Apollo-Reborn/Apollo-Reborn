@@ -60,6 +60,13 @@ static const NSTimeInterval kYTPiPModeSettleDelay = 0.6;
 // one global is enough. Reset to inline whenever a new YouTube player is built.
 static NSString *sYTPiPMode = @"inline";
 
+// The key (frame token + element counter, see kYTPiPScript) of the <video> that
+// owns the PiP session: set when a video reports entering PiP, cleared when it
+// leaves PiP for anything but fullscreen. While set, only that video's reports
+// count; nil means no PiP session and every report counts. Reset with every new
+// player.
+static NSString *sYTPiPOwnerKey = nil;
+
 // Apollo's window-hidden teardown for one controller. It goes into the map the
 // moment the notification arrives (so a new player starting inside the settle
 // window still sees and runs it) and is "decided" once the settle delay has
@@ -121,15 +128,22 @@ static NSString *const kYTPiPScript = @""
 "(function () {"
 "  if (window.__apolloYTPiP) { return; }"
 "  window.__apolloYTPiP = true;"
-"  function post(m) { try { window.webkit.messageHandlers.apolloYouTubePiP.postMessage(m); } catch (e) {} }"
+// Every report carries the sender's identity as a trailing '@<frameToken>.<n>':
+// one random token per frame plus a counter per wired <video>, so the native
+// side can tell which element spoke when a page has more than one.
+"  var frameToken = Math.random().toString(36).slice(2);"
+"  var videoCount = 0;"
+"  function post(m, key) { try { window.webkit.messageHandlers.apolloYouTubePiP.postMessage(m + '@' + key); } catch (e) {} }"
 "  function wire(v) {"
 "    if (v.__apolloYTPiP) { return; }"
 "    v.__apolloYTPiP = true;"
-"    v.addEventListener('webkitpresentationmodechanged', function () { post('mode:' + v.webkitPresentationMode); post('play:' + (v.paused ? 0 : 1)); });"
-"    v.addEventListener('playing', function () { post('play:1'); });"
-"    v.addEventListener('pause', function () { post('play:0'); });"
-"    v.addEventListener('ended', function () { post('play:0'); });"
-"    if (!v.paused) { post('play:1'); }"
+"    var key = frameToken + '.' + (videoCount++);"
+"    v.__apolloYTPiPKey = key;"
+"    v.addEventListener('webkitpresentationmodechanged', function () { post('mode:' + v.webkitPresentationMode, key); post('play:' + (v.paused ? 0 : 1), key); });"
+"    v.addEventListener('playing', function () { post('play:1', key); });"
+"    v.addEventListener('pause', function () { post('play:0', key); });"
+"    v.addEventListener('ended', function () { post('play:0', key); });"
+"    if (!v.paused) { post('play:1', key); }"
 "  }"
 "  function scan() { var vs = document.getElementsByTagName('video'); for (var i = 0; i < vs.length; i++) { wire(vs[i]); } }"
 "  new MutationObserver(scan).observe(document, { childList: true, subtree: true });"
@@ -389,7 +403,18 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
-    NSString *body = [message.body isKindOfClass:[NSString class]] ? message.body : nil;
+    NSString *rawBody = [message.body isKindOfClass:[NSString class]] ? message.body : nil;
+    // Reports end in '@<key>', the sending <video>'s identity; split at the LAST
+    // '@'. `body` is the plain "mode:..."/"play:..." string the logic below
+    // already handles; a report without a key leaves it nil.
+    NSString *body = rawBody;
+    NSString *reportKey = nil;
+    NSRange atRange = [rawBody rangeOfString:@"@" options:NSBackwardsSearch];
+    if (atRange.location != NSNotFound) {
+        body = [rawBody substringToIndex:atRange.location];
+        reportKey = [rawBody substringFromIndex:atRange.location + 1];
+        if (reportKey.length == 0 || reportKey.length > 64) reportKey = nil;
+    }
     BOOL isPlayReport = [body hasPrefix:@"play:"];
     if (![body hasPrefix:@"mode:"] && !isPlayReport) return;
     // Only the current YouTube web view speaks for the player: a stale report
@@ -399,6 +424,12 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
         return;
     }
     if (isPlayReport) {
+        // During a PiP session only the owner's play/pause counts: a second
+        // <video> pausing must not release the hold while the PiP video plays.
+        if (!ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)) {
+            ApolloLog(@"[YTPiP] ignoring %@ from %@: PiP owner is %@", body, reportKey, sYTPiPOwnerKey);
+            return;
+        }
         BOOL playing = [body isEqualToString:@"play:1"];
         if (playing == sYTPiPPlaying) return;
         BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
@@ -416,6 +447,14 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
     }
     NSString *mode = [body substringFromIndex:5];
     if (mode.length > 40) mode = [mode substringToIndex:40];
+    // A non-owner may only report entering PiP (which takes ownership); any
+    // other mode from it belongs to a different <video> than the PiP one.
+    if (sYTPiPOwnerKey && !ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)
+        && ![mode isEqualToString:@"picture-in-picture"]) {
+        ApolloLog(@"[YTPiP] ignoring mode %@ from %@: PiP owner is %@", mode, reportKey, sYTPiPOwnerKey);
+        return;
+    }
+    sYTPiPOwnerKey = ApolloPiPYouTubeOwnerAfterModeReport(sYTPiPOwnerKey, reportKey, mode);
     if ([mode isEqualToString:sYTPiPMode]) return;
     ApolloLog(@"[YTPiP] presentation mode %@ -> %@", sYTPiPMode, mode);
     // Captured before the update: the fullscreen branch must tell a PiP restore
@@ -485,6 +524,7 @@ void ApolloYTPiP_PauseForAppAudio(NSString *why) {
     // previous player must not survive turning the setting off.
     BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
     sYTPiPMode = @"inline";
+    sYTPiPOwnerKey = nil;
     sYTPiPPlaying = NO;
     sYTPiPRestoredToFullscreen = NO;
     sYTPiPYieldGeneration++;   // the previous player's session yield retries end with it
