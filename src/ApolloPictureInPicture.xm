@@ -780,6 +780,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // (-unmuteCardClaimingSession) it goes quiet, so only one video is ever
 // audible. Weak: a closed viewer's player must not be kept alive for this.
 @property (nonatomic, weak) AVPlayer *yieldedToPlayer;
+// Counts every time the card gives the sound to another video (any player, nil included), so deferred repairs can tell.
+@property (nonatomic, assign) NSUInteger soundYieldCount;
 
 // UI
 @property (nonatomic, strong) ApolloPiPWindow *window;
@@ -4263,6 +4265,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // header B — the claim alone would leave B audible.
             if (!cardHeldSound && newAudiblePlayer) {
                 controller.yieldedToPlayer = newAudiblePlayer;
+                controller.soundYieldCount++;
                 ApolloLog(@"[PiP] Card didn't hold the sound - noting %p as the video it yielded to", newAudiblePlayer);
             }
             return;
@@ -4283,6 +4286,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // The card's mute button re-claims it if the user unmutes.
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
+            controller.soundYieldCount++;
             // Same safety net as the card's mute button: a pause that lands
             // right after the mute (interruption, dance stragglers) is undone.
             if (wasPlaying) [controller resumeIfPausedShortlyAfterMute];
@@ -4303,6 +4307,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // re-claims it (-unmuteCardClaimingSession).
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
+            controller.soundYieldCount++;
             // Already paused: no rate KVO will fire, so report the change here.
             if (!wasPlaying) [controller noteSoundHoldingChanged];
             ApolloLog(@"[PiP] Card paused and stays up — the other video has the sound; play on the card takes it back");
@@ -4825,8 +4830,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     __weak ApolloPiPController *weakController = cardController;
     NSUInteger generation = cardController.generation;
     NSUInteger scheduledDecisionCount = cardController.playbackDecisionCount;
-    // yieldedToPlayer is a weak property; capture it weakly to compare later.
-    __weak AVPlayer *scheduledYieldedPlayer = cardController.yieldedToPlayer;
+    NSUInteger scheduledYieldCount = cardController.soundYieldCount;
     // fullRestore = YES only on the first run (+250ms, dance settled): it may
     // touch mute/session state. The second run (+700ms) is a rate-only net for
     // stragglers (a trailing unpause/interruption can re-pause a beat later)
@@ -4848,7 +4852,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
             return;
         }
         // Another video got the sound since scheduling: the card is not unmuted, and is resumed only if silent.
-        BOOL otherVideoHasSound = (card.yieldedToPlayer != scheduledYieldedPlayer);
+        BOOL otherVideoHasSound = (card.soundYieldCount != scheduledYieldCount);
         if (otherVideoHasSound) {
             ApolloLog(@"[PiP] Fullscreen fixup (%@): another video has the sound, so the card is not unmuted and is resumed only if silent",
                       fullRestore ? @"+250ms" : @"+700ms");
