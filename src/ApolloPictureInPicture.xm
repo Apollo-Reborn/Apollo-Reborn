@@ -82,7 +82,7 @@ extern void ApolloVideoUnmute_PiPReleasedSound(void);
 // the card's), and a comments-origin card closing without a hand-back.
 extern void ApolloVideoUnmute_HeaderAdoptedPiPVideo(id visibilityOwner, id richMediaNode, id videoNode, BOOL audible);
 extern void ApolloVideoUnmute_FeedAdoptedPiPVideo(id richMediaNode, id videoNode, BOOL audible);
-extern void ApolloVideoUnmute_CommentsHeaderAfterPiPClose(id richMediaNode, AVPlayer *player, BOOL cardMuted);
+extern void ApolloVideoUnmute_CommentsHeaderAfterPiPClose(id richMediaNode, AVPlayer *player, id cardLink, BOOL cardMuted);
 // A pinned card closed over its still-visible feed home (keep-playing close):
 // mute the video it hands back and let the release re-apply the feed setting.
 extern void ApolloVideoUnmute_FeedVideoClosedOverFromPiP(id richMediaNode, id videoNode, AVPlayer *player);
@@ -93,6 +93,21 @@ extern void ApolloVideoUnmute_ReapplyFeedAfterPiPClose(void);
 // The user unmuted the card with its speaker button: their choice for this
 // video, so a feed "muted by the user" mark on its player no longer applies.
 extern void ApolloVideoUnmute_NoteCardUnmutedByUser(AVPlayer *player);
+// Someone deliberately turned this player's sound on, by that module's records
+// alone (auto-unmuted player, the feed's audible video, a header the user
+// unmuted, the fullscreen viewer's player — none of it read from the audio
+// session's category), read by the card's YouTube mute pass below.
+extern BOOL ApolloVideoUnmute_IsDeliberatelyAudiblePlayer(AVPlayer *player);
+// Whether that module still needs the Playback session at all (a live audible
+// auto-unmuted, hand-unmuted or fullscreen player) — read before a hand-back
+// releases the session.
+extern BOOL ApolloVideoUnmute_ProtectsAudioSession(void);
+// Exported from ApolloYouTubePiP.xm (YouTube's system PiP shares this process;
+// it plays on WebKit's own audio session). PauseForAppAudio pauses the YouTube
+// PiP when the card takes the sound; HoldsBackAutomaticUnmute is YES while a
+// YouTube video plays in PiP, which gates the card's mute pass.
+extern void ApolloYTPiP_PauseForAppAudio(NSString *why);
+extern BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void);
 // Exported from ApolloSwipeUpComments.xm. A media pane leaves the fullscreen
 // pager visible, so hidden comments-header lifecycle callbacks must not pause
 // or tear down the exact player that page still owns.
@@ -120,6 +135,106 @@ static id PiPVideoNodeFromRichMedia(id richMediaNode) {
 static AVPlayerLayer *PiPInlinePlayerLayerForVideoNode(id videoNode) {
     id layer = ApolloSendObject(videoNode, @selector(playerLayer));
     return [layer isKindOfClass:[AVPlayerLayer class]] ? layer : nil;
+}
+
+// A comments-header video node has no poster: lldb showed image=nil, URL=nil,
+// placeholderEnabled=0, and its AVPlayerLayer is the only content. Hiding that
+// layer under a card that holds over the header would leave an empty grey box
+// (feed cells have a preview image, so there hiding the layer shows a poster).
+// So while a hold/pin hides a header's layers we give the node the post's
+// preview image as its URL, and take it away when the layers come back. Only
+// nodes the tweak set it on are tracked (associated object holding the URL we
+// set); a node whose image or URL Apollo set is never touched. Main thread only.
+static const void *kPiPHeaderPosterKey = &kPiPHeaderPosterKey;
+static NSHashTable *sPiPHeaderPosterNodes; // weak; every node we set a poster on
+
+// Apollo hands feed cells the link's Reddit preview image as their poster; the
+// comments header's video node gets none, so we derive the same URL from the
+// RDKLink (a RedditKit class in Apollo's binary, reached by selector only).
+// Order: previewMedia.sourceImage, else the widest previewMedia.images item,
+// else thumbnailURL. Reddit's "self"/"default"/"nsfw" thumbnail placeholders
+// are not URLs, so only http(s) NSURLs are accepted. Preview URLs are sometimes
+// HTML-escaped ("&amp;"), which Reddit's CDN rejects, so unescape them.
+static NSURL *PiPHeaderPosterURLForLink(id link) {
+    if (!link) return nil;
+    NSURL *(^usable)(id) = ^NSURL *(id candidate) {
+        if (![candidate isKindOfClass:[NSURL class]]) return nil;
+        NSURL *url = candidate;
+        NSString *scheme = url.scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return nil;
+        NSString *abs = url.absoluteString;
+        if ([abs containsString:@"&amp;"]) {
+            NSURL *fixed = [NSURL URLWithString:[abs stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"]];
+            return fixed ?: url;
+        }
+        return url;
+    };
+    id media = ApolloSendObject(link, @selector(previewMedia));
+    NSURL *url = usable(ApolloSendObject(ApolloSendObject(media, @selector(sourceImage)), @selector(URL)));
+    if (!url) {
+        id best = nil;
+        CGFloat bestWidth = -1;
+        id images = ApolloSendObject(media, @selector(images));
+        if ([images isKindOfClass:[NSArray class]]) {
+            for (id item in (NSArray *)images) {
+                if (!usable(ApolloSendObject(item, @selector(URL)))) continue;
+                // KVC: the scalar type of `width` is not known here, NSNumber covers any.
+                CGFloat width = 0;
+                if ([item respondsToSelector:@selector(width)]) {
+                    width = [[item valueForKey:@"width"] doubleValue];
+                }
+                if (width > bestWidth) { bestWidth = width; best = item; }
+            }
+        }
+        if (best) url = usable(ApolloSendObject(best, @selector(URL)));
+    }
+    if (!url) url = usable(ApolloSendObject(link, @selector(thumbnailURL)));
+    return url;
+}
+
+static void PiPApplyHeaderPoster(id videoNode, id link) {
+    if (!videoNode || objc_getAssociatedObject(videoNode, kPiPHeaderPosterKey)) return;
+    SEL imageSel = @selector(image);
+    SEL urlSel = @selector(URL);
+    SEL setURLSel = @selector(setURL:);
+    if (![videoNode respondsToSelector:imageSel] || ![videoNode respondsToSelector:urlSel]
+        || ![videoNode respondsToSelector:setURLSel]) return;
+    // Apollo's own poster (or an image already loaded) wins: setURL: after an
+    // image was set is ignored by ASNetworkImageNode anyway.
+    if (((id (*)(id, SEL))objc_msgSend)(videoNode, imageSel)
+        || ((id (*)(id, SEL))objc_msgSend)(videoNode, urlSel)) return;
+    NSURL *url = PiPHeaderPosterURLForLink(link);
+    if (!url) {
+        ApolloLog(@"[PiP] Header video node %p has no poster and the post has no usable preview URL — leaving it", videoNode);
+        return;
+    }
+    ((void (*)(id, SEL, NSURL *))objc_msgSend)(videoNode, setURLSel, url);
+    objc_setAssociatedObject(videoNode, kPiPHeaderPosterKey, url, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!sPiPHeaderPosterNodes) sPiPHeaderPosterNodes = [NSHashTable weakObjectsHashTable];
+    [sPiPHeaderPosterNodes addObject:videoNode];
+    ApolloLog(@"[PiP] Gave header video node %p a poster from the post preview (%@)", videoNode, url.host);
+}
+
+static void PiPClearHeaderPoster(id videoNode) {
+    if (!videoNode) return;
+    NSURL *ours = objc_getAssociatedObject(videoNode, kPiPHeaderPosterKey);
+    if (!ours) return;
+    objc_setAssociatedObject(videoNode, kPiPHeaderPosterKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sPiPHeaderPosterNodes removeObject:videoNode];
+    // Only take the URL away if it is still the one we set.
+    SEL urlSel = @selector(URL);
+    SEL setURLSel = @selector(setURL:);
+    if ([videoNode respondsToSelector:urlSel] && [videoNode respondsToSelector:setURLSel]) {
+        NSURL *current = ((NSURL * (*)(id, SEL))objc_msgSend)(videoNode, urlSel);
+        if ([current isEqual:ours]) {
+            ((void (*)(id, SEL, NSURL *))objc_msgSend)(videoNode, setURLSel, nil);
+        }
+    }
+    ApolloLog(@"[PiP] Removed the header video node %p's poster", videoNode);
+}
+
+static void PiPClearAllHeaderPosters(void) {
+    for (id node in sPiPHeaderPosterNodes.allObjects) PiPClearHeaderPoster(node);
 }
 
 // Suppress (or restore) an inline AVPlayerLayer while the pinned card shows
@@ -356,6 +471,7 @@ static void PiPClaimMixablePlaybackSession(void) {
 // navigation (sub_10058cb30 skips the mute dance for the activeAudioPlayer) —
 // so "unmuted + exclusively-held Playback session" is the reliable signal
 // (issue #560).
+//
 static BOOL PiPPlayerIsDeliberatelyAudible(AVPlayer *player) {
     if (!player || player.muted) return NO;
     AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -399,9 +515,12 @@ static const void *kPiPPrevVisibleKey = &kPiPPrevVisibleKey;
 // does not exist yet at the cell's first visibility event).
 static const void *kPiPArmRetryPendingKey = &kPiPArmRetryPendingKey;
 
-// Dedupe flag for the same-link stale-card recheck (a compact comments header
+// Dedupe marker for the same-link stale-card recheck (a compact comments header
 // creates its fresh player asynchronously, with no visibility event when it
-// attaches — the recheck closes the card once that player really plays).
+// attaches — the recheck closes the card once that player really plays). The
+// value is an NSNumber of the card generation that scheduled it: a marker an
+// older card left on a reused cell must not suppress the new card's recheck,
+// so a marker from another generation reads as absent.
 static const void *kPiPSameLinkRecheckKey = &kPiPSameLinkRecheckKey;
 
 // =============================================================================
@@ -426,6 +545,11 @@ static BOOL sFSPiPPending = NO;
 static AVPlayer *sFSPiPPlayer = nil;
 static BOOL sFSPiPWasMuted = NO;
 static BOOL sFSPiPWasPlaying = NO;
+// YES from the PiP-button tap (or the dismissal's resolve) of an audible,
+// playing fullscreen video until the card's first fullscreen fixup has claimed
+// the sound; while YES, ApolloPiP_ShouldBlockAudioSessionDowngrade vetoes the
+// dismissal mute dance's Ambient downgrade and deactivation (phone pass F2).
+static BOOL sFSPiPAudibleHandoff = NO;
 static id sFSPiPLink = nil;
 static NSUInteger sFSPiPRequestToken = 0; // keys each request's expiry failsafe
 // The request is for an ADOPTED shared player (autoplay on): its inline home
@@ -571,6 +695,41 @@ static BOOL PiPPlayerParkedAtExactEnd(AVPlayer *player) {
     CGFloat duration = CMTimeGetSeconds(item.duration);
     if (duration <= 0) return NO;
     return CMTimeGetSeconds(item.currentTime) >= duration - 0.05;
+}
+
+// AVPlayer's own "ended" signal, for deciding whether a paused video was
+// finished or paused by the user. A time tolerance can't tell a pause in the
+// last frames from a real end (and an end can park a frame short of duration),
+// so the DidPlayToEndTime notification records the item's playhead on the item.
+static const void *kPiPPlayedToEndTimeKey = &kPiPPlayedToEndTimeKey;
+
+static void PiPNoteItemPlayedToEnd(AVPlayerItem *item) {
+    if (!item) return;
+    objc_setAssociatedObject(item, kPiPPlayedToEndTimeKey,
+                             [NSValue valueWithCMTime:item.currentTime],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Drops the end mark. Called on any time jump (AVPlayerItemTimeJumpedNotification)
+// so a replay, loop seek or scrub can't leave a stale mark behind that a later
+// scrub back to the old end time would match.
+static void PiPClearItemPlayedToEnd(AVPlayerItem *item) {
+    if (!item) return;
+    objc_setAssociatedObject(item, kPiPPlayedToEndTimeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// YES only while paused with the playhead exactly where the end notification
+// left it. Any time jump drops the mark (see PiPClearItemPlayedToEnd), so only
+// an item that reached its end by playing and hasn't been moved since keeps
+// it; the time compare stays as a second guard and clears a stale mark here.
+static BOOL PiPPlayerPlayedToEndAndParked(AVPlayer *player) {
+    if (!player || player.rate != 0) return NO;
+    AVPlayerItem *item = player.currentItem;
+    NSValue *mark = item ? objc_getAssociatedObject(item, kPiPPlayedToEndTimeKey) : nil;
+    if (!mark) return NO;
+    if (CMTimeCompare(item.currentTime, mark.CMTimeValue) == 0) return YES;
+    PiPClearItemPlayedToEnd(item);
+    return NO;
 }
 
 // =============================================================================
@@ -904,6 +1063,9 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // layer. Layers hidden with no known node (fullscreen shared path) live only in
 // pinnedHiddenLayers and come back at -unpin.
 @property (nonatomic, strong) NSMapTable<id, NSHashTable<AVPlayerLayer *> *> *hiddenLayersByHome;
+// Hide the node's layers drawing the card's player (also called by the back-pop walk
+// for a partly visible cell that gets no hold).
+- (void)hidePinnedLayersOfVideoNode:(id)videoNode richMediaNode:(id)richMediaNode;
 // Design doc "Settings" > 3, Return Video to Post When Scrolled Back: YES while
 // the card holds over a visible home (pinned, or the toggle is OFF), with that
 // home's inline layers hidden so Apollo's poster shows. Set by each visible
@@ -1345,7 +1507,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         }
         if (done) {
             id cell = weakCell;
-            if (cell) {
+            // Only this generation's marker: a newer card may have scheduled
+            // its own recheck on this cell since, and that one owns the marker.
+            NSNumber *marker = cell ? objc_getAssociatedObject(cell, kPiPSameLinkRecheckKey) : nil;
+            if (marker && [marker unsignedIntegerValue] == generation) {
                 objc_setAssociatedObject(cell, kPiPSameLinkRecheckKey, nil,
                                          OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
@@ -1356,8 +1521,16 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)scheduleSameLinkRecheckForCell:(id)cellNode
                          richMediaNode:(id)richMediaNode
                              videoNode:(id)videoNode {
-    if (!cellNode || objc_getAssociatedObject(cellNode, kPiPSameLinkRecheckKey)) return;
-    objc_setAssociatedObject(cellNode, kPiPSameLinkRecheckKey, @YES,
+    if (!cellNode) return;
+    // A marker from another card generation is stale (its recheck exited on
+    // the generation check and may never have cleared it): schedule anew.
+    NSNumber *marker = objc_getAssociatedObject(cellNode, kPiPSameLinkRecheckKey);
+    if (marker && [marker unsignedIntegerValue] == self.generation) return;
+    if (marker) {
+        ApolloLog(@"[PiP] Same-link recheck marker from card generation %lu on this cell is stale (card is %lu) — scheduling anew",
+                  (unsigned long)[marker unsignedIntegerValue], (unsigned long)self.generation);
+    }
+    objc_setAssociatedObject(cellNode, kPiPSameLinkRecheckKey, @(self.generation),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self sameLinkRecheckWithRichMediaNode:richMediaNode attempts:3
                                 generation:self.generation cell:cellNode];
@@ -1478,6 +1651,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     if (!self.pinnedHiddenLayers) self.pinnedHiddenLayers = [NSHashTable weakObjectsHashTable];
     [self hidePinnedInlineLayer:inlineLayer home:videoNode];
     [self hidePinnedLayersOfVideoNode:videoNode richMediaNode:richMediaNode];
+    // A comments-header home has no poster to show through the hidden layer.
+    if (origin == ApolloPiPCardOriginComments) {
+        PiPApplyHeaderPoster(videoNode, ApolloObjectIvar(richMediaNode, "link") ?: self.link);
+    }
     ApolloLog(@"[PiP] Pinned takeover of player %p (inline layers hidden: %lu)",
               player, (unsigned long)self.pinnedHiddenLayers.count);
     // Diagnostic: confirm nothing (Texture state sync, Apollo's layer sharing)
@@ -1556,7 +1733,11 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         [self.pinnedHiddenLayers removeObject:layer];
         restored++;
     }
-    if (homeLayers.allObjects.count == 0) [self.hiddenLayersByHome removeObjectForKey:homeVideoNode];
+    if (homeLayers.allObjects.count == 0) {
+        [self.hiddenLayersByHome removeObjectForKey:homeVideoNode];
+        // Nothing hidden under this home any more: its header poster (if we set one) goes too.
+        PiPClearHeaderPoster(homeVideoNode);
+    }
     return restored;
 }
 
@@ -1573,6 +1754,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     self.heldHomeIsCommentsHeader = NO;
     // Every per-home layer is also in pinnedHiddenLayers, unhidden below.
     [self.hiddenLayersByHome removeAllObjects];
+    PiPClearAllHeaderPosters();
     // The table alone decides whether there is anything to unhide: a hold with
     // Return Video to Post OFF hides layers on a card that was never pinned.
     if (self.pinnedHiddenLayers.count == 0) return;
@@ -1628,8 +1810,13 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     id previousHeld = self.heldHomeVideoNode;
     if (self.homeVisibleUnderCard && previousHeld && previousHeld != videoNode) {
         [self restoreStaleLayersOfHome:previousHeld includeDetached:NO];
+        PiPClearHeaderPoster(previousHeld);
     }
     [self hidePinnedLayersOfVideoNode:videoNode richMediaNode:richMediaNode];
+    // The header's video node has no poster of its own (see PiPApplyHeaderPoster).
+    if (inCommentsHeader) {
+        PiPApplyHeaderPoster(videoNode, ApolloObjectIvar(richMediaNode, "link") ?: self.link);
+    }
     // Log on a new hold only: visibility events arrive on every scroll tick.
     BOOL newHold = !self.homeVisibleUnderCard || previousHeld != videoNode
                 || self.heldHomeIsCommentsHeader != inCommentsHeader;
@@ -1668,6 +1855,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     self.heldHomeVideoNode = nil;
     self.heldHomeIsCommentsHeader = NO;
     NSUInteger restored = [self restoreStaleLayersOfHome:videoNode includeDetached:NO];
+    PiPClearHeaderPoster(videoNode); // the hold ended
     ApolloLog(@"[PiP] Held home left the screen — no longer holding over it (stale layers restored=%lu)",
               (unsigned long)restored);
 }
@@ -1678,7 +1866,20 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 // handlers' not-owned branch, for pinned cards and holds alike, on every tick:
 // it returns at once when nothing is hidden.
 - (void)releasePinnedLayerOfVideoNode:(id)videoNode {
-    if (!videoNode || self.pinnedHiddenLayers.count == 0) return;
+    if (!videoNode) return;
+    if (self.pinnedHiddenLayers.count == 0) {
+        // pinnedHiddenLayers holds its layers weakly, so Texture may have
+        // discarded them while keeping and reusing this node for another post.
+        // The poster we set on it would then outlive the hold and show the
+        // previous post's preview. Cheap gate first: with no poster nodes this
+        // still returns at once on every tick.
+        if (sPiPHeaderPosterNodes.count == 0 || ![sPiPHeaderPosterNodes containsObject:videoNode]) return;
+        AVPlayerLayer *posterLayer = PiPInlinePlayerLayerForVideoNode(videoNode);
+        if (posterLayer && self.player && posterLayer.player == self.player) return; // still the card's video
+        PiPClearHeaderPoster(videoNode);
+        ApolloLog(@"[PiP] Reused node no longer shows the card's player and nothing is hidden — cleared its stale header poster");
+        return;
+    }
     AVPlayerLayer *ownLayer = PiPInlinePlayerLayerForVideoNode(videoNode);
     if (ownLayer && self.player && ownLayer.player == self.player) {
         // Still the card's home by its canonical layer, but an extra layer
@@ -1693,6 +1894,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         return;
     }
     NSUInteger restored = [self restoreStaleLayersOfHome:videoNode includeDetached:YES];
+    PiPClearHeaderPoster(videoNode); // reused for another video
     // The node's own layer hidden without a recorded home (the fullscreen
     // shared path passes the layer alone).
     if (ownLayer && [self.pinnedHiddenLayers containsObject:ownLayer]) {
@@ -1788,6 +1990,9 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)teardownKeepPlaying:(BOOL)keepPlaying {
     AVPlayer *player = self.player;
     id richMediaNode = self.richMediaNode;
+    // The card's post, for the comments-origin close below: richMediaNode is
+    // weak and can be gone by now, and self.link is cleared further down.
+    id cardLink = self.link;
     BOOL sessionWasClaimed = self.sessionClaimedAudibly;
     BOOL wasGifContent = self.cardIsGifContent;
     // For the comments-origin close below: where the card came from, whether
@@ -1881,7 +2086,43 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             // interrupted music gets its resume cue. self.active is already
             // NO so our own blocking predicate passes this; if ANOTHER
             // protected player exists, the ApolloVideoUnmute hooks block it,
-            // which is the correct outcome.
+            // which is the correct outcome. Those hooks know only the
+            // auto-unmuted player, so ask first: a card the user muted keeps
+            // its claim, and a feed or comments-header video the user then
+            // unmuted by hand (Allow — the card did not hold the sound) owns
+            // the session now; Ambient would silence it.
+            if (ApolloVideoUnmute_ProtectsAudioSession()) {
+                ApolloLog(@"[PiP] Closing a card that claimed the session — leaving Playback, another video deliberately holds the sound");
+            } else {
+                AVAudioSession *session = [AVAudioSession sharedInstance];
+                [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+                [session setActive:NO
+                       withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                             error:nil];
+            }
+        }
+    } else if (keepPlaying && player && sessionWasClaimed && cardMutedBeforeTeardown) {
+        // The hand-back twin of the release above. This card claimed the
+        // Playback session at some point, but the inline home adopts its
+        // player silent (the keep-playing close muted it, or the user muted
+        // the card earlier): nobody else would hand the session back — the
+        // home never claimed it, and a muted inline video playing on has no
+        // mute dance of its own — so Playback would stay stuck and the user's
+        // interrupted music never get its resume cue. An audible hand-back
+        // never gets here: -prepareHandBackSound cleared the claim, and the
+        // adopting home keeps Playback. Left alone while another protector is
+        // live right now: a live audible player with a deliberate-unmute
+        // record — auto-unmuted, a feed or comments-header video the user
+        // unmuted by hand, or the fullscreen viewer's (the home's adoption may
+        // just have made this very player audible). The ApolloVideoUnmute
+        // hooks veto the auto-unmuted and inline-shield cases independently,
+        // as for the release above.
+        BOOL unmuteProtects = ApolloVideoUnmute_ProtectsAudioSession();
+        if (unmuteProtects) {
+            ApolloLog(@"[PiP] Hand-back of a silent video from a card that claimed the session — leaving Playback, another protector holds it (unmute=%d)",
+                      (int)unmuteProtects);
+        } else {
+            ApolloLog(@"[PiP] Hand-back of a silent video from a card that claimed the session — handing the audio session back (Ambient, inactive)");
             AVAudioSession *session = [AVAudioSession sharedInstance];
             [session setCategory:AVAudioSessionCategoryAmbient error:nil];
             [session setActive:NO
@@ -1918,7 +2159,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         } else {
             ApolloLog(@"[PiP] Comments-origin card closed (keepPlaying=%d, cardMuted=%d) — header sound per Unmute Videos in Comments",
                       (int)keepPlaying, (int)cardMutedBeforeTeardown);
-            ApolloVideoUnmute_CommentsHeaderAfterPiPClose(richMediaNode, player, cardMutedBeforeTeardown);
+            ApolloVideoUnmute_CommentsHeaderAfterPiPClose(richMediaNode, player, cardLink, cardMutedBeforeTeardown);
         }
     } else if (wasActive && handingBack) {
         ApolloLog(@"[PiP] Card handed its video back (origin=%@) — the inline home already took its sound state",
@@ -1974,6 +2215,11 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         ApolloLog(@"[PiP] Card holds the sound (origin=%@) — claiming it from the feed",
                   PiPCardOriginName(self.cardOrigin));
         ApolloVideoUnmute_PiPClaimedSound();
+        // A YouTube video in system PiP pauses too: same process, same
+        // session, and the card is deliberately audible now (every claim
+        // path — the speaker button, play on an audible card, a fullscreen
+        // handoff — reports through here).
+        ApolloYTPiP_PauseForAppAudio(@"the PiP card took the sound");
         return;
     }
 
@@ -3320,6 +3566,16 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                   PiPCardOriginName(self.cardOrigin), (int)pinnedOverHome, (int)self.homeVisibleUnderCard);
         ApolloVideoUnmute_FeedVideoClosedOverFromPiP(homeRichMediaNode, homeVideoNode, self.player);
         self.closedOverFeedHome = YES;
+        // A card paused because another video took the sound ("When Another
+        // Video Gets Sound") goes back playing, as feed autoplay would have
+        // it: that pause was the conflict's, not the user's, and it ends with
+        // the card. Muted just above, so it resumes silent. A pause the user
+        // made stays a pause, and a playing card simply plays on.
+        if (self.pausedForOtherVideo && self.player.rate == 0) {
+            ApolloLog(@"[PiP] Closing over the visible feed home — the card was paused for another video's sound, resuming the handed-back video (muted)");
+            PiPRewindIfStoppedAtEnd(self.player);
+            [self.player play];
+        }
     } else if (keepPlaying) {
         ApolloLog(@"[PiP] Closing over the visible comments header (origin=%@, pinned=%d, held=%d) — header sound per Unmute Videos in Comments",
                   PiPCardOriginName(self.cardOrigin), (int)pinnedOverHome, (int)self.homeVisibleUnderCard);
@@ -4192,16 +4448,30 @@ static BOOL PiPInlineShieldEngaged(AVPlayer *player) {
 
 BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
     if (sPiPSessionHandbackInProgress) return NO;
+    // Phone pass F2: audible fullscreen → card handoff. Between the viewer's
+    // dismissal mute dance (T+50ms Ambient + setActive:NO) and the card's first
+    // fixup (+250ms) nothing else holds Playback — without this shield iOS ends
+    // another app's interruption and Music blips before we reclaim the session.
+    if (sFSPiPAudibleHandoff) return YES;
     ApolloPiPController *controller = sPiPSharedController;
     if (!controller) return NO;
     // The in-app card blocks the downgrade only while it actually holds the
     // sound (design doc: "This only applies while the card holds the sound"):
-    // playing, deliberately audible, not GIF content. The live state, not the
-    // debounced one, so a pause or a finished (non-looping) card releases
-    // Playback at once; play on an audible card re-claims it
-    // (-playPauseTapped). A card paused for another video is paused, so it no
+    // playing, deliberately audible, not GIF content. The live state first;
+    // when it says no, the debounced report still counts until it settles
+    // (0.3 s, -noteSoundHoldingChanged): a looping card's rate reads 0 for a
+    // moment at the loop end, and another video's mute dance landing in that
+    // moment would otherwise drop the audible card's session. An explicit
+    // stop (the user muted or paused the card, a lost session) never waits:
+    // -noteExplicitSoundStop: sets explicitSoundStop, so Playback is released
+    // at once and play on an audible card re-claims it (-playPauseTapped). A
+    // card paused for another video went through that explicit path, so it no
     // longer blocks either.
-    if (controller.active && [controller cardHoldsSound]) return YES;
+    if (controller.active
+        && ([controller cardHoldsSound]
+            || (controller.lastReportedHoldsSound && !controller.explicitSoundStop))) {
+        return YES;
+    }
     // The card's own System PiP: while it runs, or through the background
     // handoff window, an unmuted card keeps its Playback session even if
     // something paused it for a moment (mirrors the inline shield below).
@@ -4217,6 +4487,29 @@ BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
     // start, and in the "All Videos" modes a muted video is eligible.
     AVPlayer *inlinePlayer = controller.inlineNativePlayer;
     return inlinePlayer && PiPInlineShieldEngaged(inlinePlayer);
+}
+
+// Called by ApolloYouTubePiP.xm's session yield whenever a YouTube video is
+// playing in PiP (entry and resume). A card whose player reads muted == NO
+// without a claim (it adopted a fresh header player that Ambient alone kept
+// silent) is audible beside the YouTube video, since Ambient is audible with the
+// ringer on: mute it, icon included. A card that claimed the session is
+// deliberately audible and keeps its sound (it yields to the YouTube PiP by its
+// own sound setting, ApolloYTPiPNoteHoldChanged); a GIF card has none.
+void ApolloPiP_MuteSilentCardForYouTubePiP(void) {
+    if (!ApolloYTPiP_HoldsBackAutomaticUnmute()) return;
+    ApolloPiPController *controller = sPiPSharedController;
+    AVPlayer *player = controller.active ? controller.player : nil;
+    if (!player || player.muted || controller.sessionClaimedAudibly || controller.cardIsGifContent) return;
+    // The card may share its player with a home that has a record of its own
+    // (an auto-unmuted header, the fullscreen viewer): that record stands.
+    if (ApolloVideoUnmute_IsDeliberatelyAudiblePlayer(player)) return;
+    ApolloLog(@"[PiP] YouTube PiP is playing — muting the card's player %p, which Ambient alone kept silent (no claim; audible with the ringer on)",
+              player);
+    // The muted KVO re-syncs the card's own control icons and re-evaluates
+    // whether the card holds the sound (it does not: muted).
+    [player setMuted:YES];
+    if (controller.richMediaNode) ApolloVideoUnmute_SyncMuteButtonIcon(controller.richMediaNode, YES);
 }
 
 // Consulted by ApolloVideoUnmute.xm's AVPlayer.setMuted: hook — blocks the
@@ -4611,6 +4904,8 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
         SEL holdNodeSelector = @selector(node);
         id holdRichMediaNode = nil;
         id holdVideoNode = nil;
+        BOOL partialCellSeen = NO;
+        NSInteger partialHiddenLayers = 0;
         for (UITableViewCell *cell in holdTable.visibleCells) {
             if (![cell respondsToSelector:holdNodeSelector]) continue;
             id cellNode = ((id (*)(id, SEL))objc_msgSend)(cell, holdNodeSelector);
@@ -4642,10 +4937,26 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
                 BOOL sameLink = cellLink
                     && (cellLink == controller.link || [cellLink isEqual:controller.link]);
                 if (sameLink) {
-                    ApolloLog(@"[PiP] Feed appeared (%@), return-to-post off, our post's cell has a new player %p (card's %p) — closing the stale card, never two players",
-                              appearReason, player, controller.player);
-                    [controller teardownKeepPlaying:NO];
-                    return;
+                    // The same gate as the visibility tick and the recheck:
+                    // close only once the fresh player really plays. Apollo
+                    // attaches a compact post's fresh player paused and the
+                    // mute dance parks it at rate 0 for ~100 ms; a close on
+                    // one still paused would leave the post with no playing
+                    // video. And not while a back-swipe is still in flight (a
+                    // cancelled gesture keeps the card). Otherwise poll with
+                    // the recheck, which closes the card when it plays.
+                    if (player.rate != 0 && !ApolloVideoUnmute_IsNavigatingBack()) {
+                        ApolloLog(@"[PiP] Feed appeared (%@), return-to-post off, our post's cell has a new player %p (card's %p) playing — closing the stale card, never two players",
+                                  appearReason, player, controller.player);
+                        [controller teardownKeepPlaying:NO];
+                        return;
+                    }
+                    ApolloLog(@"[PiP] Feed appeared (%@), return-to-post off, our post's cell has a new player %p (card's %p) but it is paused (rate=%.1f, navigatingBack=%d) — scheduling the same-link recheck",
+                              appearReason, player, controller.player, player.rate,
+                              (int)ApolloVideoUnmute_IsNavigatingBack());
+                    [controller scheduleSameLinkRecheckForCell:cellNode
+                                                 richMediaNode:richMediaNode
+                                                     videoNode:videoNode];
                 }
                 continue;
             }
@@ -4654,6 +4965,18 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
             if (!holdVideoNode && PiPIsVideoMidpointVisible(videoNode, cellNode)) {
                 holdRichMediaNode = richMediaNode;
                 holdVideoNode = videoNode;
+            } else {
+                // Partly on screen with the midpoint below the fold: no hold
+                // (the midpoint rule is unchanged), but Apollo may have handed
+                // this cell a fresh or reset AVPlayerLayer bound to the card's
+                // player, which would draw live beside the card until a later
+                // midpoint-visible event. Hide its layers now; no hold is
+                // recorded, and the restore paths already bring back layers
+                // that no longer draw the card's player.
+                [controller hidePinnedLayersOfVideoNode:videoNode richMediaNode:richMediaNode];
+                NSHashTable *hiddenHere = [controller.hiddenLayersByHome objectForKey:videoNode];
+                partialHiddenLayers += (NSInteger)hiddenHere.count;
+                partialCellSeen = YES;
             }
         }
         if (holdVideoNode) {
@@ -4665,8 +4988,9 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
                       appearReason);
             return;
         }
-        ApolloLog(@"[PiP] Feed appeared (%@), return-to-post off, our video's cell not on screen — card stays, dismissals skipped (nonShareable=%d)",
-                  appearReason, (int)controller.ownedNonShareable);
+        ApolloLog(@"[PiP] Feed appeared (%@), return-to-post off, no midpoint-visible cell with our player (partly visible cell=%d, layers hidden there=%ld) — card stays, dismissals skipped (nonShareable=%d)",
+                  appearReason, (int)partialCellSeen, (long)partialHiddenLayers,
+                  (int)controller.ownedNonShareable);
         return;
     }
 
@@ -4883,6 +5207,9 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     NSUInteger generation = cardController.generation;
     NSUInteger epoch = cardController.handoffRepairEpoch;
     NSUInteger clock = cardController.decisionClock;
+    // Token for clearing sFSPiPAudibleHandoff after the first fixup: only this
+    // request's shield drops (a newer tap bumps the token and keeps its own).
+    NSUInteger handoffToken = sFSPiPRequestToken;
     // fullRestore = YES only on the first run (+250ms, dance settled): it
     // restores sound through the card's claim path (and may unmute the card).
     // The second run (+700ms) is a rate-only straggler net, as at the base (a
@@ -4979,7 +5306,13 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         }
     };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ fixup(YES); });
+                   dispatch_get_main_queue(), ^{
+        fixup(YES);
+        // Drop the F2 shield after the first fixup has had its chance to claim
+        // Playback. Clear even when fixup returned early (card gone) — otherwise
+        // a stale YES would keep blocking Ambient forever for this token.
+        if (sFSPiPRequestToken == handoffToken) sFSPiPAudibleHandoff = NO;
+    });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ fixup(NO); });
 }
@@ -5029,7 +5362,10 @@ static void PiPResolveFullscreenPiPRequest(void) {
         sFSPiPShared = NO;
         sFSPiPSharedLayer = nil;
     });
-    if (!player) return;
+    if (!player) {
+        sFSPiPAudibleHandoff = NO;
+        return;
+    }
     sFSPiPResolvedAt = CFAbsoluteTimeGetCurrent();
 
     ApolloPiPController *controller = [ApolloPiPController sharedController];
@@ -5047,6 +5383,12 @@ static void PiPResolveFullscreenPiPRequest(void) {
             if (!controller.link && link) controller.link = link;
         }
         wasMuted = PiPFullscreenWasMutedAfterUnmuteOnOpen(controller, player, wasMuted, wasPlaying);
+        // "Unmute When Opened" can turn a muted tap into an audible card, or
+        // the reverse — recompute the F2 shield from the post-preference state.
+        sFSPiPAudibleHandoff = !wasMuted && wasPlaying;
+        if (sFSPiPAudibleHandoff) {
+            ApolloLog(@"[PiP] Fullscreen PiP: audible handoff — holding the audio session through the dismissal until the card claims it");
+        }
         PiPScheduleFullscreenFixup(player, wasMuted, wasPlaying, controller);
         return;
     }
@@ -5061,6 +5403,12 @@ static void PiPResolveFullscreenPiPRequest(void) {
         if (!controller.link && link) controller.link = link;
     }
     wasMuted = PiPFullscreenWasMutedAfterUnmuteOnOpen(controller, player, wasMuted, wasPlaying);
+    // "Unmute When Opened" can turn a muted tap into an audible card, or
+    // the reverse — recompute the F2 shield from the post-preference state.
+    sFSPiPAudibleHandoff = !wasMuted && wasPlaying;
+    if (sFSPiPAudibleHandoff) {
+        ApolloLog(@"[PiP] Fullscreen PiP: audible handoff — holding the audio session through the dismissal until the card claims it");
+    }
     PiPScheduleFullscreenFixup(player, wasMuted, wasPlaying, controller);
 }
 
@@ -5271,6 +5619,141 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
 %end
 
 // ---------------------------------------------------------------------------
+// Fullscreen page swipes and "When Another Video Gets Sound". The pager's
+// first appearance arms one decision (MediaPageViewController viewWillAppear:,
+// below), which the first viewer to lay out with a player makes. Swiping to
+// another video page of the same viewer is another video getting the sound
+// too, so each newly current video page is decided the same way: same helper,
+// same request, same conditions. The state lives on the pager and exists only
+// for a pager whose opening armed the first decision (a different post, a card
+// up, not the fullscreen→PiP round trip): a pager that made no first decision
+// makes none on a swipe either.
+// ---------------------------------------------------------------------------
+static char kPiPPagerSoundStateKey;
+
+@interface ApolloPiPPagerSoundState : NSObject
+// The page player this pager last decided for (or found adopting the card's
+// player). Repeat layout passes of the same page compare against it, so a
+// page is decided once per time it becomes current. Weak: a closed page's
+// player must not be kept alive for this; nil never matches a live player.
+@property (nonatomic, weak) AVPlayer *decidedPlayer;
+// The card's debounced sound reading taken when the current page change
+// began (an interactive swipe or a keyboard next/previous), before the new
+// page's player existed and Apollo's fullscreen unmute could mute the card —
+// the swipe's counterpart of soundHeldWhenViewerOpened. Meaningful only while
+// pageChangeReadingTaken; a page change with no reading uses the live value.
+@property (nonatomic, assign) BOOL heldSoundAtPageChange;
+@property (nonatomic, assign) BOOL pageChangeReadingTaken;
+@end
+
+@implementation ApolloPiPPagerSoundState
+@end
+
+static ApolloPiPPagerSoundState *PiPPagerSoundState(UIViewController *pager) {
+    return pager ? objc_getAssociatedObject(pager, &kPiPPagerSoundStateKey) : nil;
+}
+
+// A fullscreen viewer's player: the owned `player` ivar, else the adopted
+// shared layer's player (playerLayerContainerView.playerLayer). nil for an
+// image page and for a video page whose player is not attached yet.
+static AVPlayer *PiPFullscreenViewerPlayer(id viewer) {
+    AVPlayer *player = ApolloObjectIvar(viewer, "player");
+    if (!player) {
+        id container = ApolloObjectIvar(viewer, "playerLayerContainerView");
+        id playerLayer = ApolloObjectIvar(container, "playerLayer");
+        if ([playerLayer isKindOfClass:[AVPlayerLayer class]]) {
+            player = [(AVPlayerLayer *)playerLayer player];
+        }
+    }
+    return player;
+}
+
+// A page change is starting on an armed pager: read whether the card holds the
+// sound now, before the incoming page's player can take it.
+static void PiPNotePagerPageChangeStarting(UIViewController *pager) {
+    ApolloPiPPagerSoundState *state = PiPPagerSoundState(pager);
+    if (!state) return;
+    state.heldSoundAtPageChange = ApolloPiP_CardHoldsSound();
+    state.pageChangeReadingTaken = YES;
+}
+
+// The sound decision for the pager's CURRENT page, the per-page counterpart of
+// the first-appearance decision in MediaViewerController viewDidLayoutSubviews.
+// Returns NO only when the current page has no player yet (an image page, or a
+// video page still attaching one), so the caller may retry; YES when the page
+// was decided or needs no decision.
+static BOOL PiPDecideFullscreenPageSound(UIViewController *pager, UIViewController *viewer, AVPlayer *player) {
+    ApolloPiPPagerSoundState *state = PiPPagerSoundState(pager);
+    if (!state) return YES;
+    // Only the page on screen: a neighbour laid out mid-swipe may never become
+    // current (a cancelled swipe), and viewControllers updates on completion.
+    if (![pager respondsToSelector:@selector(viewControllers)]
+        || [[(UIPageViewController *)pager viewControllers] firstObject] != viewer) {
+        return YES;
+    }
+    if (!player) return NO;
+    if (player == state.decidedPlayer) return YES;
+    ApolloPiPController *controller = sPiPSharedController;
+    if (!controller || !controller.active || controller.restoring) return YES;
+    // The fullscreen→PiP button's own dismissal round trip, not a page change.
+    if (sFSPiPPending) return YES;
+    // Same conditions as the first appearance: the card's own post is not
+    // another video (a card opened since then, e.g. from a comments pane over
+    // this viewer, may be this pager's post).
+    id pageLink = ApolloObjectIvar(pager, "link");
+    id cardLink = controller.link;
+    if (pageLink && cardLink && (pageLink == cardLink || [pageLink isEqual:cardLink])) {
+        state.decidedPlayer = player;
+        return YES;
+    }
+    state.decidedPlayer = player;
+    // The first appearance's decision is still armed (the viewer opened on an
+    // image page): this page makes it, with the reading from the opening.
+    BOOL held;
+    if (controller.viewerDecisionPending) {
+        controller.viewerDecisionPending = NO;
+        held = controller.soundHeldWhenViewerOpened;
+    } else if (state.pageChangeReadingTaken) {
+        held = state.heldSoundAtPageChange;
+    } else {
+        held = ApolloPiP_CardHoldsSound();
+    }
+    state.pageChangeReadingTaken = NO;
+    if (player == controller.player) {
+        ApolloLog(@"[PiP] Fullscreen page adopted the card's player — no sound decision");
+        return YES;
+    }
+    ApolloLog(@"[PiP] Fullscreen viewer paged to another video, player %p (card held the sound when the page changed: %d)",
+              player, (int)held);
+    ApolloPiP_YieldAudioToPlayer(player, ApolloPiPSoundRequestFullscreen, held);
+    return YES;
+}
+
+// After a completed page change: the incoming viewer's layout passes ran while
+// it was not yet current, and no reliable layout pass follows, so decide here.
+// Its player may still be attaching: retry a few times (the viewer's own
+// layout pass, when the player materializes, decides too; whichever is first
+// wins and the other sees decidedPlayer).
+static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger attempts) {
+    if (!PiPPagerSoundState(pager) || ![pager respondsToSelector:@selector(viewControllers)]) return;
+    UIViewController *viewer = [[(UIPageViewController *)pager viewControllers] firstObject];
+    // Only MediaViewerController pages can hold a player.
+    if (!viewer || (sPiPMediaViewerClass && ![viewer isMemberOfClass:sPiPMediaViewerClass])) return;
+    if (PiPDecideFullscreenPageSound(pager, viewer, PiPFullscreenViewerPlayer(viewer))) return;
+    if (attempts <= 1) {
+        ApolloLog(@"[PiP] Fullscreen page has no player after the page change (image page, or still loading) — no sound decision yet");
+        return;
+    }
+    __weak UIViewController *weakPager = pager;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIViewController *strongPager = weakPager;
+        if (!strongPager) return;
+        PiPDecideCurrentFullscreenPage(strongPager, attempts - 1);
+    });
+}
+
+// ---------------------------------------------------------------------------
 // MediaViewerController adopts the shared player layer in viewDidLayoutSubviews
 // (sub_100366fa4) when fullscreen opens. If fullscreen takes the player we own,
 // yield: close the card but keep playback running — fullscreen owns it now.
@@ -5294,14 +5777,7 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
     if (!controller) return;
     if (!controller.active && !controller.inlineNativePiP) return;
 
-    AVPlayer *fullscreenPlayer = ApolloObjectIvar(self, "player");
-    if (!fullscreenPlayer) {
-        id container = ApolloObjectIvar(self, "playerLayerContainerView");
-        id playerLayer = ApolloObjectIvar(container, "playerLayer");
-        if ([playerLayer isKindOfClass:[AVPlayerLayer class]]) {
-            fullscreenPlayer = [(AVPlayerLayer *)playerLayer player];
-        }
-    }
+    AVPlayer *fullscreenPlayer = PiPFullscreenViewerPlayer(self);
     if (!fullscreenPlayer) return;
 
     if (controller.active && fullscreenPlayer == controller.player
@@ -5357,8 +5833,14 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
     // it here would open fullscreen stopped (Review Focus 5). The branches
     // above run first, so an adopted or same-content card is already gone
     // (teardown clears the flag) and never reaches the decision.
+    UIViewController *soundPager = PiPMediaPageVCForChild((UIViewController *)self);
     if (controller.viewerDecisionPending) {
         controller.viewerDecisionPending = NO;
+        // Later page swipes compare against this player and take their own
+        // reading (PiPDecideFullscreenPageSound).
+        ApolloPiPPagerSoundState *pagerSound = PiPPagerSoundState(soundPager);
+        pagerSound.decidedPlayer = fullscreenPlayer;
+        pagerSound.pageChangeReadingTaken = NO;
         if (controller.active && fullscreenPlayer != controller.player) {
             ApolloLog(@"[PiP] Fullscreen viewer of another video has its player %p (card held the sound when it opened: %d)",
                       fullscreenPlayer, (int)controller.soundHeldWhenViewerOpened);
@@ -5367,6 +5849,10 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
         } else {
             ApolloLog(@"[PiP] Fullscreen viewer adopted the card's player — no sound decision");
         }
+    } else {
+        // A page this viewer paged to after the first decision (no-op unless
+        // this viewer is the armed pager's current page with a new player).
+        PiPDecideFullscreenPageSound(soundPager, (UIViewController *)self, fullscreenPlayer);
     }
     // Fullscreen creates its own (dormant) AVPictureInPictureController on the
     // shared layer — retire our inline one to avoid two controllers on it.
@@ -5424,8 +5910,29 @@ static char kPiPPagerAppearedKey;
     // instant must not read as "not holding".
     controller.soundHeldWhenViewerOpened = ApolloPiP_CardHoldsSound();
     controller.viewerDecisionPending = YES;
+    // This pager also decides each video page it is swiped to.
+    objc_setAssociatedObject(pager, &kPiPPagerSoundStateKey, [ApolloPiPPagerSoundState new],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloLog(@"[PiP] Fullscreen viewer of another post opening (card holds the sound: %d) — deciding once its player is known",
               (int)controller.soundHeldWhenViewerOpened);
+}
+
+// Interactive swipe starting: read the card's sound before the incoming
+// page's player can take it.
+- (void)pageViewController:(id)pageViewController willTransitionToViewControllers:(id)pendingViewControllers {
+    %orig;
+    PiPNotePagerPageChangeStarting((UIViewController *)self);
+}
+
+// Hardware-keyboard paging (keyCommands): same reading as a swipe.
+- (void)nextPicture {
+    PiPNotePagerPageChangeStarting((UIViewController *)self);
+    %orig;
+}
+
+- (void)previousPicture {
+    PiPNotePagerPageChangeStarting((UIViewController *)self);
+    %orig;
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -5437,16 +5944,30 @@ static char kPiPPagerAppearedKey;
         ApolloLog(@"[PiP] Fullscreen viewer closed before its player was known — dropping the sound decision");
         controller.viewerDecisionPending = NO;
     }
+    // A closing viewer makes no more page decisions (its pages can lay out
+    // once more on the way out). One that is only covered keeps its state.
+    UIViewController *pager = (UIViewController *)self;
+    if (pager.isBeingDismissed || pager.isMovingFromParentViewController) {
+        objc_setAssociatedObject(pager, &kPiPPagerSoundStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     PiPResolveFullscreenPiPRequest();
 }
 
 // Album page swipes: viewControllers (and so the current page's player) only
 // updates when the transition completes — no reliable layout pass follows, so
-// refresh the button's visibility here too.
+// refresh the button's visibility here too, and make the new page's sound
+// decision (retrying while its player attaches). A cancelled swipe drops the
+// reading it took: the page on screen did not change.
 - (void)pageViewController:(id)pageViewController didFinishAnimating:(BOOL)finished
    previousViewControllers:(id)previousViewControllers transitionCompleted:(BOOL)completed {
     %orig;
     if (completed) PiPRefreshFullscreenPiPButton(self);
+    UIViewController *pager = (UIViewController *)self;
+    if (completed) {
+        PiPDecideCurrentFullscreenPage(pager, 4);
+    } else {
+        PiPPagerSoundState(pager).pageChangeReadingTaken = NO;
+    }
 }
 
 %new
@@ -5480,11 +6001,20 @@ static char kPiPPagerAppearedKey;
     // restoring "unmuted" from that would claim the exclusive Playback session
     // for content the user never audibly played (issue #560).
     sFSPiPWasMuted = !PiPPlayerIsDeliberatelyAudible(player);
-    sFSPiPWasPlaying = player.rate != 0;
+    // A video that played to its end was not paused by the user, so the card
+    // keeps its sound and restarts it (PiPScheduleFullscreenFixup already
+    // rewinds with PiPRewindIfStoppedAtEnd before play). An ended video is one
+    // AVPlayer reported as played to its end (DidPlayToEndTime) and that has not
+    // moved since; a time tolerance can't tell that from a pause in the last
+    // frames. A pause just before the end, or a paused scrub to the end, is a
+    // pause and opens the card paused and silent (phone pass F1).
+    BOOL ended = PiPPlayerPlayedToEndAndParked(player);
+    sFSPiPWasPlaying = player.rate != 0 || ended;
+    sFSPiPAudibleHandoff = !sFSPiPWasMuted && sFSPiPWasPlaying;
     sFSPiPLink = ApolloObjectIvar(self, "link");
     NSUInteger token = ++sFSPiPRequestToken;
-    ApolloLog(@"[PiP] Fullscreen PiP button tapped (muted=%d, playing=%d, shared=%d, overComments=%d) — dismissing viewer",
-              sFSPiPWasMuted, sFSPiPWasPlaying, shared, (int)sFSPiPFromComments);
+    ApolloLog(@"[PiP] Fullscreen PiP button tapped (muted=%d, playing=%d, ended=%d, shared=%d, overComments=%d) — dismissing viewer",
+              sFSPiPWasMuted, sFSPiPWasPlaying, (int)ended, shared, (int)sFSPiPFromComments);
     // Failsafe: if the dismissal never completes, drop the request so stale
     // state can't hijack a later dismissal. Token-keyed — a second request can
     // legitimately start within this window, which the first request's expiry
@@ -5498,6 +6028,7 @@ static char kPiPPagerAppearedKey;
             sFSPiPLink = nil;
             sFSPiPShared = NO;
             sFSPiPSharedLayer = nil;
+            sFSPiPAudibleHandoff = NO;
         }
     });
     // The native X path: haptic + closeMethod=0 + dismissViewControllerAnimated.
@@ -5782,6 +6313,32 @@ static UIMenu *PiPLongPressAddItem(UIMenu *menu, ApolloPiPLongPressContext *cont
 
     sPiPMediaViewerClass = mediaViewerClass;
     sPiPMediaPageVCClass = mediaPageVCClass;
+
+    // Mark every item that plays to its end (see PiPPlayerPlayedToEndAndParked).
+    // Fires for every video in the app, feed loops included, so it only records
+    // the playhead and never logs. The mark is dropped again on any time jump
+    // (see the TimeJumped observer below).
+    [[NSNotificationCenter defaultCenter] addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:[AVPlayerItem class]]) {
+            PiPNoteItemPlayedToEnd((AVPlayerItem *)note.object);
+        }
+    }];
+
+    // Any time jump (replay or loop seek to zero, a scrub, the card's own
+    // rewind) drops the end mark, so only an item that reached its end by
+    // playing and hasn't been moved since keeps it. Same rule: every video
+    // fires this, so no logging.
+    [[NSNotificationCenter defaultCenter] addObserverForName:AVPlayerItemTimeJumpedNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:[AVPlayerItem class]]) {
+            PiPClearItemPlayedToEnd((AVPlayerItem *)note.object);
+        }
+    }];
 
     %init(
         TouchHintVideoNode = touchHintVideoNodeClass,

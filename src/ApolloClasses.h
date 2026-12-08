@@ -149,6 +149,8 @@ extern Class ApolloClassUINavigationBarPlatterView;
 extern Class ApolloClassUINavigationBarTitleControl;
 extern Class ApolloClassUIScrollEdgeEffectStyle;
 extern Class ApolloClassUserCommentsViewController;
+extern Class ApolloClassYouTubePlayerController;
+extern Class ApolloClassYouTubeWebView;
 
 // TextInputUI is soft-linked by UIKit and loads the first time the keyboard
 // needs it, so this retries until the class appears.
