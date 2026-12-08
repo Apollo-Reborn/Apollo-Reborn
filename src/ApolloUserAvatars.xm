@@ -32,6 +32,7 @@
 #import "ApolloIdentityHeaderLayout.h"
 #import "ipad/ApolloPaneLayout.h"
 #import "ipad/ApolloPaneChrome.h"
+#import "ipad/ApolloPaneSidebar.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloClasses.h"
 #import "ApolloUserAvatars.h"
@@ -4739,10 +4740,15 @@ static SEL ApolloProfileTabAvatarActiveKey(void) {
     return @selector(apollo_profileTabAvatarIconActive);
 }
 
+// iPad Layout's UITabs leave viewControllers nil; its sidebar keeps the same pages.
+static NSArray<UIViewController *> *ApolloProfileTabPages(UITabBarController *tabBarController) {
+    return tabBarController.viewControllers ?: ApolloPaneSidebarRootControllers(tabBarController);
+}
+
 static UITabBarItem *ApolloProfileTabItemForController(UITabBarController *tabBarController) {
     if (!tabBarController) return nil;
 
-    NSArray<UIViewController *> *controllers = tabBarController.viewControllers;
+    NSArray<UIViewController *> *controllers = ApolloProfileTabPages(tabBarController);
     if (controllers.count <= ApolloProfileTabIndex) return nil;
 
     UIViewController *profileChild = controllers[ApolloProfileTabIndex];
@@ -4771,7 +4777,7 @@ static NSString *ApolloProfileTabUsernameForController(UITabBarController *tabBa
     NSString *currentUsername = ApolloCurrentLoggedInUsername();
     if (currentUsername.length > 0) return currentUsername;
 
-    NSArray<UIViewController *> *controllers = tabBarController.viewControllers;
+    NSArray<UIViewController *> *controllers = ApolloProfileTabPages(tabBarController);
     if (controllers.count <= ApolloProfileTabIndex) return nil;
 
     UIViewController *profileChild = controllers[ApolloProfileTabIndex];
@@ -4806,6 +4812,7 @@ static void ApolloProfileRestoreTabAvatarItem(UITabBarItem *item) {
     objc_setAssociatedObject(item, kApolloProfileTabOriginalSelectedImageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(item, kApolloProfileTabAppliedUsernameKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     objc_setAssociatedObject(item, kApolloProfileTabAppliedImageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloPaneSidebarTabImageDidChange(item);
     ApolloDuoRailRefreshGlyphs();
 }
 
@@ -4888,6 +4895,9 @@ static UITabBarItem *ApolloProfileTabItemForTabBarButton(id button) {
 }
 
 static UITabBarItem *ApolloProfileTabItemFromFloatingItem(id item) {
+    // iPad Layout's tabs stand in for Apollo's items.
+    UITabBarItem *source = ApolloPaneSidebarSourceItem(item);
+    if (source) return source;
     if ([item isKindOfClass:[UITabBarItem class]]) return item;
 
     NSArray<NSString *> *selectors = @[@"_linkedTabBarItem", @"tabBarItem"];
@@ -4913,11 +4923,11 @@ static UITabBarItem *ApolloProfileTabItemForIconImageView(UIImageView *imageView
         if ([cn containsString:@"TabButton"]) {
             // Primary (platter) button: matched against tabBar.items via _tabBarButton.
             UITabBarItem *item = ApolloProfileTabItemForTabBarButton(cur);
-            if (item) return item;
+            if (item) return ApolloPaneSidebarSourceItem(item) ?: item;
             // Secondary buttons (e.g. the selected-content overlay) aren't registered
             // as the item's _tabBarButton — fall back to the button's own item ivar.
             id maybe = ApolloObjectIvar(cur, "_item") ?: ApolloObjectIvar(cur, "item");
-            if ([maybe isKindOfClass:[UITabBarItem class]]) return (UITabBarItem *)maybe;
+            if ([maybe isKindOfClass:[UITabBarItem class]]) return ApolloPaneSidebarSourceItem(maybe) ?: (UITabBarItem *)maybe;
         } else if ([cn containsString:@"FloatingTabBarItemView"]) {
             if ([cur respondsToSelector:@selector(item)]) {
                 id floatingItem = ((id (*)(id, SEL))objc_msgSend)(cur, @selector(item));
@@ -5017,6 +5027,7 @@ static void ApolloProfileSetTabAvatarImage(UITabBarItem *item, UIImage *sourceIm
     objc_setAssociatedObject(item, kApolloProfileTabAppliedImageKey, avatar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     item.image = avatar;
     item.selectedImage = avatar;
+    ApolloPaneSidebarTabImageDidChange(item);
     ApolloDuoRailRefreshGlyphs();
 }
 
@@ -5988,9 +5999,11 @@ static CGSize ApolloIPadTopTabEvenSize(UIView *itemView, CGSize fitted) {
 
 // iPad's bottom tabs show what its top tabs show: the tab's name, the avatar
 // in place of the username, or the icon alone with Icon-Only. Each is centered
-// in its tab; the other stays laid out but invisible.
+// in its tab; the other stays laid out but invisible. UIKit draws these buttons
+// wherever the tabs sit at the bottom: Bottom saved, a compact-width window with
+// Top saved, and iPad Layout's compact tabs. Its top tabs and sidebar don't use them.
 static void ApolloIPadBottomTabButtonLayout(UIView *button) {
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad || !IsLiquidGlass() || !ApolloIPadTabsAtBottom()) return;
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad || !IsLiquidGlass()) return;
     UIImageView *imageView = nil;
     UILabel *label = nil;
     for (UIView *view in button.subviews) {
