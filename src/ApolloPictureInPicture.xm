@@ -3912,11 +3912,11 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         }
         return;
     }
+    self.playbackDecisionCount++; // a pending fullscreen fixup must not play it in the background
     if (self.player.rate != 0) {
         ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
         self.resumeOnForeground = YES;
         [self.player pause];
-        self.playbackDecisionCount++; // a pending fullscreen fixup must not play it in the background
     }
 }
 
@@ -4263,10 +4263,6 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // header B — the claim alone would leave B audible.
             if (!cardHeldSound && newAudiblePlayer) {
                 controller.yieldedToPlayer = newAudiblePlayer;
-                // The card may only be muted for the moment (the fullscreen
-                // hand-off's mute dance): a pending fixup must not unmute it
-                // over the video that now has the sound.
-                controller.playbackDecisionCount++;
                 ApolloLog(@"[PiP] Card didn't hold the sound - noting %p as the video it yielded to", newAudiblePlayer);
             }
             return;
@@ -4831,6 +4827,8 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     __weak ApolloPiPController *weakController = cardController;
     NSUInteger generation = cardController.generation;
     NSUInteger scheduledDecisionCount = cardController.playbackDecisionCount;
+    // yieldedToPlayer is a weak property; capture it weakly to compare later.
+    __weak AVPlayer *scheduledYieldedPlayer = cardController.yieldedToPlayer;
     // fullRestore = YES only on the first run (+250ms, dance settled): it may
     // touch mute/session state. The second run (+700ms) is a rate-only net for
     // stragglers (a trailing unpause/interruption can re-pause a beat later)
@@ -4854,7 +4852,11 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         // wasPlaying gates the audible restore too: an unmuted-but-PAUSED video
         // must not claim the exclusive Playback session (it would stop other
         // apps' audio behind a card playing nothing).
-        if (fullRestore && !wasMuted && !card.cardIsGifContent && wasPlaying) {
+        // Another video getting the sound since scheduling (yieldedToPlayer
+        // changed) means the card must not be unmuted over it; the play repair
+        // below still runs.
+        if (fullRestore && !wasMuted && !card.cardIsGifContent && wasPlaying
+            && card.yieldedToPlayer == scheduledYieldedPlayer) {
             // Mirror the card's own unmute path (muteTapped): exclusive
             // Playback first — Apollo's Ambient silences an unmuted player.
             if (fixupPlayer.muted) {
