@@ -100,6 +100,15 @@ static void TestShouldHoldOverVisibleHome(void) {
     CHECK(ApolloPiPShouldHoldOverVisibleHome(YES, YES, YES, YES), "pinned, own header, ON: holds");
 }
 
+// Deferred fullscreen fixup: args are scheduled count, current count,
+// pausedForOtherVideo.
+static void TestFullscreenRepairMayRun(void) {
+    CHECK(ApolloPiPFullscreenRepairMayRun(3, 3, NO), "no decision since scheduling: repair runs");
+    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, NO), "user paused, played or muted since: repair skipped");
+    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 3, YES), "paused for another video, count unchanged: repair skipped");
+    CHECK(!ApolloPiPFullscreenRepairMayRun(3, 4, YES), "count changed and paused for another video: repair skipped");
+}
+
 int main(void) {
     @autoreleasepool {
         TestShouldHoldOverVisibleHome();
@@ -109,6 +118,7 @@ int main(void) {
         TestRemember();
         TestHeaderAfterCardClose();
         TestStoredValues();
+        TestFullscreenRepairMayRun();
     }
     if (sFailures) {
         fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);

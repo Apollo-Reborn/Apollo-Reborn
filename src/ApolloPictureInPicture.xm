@@ -700,6 +700,9 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 @property (nonatomic, assign) BOOL active;
 @property (nonatomic, assign) BOOL restoring;
 @property (nonatomic, assign) NSUInteger generation;      // invalidates stale async blocks
+// Counts deliberate playback and sound decisions (play/pause tap, mute tap, a
+// pause for another video) so deferred repairs can tell they were overtaken.
+@property (nonatomic, assign) NSUInteger playbackDecisionCount;
 @property (nonatomic, assign) BOOL resumeOnForeground;
 // YES once this PiP session has played audibly (it claimed the Playback audio
 // session at some point) — closing must hand the session back even if the
@@ -3048,6 +3051,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)playPauseTapped {
     AVPlayer *player = self.player;
     if (!player) return;
+    self.playbackDecisionCount++;
     if (player.rate != 0) {
         // An audible card owns its Playback session even when it got it
         // without the card's own claim (a player adopted already audible):
@@ -3193,6 +3197,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)muteTapped {
     AVPlayer *player = self.player;
     if (!player) return;
+    self.playbackDecisionCount++;
     // The user set the card's sound themselves: a pause for another video no
     // longer decides what play does.
     self.pausedForOtherVideo = NO;
@@ -4267,6 +4272,8 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             BOOL wasPlaying = owned.rate != 0;
             ApolloVideoUnmute_ClearProtectionIfPlayer(owned);
             [owned setMuted:YES];
+            // A pending fullscreen fixup must not unmute the card again.
+            controller.playbackDecisionCount++;
             if (controller.richMediaNode) ApolloVideoUnmute_SyncMuteButtonIcon(controller.richMediaNode, YES);
             // The other video owns the Playback session now: never hand it
             // back to Ambient from here, and don't let a later close of this
@@ -4288,6 +4295,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             BOOL wasPlaying = owned.rate != 0;
             [owned pause];
             controller.pausedForOtherVideo = YES;
+            controller.playbackDecisionCount++;
             // The other video owns the Playback session now; a later close of
             // this card must not hand it back to Ambient. Play on the card
             // re-claims it (-unmuteCardClaimingSession).
@@ -4814,6 +4822,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     __weak AVPlayer *weakPlayer = player;
     __weak ApolloPiPController *weakController = cardController;
     NSUInteger generation = cardController.generation;
+    NSUInteger scheduledDecisionCount = cardController.playbackDecisionCount;
     // fullRestore = YES only on the first run (+250ms, dance settled): it may
     // touch mute/session state. The second run (+700ms) is a rate-only net for
     // stragglers (a trailing unpause/interruption can re-pause a beat later)
@@ -4825,6 +4834,14 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
         if (!card || !card.active || card.generation != generation
             || card.player != fixupPlayer) {
             return; // the card this fixup was scheduled for is gone
+        }
+        // A deliberate pause/play/mute (or a PiP Keeps Sound pause) since this
+        // was scheduled must stick: repairing now would undo the user's choice.
+        if (!ApolloPiPFullscreenRepairMayRun(scheduledDecisionCount, card.playbackDecisionCount,
+                                             card.pausedForOtherVideo)) {
+            ApolloLog(@"[PiP] Fullscreen fixup (%@) skipped: a playback decision overtook it",
+                      fullRestore ? @"+250ms" : @"+700ms");
+            return;
         }
         // wasPlaying gates the audible restore too: an unmuted-but-PAUSED video
         // must not claim the exclusive Playback session (it would stop other

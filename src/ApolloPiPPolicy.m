@@ -65,6 +65,13 @@ BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillO
     return (!inCommentsHeader || isCardsOwnHomeNode) && (pinnedHomeStillOnScreen || !returnToPost);
 }
 
+// Fullscreen -> card hand-off: a deferred fixup only repairs state nobody has
+// decided since it was scheduled. Any change in the decision count (play/pause
+// or mute tap, PiP Keeps Sound pause) or a pause for another video wins.
+BOOL ApolloPiPFullscreenRepairMayRun(NSUInteger scheduledDecisionCount, NSUInteger currentDecisionCount, BOOL pausedForOtherVideo) {
+    return scheduledDecisionCount == currentDecisionCount && !pausedForOtherVideo;
+}
+
 // Design doc "Settings" > 1: stored 0/1 map to their case, anything else
 // (including negatives) falls back to the default, Close PiP.
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
