@@ -20,6 +20,7 @@ on:
     # Build only when something that determines the produced IPA changes.
     paths:
       - 'src/**'                              # tweak source
+      - 'modules/**'                          # submodules and vendored libs built into the tweak (a pointer bump shows up as modules/<name>)
       - 'widgets/**'                          # injected Reborn widget extension
       - 'openin-extension/**'                 # injected OpenIn dylib subproject
       - 'safari-extension/**'                 # Safari extension overlay assets
