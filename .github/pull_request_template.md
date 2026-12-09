@@ -70,7 +70,7 @@ Closes #
 - [ ] Bug fix only: I reproduced the bug myself on current `main` before changing anything.
 - [ ] I ran this change in the app myself, and the After media (or, for a refactor, my notes above) shows the result.
 - [ ] If it touches animations, transitions, gestures, scrolling, media playback, haptics or the keyboard, a person tried it, not only an agent.
-- [ ] I tested both the Standard and the Liquid Glass build.
+- [ ] I tested with Liquid Glass on and off (Settings → Apollo Reborn → Interface → Appearance).
 - [ ] `make package` (the device build) passes on current `main`. The simulator build alone isn't enough.
 - [ ] I've read every line of this diff and can explain why each change is needed.
 - [ ] This PR does one thing, and the branch has no unrelated changes, `CHANGELOG.md` edits, screenshots, videos, backups or build output. Any refactoring is only what this change needs, and "What this changes" mentions it.

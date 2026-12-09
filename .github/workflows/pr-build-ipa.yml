@@ -202,8 +202,7 @@ jobs:
           unzip -t Apollo.ipa >/dev/null
 
       - name: Build IPA variants
-        # PR builds skip the two GLASS icons-only variants; release builds still
-        # produce all six.
+        # The same two IPAs a release ships.
         run: |
           WIDGET_ARGS=()
           if [ "${{ steps.widget_cache.outputs.cache-hit }}" = "true" ]; then
@@ -213,11 +212,10 @@ jobs:
             --ipa ./Apollo.ipa \
             --deb "${{ steps.rootful_deb.outputs.deb_path }}" \
             --output-dir ./dist/out \
-            --no-glass-icons \
             "${WIDGET_ARGS[@]}"
 
       - name: Validate IPA variants
-        run: bash ./scripts/validate_release_variants.sh --no-glass-icons ./dist/out
+        run: bash ./scripts/validate_release_variants.sh ./dist/out
 
       - name: Collect widget debug symbols
         run: |
@@ -235,26 +233,26 @@ jobs:
           SHORT_SHA=$(echo "${{ github.event.pull_request.head.sha }}" | cut -c1-7)
           PREFIX="Apollo-Reborn-PR${{ github.event.pull_request.number }}-${SHORT_SHA}"
           # build_release_variants.sh stamps the tweak version into filenames; the
-          # standard IPA is the only one without a -NOEXTENSIONS/-GLASS suffix, so
+          # Apollo Reborn IPA is the one without a -NOEXTENSIONS suffix, so
           # recover the base name from it for the exact upload paths.
-          STD=$(ls dist/out/*.ipa | grep -vE -- '-(NOEXTENSIONS|GLASS)' | head -1)
-          if [ -z "$STD" ]; then
-            echo "Error: could not locate the standard IPA in dist/out" >&2
+          MAIN=$(ls dist/out/*.ipa 2>/dev/null | grep -v -- '-NOEXTENSIONS\.ipa$' | head -1)
+          if [ -z "$MAIN" ]; then
+            echo "Error: could not locate the Apollo Reborn IPA in dist/out" >&2
             ls -la dist/out
             exit 1
           fi
-          BASE=$(basename "$STD" .ipa)
+          BASE=$(basename "$MAIN" .ipa)
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
           echo "base=${BASE}" >> "$GITHUB_OUTPUT"
 
       # One artifact (one .zip) per variant so the comment can deep-link each via
       # the action's `artifact-url` (stable .../runs/<id>/artifacts/<id> redirect).
-      - name: Upload Standard IPA
-        id: art_standard
+      - name: Upload Apollo Reborn IPA
+        id: art_main
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.meta.outputs.prefix }}-Standard
+          name: ${{ steps.meta.outputs.prefix }}-ApolloReborn
           path: dist/out/${{ steps.meta.outputs.base }}.ipa
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
@@ -265,24 +263,6 @@ jobs:
         with:
           name: ${{ steps.meta.outputs.prefix }}-NoExtensions
           path: dist/out/${{ steps.meta.outputs.base }}-NOEXTENSIONS.ipa
-          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
-          compression-level: 0
-
-      - name: Upload GLASS IPA
-        id: art_glass
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ${{ steps.meta.outputs.prefix }}-GLASS
-          path: dist/out/${{ steps.meta.outputs.base }}-GLASS.ipa
-          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
-          compression-level: 0
-
-      - name: Upload GLASS No-Extensions IPA
-        id: art_glass_noext
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ${{ steps.meta.outputs.prefix }}-GLASS-NoExtensions
-          path: dist/out/${{ steps.meta.outputs.base }}-GLASS-NOEXTENSIONS.ipa
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
 
@@ -305,10 +285,8 @@ jobs:
 
       - name: Build success comment
         env:
-          URL_STANDARD: ${{ steps.art_standard.outputs.artifact-url }}
+          URL_MAIN: ${{ steps.art_main.outputs.artifact-url }}
           URL_NOEXT: ${{ steps.art_noext.outputs.artifact-url }}
-          URL_GLASS: ${{ steps.art_glass.outputs.artifact-url }}
-          URL_GLASS_NOEXT: ${{ steps.art_glass_noext.outputs.artifact-url }}
           URL_SYMBOLS: ${{ steps.art_symbols.outputs.artifact-url }}
           URL_DEB: ${{ steps.art_deb.outputs.artifact-url }}
           DEB_PATH: ${{ steps.rootful_deb.outputs.deb_path }}
@@ -331,10 +309,8 @@ jobs:
             echo ""
             echo "| Variant | Download | Size |"
             echo "| --- | --- | ---: |"
-            echo "| Standard | [⬇️ Download](${URL_STANDARD}) | $(size_of "${BASE}.ipa") |"
-            echo "| No Extensions | [⬇️ Download](${URL_NOEXT}) | $(size_of "${BASE}-NOEXTENSIONS.ipa") |"
-            echo "| GLASS | [⬇️ Download](${URL_GLASS}) | $(size_of "${BASE}-GLASS.ipa") |"
-            echo "| GLASS · No Extensions | [⬇️ Download](${URL_GLASS_NOEXT}) | $(size_of "${BASE}-GLASS-NOEXTENSIONS.ipa") |"
+            echo "| Apollo Reborn | [⬇️ Download](${URL_MAIN}) | $(size_of "${BASE}.ipa") |"
+            echo "| Apollo Reborn No Extensions | [⬇️ Download](${URL_NOEXT}) | $(size_of "${BASE}-NOEXTENSIONS.ipa") |"
             echo "| Tweak package (rootful \`.deb\`) | [⬇️ Download](${URL_DEB}) | $(du -h "${DEB_PATH}" 2>/dev/null | cut -f1 || echo "?") |"
             echo ""
             echo "Debug symbols: [⬇️ dSYMs](${URL_SYMBOLS}) · [workflow run](${RUN_URL})"
