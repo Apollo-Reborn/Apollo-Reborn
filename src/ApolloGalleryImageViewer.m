@@ -602,6 +602,8 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
 // if it lifts sooner.
 // Keep the action target stable until UIKit finishes dismissing its menu.
 @property (nonatomic, strong) ApolloGalleryMediaActions *mediaMenuSession;
+// The hold, the one gesture that may start while a menu is closing.
+@property (nonatomic, strong) UILongPressGestureRecognizer *holdPress;
 @property (nonatomic) CGPoint mediaHoldPoint;
 @property (nonatomic) BOOL gestureScrubArmed;
 @property (nonatomic) BOOL gestureScrubActive;
@@ -718,6 +720,7 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
                                                                                             action:@selector(apollo_longPressed:)];
     longPress.delegate = self;
     [self.view addGestureRecognizer:longPress];
+    self.holdPress = longPress;
 
     self.dismissPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(apollo_dismissPanned:)];
     self.dismissPan.delegate = self;
@@ -1690,7 +1693,18 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
 
     switch (recognizer.state) {
         case UIGestureRecognizerStateBegan: {
-            if (self.mediaMenuSession || self.presentedViewController || self.isDismissing) return;
+            if (self.presentedViewController || self.isDismissing) return;
+            // On iPhone with Liquid Glass, UIKit reports a menu closed only
+            // 1-2 s after the tap that closes it. A hold in that time opens
+            // the next menu, as a feed card's does, unless an action was
+            // picked from the closing one (see
+            // apollo_closingMenuBlocksGesture:). The closing menu still ends
+            // its own session but leaves paging to this hold.
+            if (self.mediaMenuSession) {
+                ApolloLog(@"[Gallery] hold began while the last menu closes; opening the next one");
+                self.mediaMenuSession = nil;
+                self.collectionView.scrollEnabled = YES;
+            }
             self.mediaHoldPoint = [recognizer locationInView:self.view];
             if (!scrubbable) {
                 // Still pictures keep the original hold-for-actions.
@@ -1910,8 +1924,16 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
 
 #pragma mark UIGestureRecognizerDelegate
 
+// Until UIKit reports the menu closed, only a hold may start, and only if
+// nothing was picked: a picked action runs when the menu ends and must not
+// land on a new menu.
+- (BOOL)apollo_closingMenuBlocksGesture:(UIGestureRecognizer *)gestureRecognizer {
+    ApolloGalleryMediaActions *session = self.mediaMenuSession;
+    return session && (gestureRecognizer != self.holdPress || session.selectionTaken);
+}
+
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (self.mediaMenuSession) return NO;
+    if ([self apollo_closingMenuBlocksGesture:gestureRecognizer]) return NO;
     // The card's swipe is horizontal-only, so it and the viewer's vertical
     // swipe-to-close can never both claim the same drag.
     if (gestureRecognizer == self.infoPan) {
@@ -1938,7 +1960,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch {
-    if (self.mediaMenuSession) return NO;
+    if ([self apollo_closingMenuBlocksGesture:gestureRecognizer]) return NO;
     // The card's own tap (open post) must not fire when the touch is on its
     // × — that button dismisses the card instead.
     if (gestureRecognizer == self.infoTap || gestureRecognizer == self.infoPan) return YES;

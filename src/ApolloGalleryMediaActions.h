@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)menuDidEnd;
 // One selection per session, whether the handler precedes or follows dismissal.
 - (void)performAfterMenu:(dispatch_block_t)action;
+// YES once an action was picked; it runs when the menu ends.
+@property (nonatomic, readonly) BOOL selectionTaken;
 @end
 
 NS_ASSUME_NONNULL_END
