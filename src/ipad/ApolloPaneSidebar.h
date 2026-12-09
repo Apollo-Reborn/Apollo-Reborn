@@ -2,6 +2,11 @@
 __BEGIN_DECLS
 void ApolloPaneInstallSidebar(UITabBarController *tabs);
 void ApolloPaneSidebarTabBadgeDidChange(UITabBarItem *item);
+// Copies a changed tab image (the profile avatar) to iPad Layout's tab for item.
+void ApolloPaneSidebarTabImageDidChange(UITabBarItem *item);
+// The Apollo tab item that iPad Layout's UITab, or the tab bar item UIKit links
+// to it, stands for. Nil when presentation is neither.
+UITabBarItem *ApolloPaneSidebarSourceItem(id presentation);
 NSArray<UIViewController *> *ApolloPaneSidebarRootControllers(UITabBarController *tabs);
 NSUInteger ApolloPaneSidebarSelectedIndex(UITabBarController *tabs);
 BOOL ApolloPaneSidebarSelectIndex(UITabBarController *tabs, NSUInteger index);

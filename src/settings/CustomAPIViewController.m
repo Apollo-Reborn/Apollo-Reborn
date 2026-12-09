@@ -556,6 +556,13 @@ static BOOL ApolloInterfaceSupportsPhoneTabBarControls(void) {
     return ApolloDuoCurrentMode() == ApolloDuoModePhone && !ApolloDuoRailHasVisibleSideBar();
 }
 
+// iPad tabs at the top sit above the header and only hide with it, so Hide
+// Style has nothing to move there.
+static BOOL ApolloInterfaceIPadTabsAtTop(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && IsLiquidGlass() &&
+        !sIPadTabBarBottom && !ApolloPaneLayoutActive();
+}
+
 static BOOL ApolloInterfaceSupportsBarScrollSettings(void) {
     // Duo preferences stay configurable in every pose, even when the bottom
     // tab bar is currently replaced by the always-visible side rail.
@@ -2239,11 +2246,6 @@ typedef NS_ENUM(NSInteger, Tag) {
                                       isOn:^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideTabBarTitles]; }
                                   onToggle:^(UISwitch *sender) { [weakSelf iconOnlyTabBarSwitchToggled:sender]; }];
 
-    // iPad horizontal bars deliberately preserve labels in both positions.
-    iconOnlyTabBar.visible = ^BOOL {
-        return !(IsLiquidGlass() && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-    };
-
     // Icon-Only already hides every tab label. Hide the narrower profile-only
     // option while it is active, then reinsert it with its remembered value.
     ApolloSettingsRow *hideUsernameTab =
@@ -2283,7 +2285,7 @@ typedef NS_ENUM(NSInteger, Tag) {
             return cell;
         } onSelect:nil];
     hideStyle.visible = ^BOOL {
-        return ApolloInterfaceSupportsBarScrollSettings() &&
+        return ApolloInterfaceSupportsBarScrollSettings() && !ApolloInterfaceIPadTabsAtTop() &&
             ApolloSupportsNativeTabBarScrollBehavior() && ApolloTabBarHideBarsEnabled();
     };
 
@@ -2343,6 +2345,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                     [NSUserDefaults.standardUserDefaults setBool:sIPadTabBarBottom forKey:UDKeyIPadTabBarBottom];
                     [NSNotificationCenter.defaultCenter postNotificationName:ApolloIPadTabBarBottomChangedNotification object:nil];
                     [weakSelf reloadRowWithID:@"gen.iPadTabBarBottom"];
+                    [weakSelf visibilityDidChange];
                 });
         }];
     iPadTabBarBottom.visible = ^BOOL {

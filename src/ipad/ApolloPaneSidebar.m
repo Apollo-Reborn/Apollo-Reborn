@@ -6,6 +6,7 @@
 #import "ApolloPaneGeometryPolicy.h"
 #import <objc/message.h>
 #import "../ApolloCommon.h"
+#import "../ApolloSwiftRuntime.h"
 #import "../ApolloThemeRuntime.h"
 #import <objc/runtime.h>
 #import "../UserDefaultConstants.h"
@@ -44,6 +45,38 @@ void ApolloPaneSidebarTabBadgeDidChange(UITabBarItem *item) {
         tab.badgeValue = value;
         objc_setAssociatedObject(item, &kApplyingSidebarBadge, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+}
+
+// The tabs copy each item's image once; the profile avatar arrives or leaves later.
+void ApolloPaneSidebarTabImageDidChange(UITabBarItem *item) {
+    if (@available(iOS 18.0, *)) {
+        UITab *tab = item ? [sSidebarBadgeTabs objectForKey:item] : nil;
+        if (!tab) return;
+        if (tab.image != item.image) tab.image = item.image;
+        // UIKit never redraws an existing compact tab button for this, so a
+        // window that opened compact would keep the old image.
+        UIView *button = ApolloObjectIvar(ApolloSendObject(tab, @selector(_linkedTabBarItem)), "_view");
+        if (![button isKindOfClass:UIView.class]) return;
+        for (UIView *view in button.subviews) {
+            if (![view isKindOfClass:UIImageView.class]) continue;
+            ((UIImageView *)view).image = item.image;
+            break;
+        }
+        [button setNeedsLayout];
+    }
+}
+
+UITabBarItem *ApolloPaneSidebarSourceItem(id presentation) {
+    if (@available(iOS 18.0, *)) {
+        if (!presentation || !sSidebarBadgeTabs) return nil;
+        for (UITabBarItem *item in sSidebarBadgeTabs) {
+            UITab *tab = [sSidebarBadgeTabs objectForKey:item];
+            if (!tab) continue;
+            // Top tabs show the UITab itself; compact tabs show the item UIKit links to it.
+            if (tab == presentation || ApolloSendObject(tab, @selector(_linkedTabBarItem)) == presentation) return item;
+        }
+    }
+    return nil;
 }
 
 // Keep native iPad tab placement: hiding the sidebar must not turn a regular

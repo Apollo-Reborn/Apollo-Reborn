@@ -4720,6 +4720,13 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
         storedTabBarHideStyle > ApolloTabBarHideStyleMinimize) {
         storedTabBarHideStyle = ApolloTabBarHideStyleLeft;
     }
+    // Liquid Glass iPad has no Left or Right (see ApolloTabBarHideStyle.xm); a
+    // backup from an iPhone can still carry one, so it minimizes there instead.
+    // Standard keeps its stored style, since it offers no Hide Style.
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && IsLiquidGlass() &&
+        storedTabBarHideStyle < ApolloTabBarHideStyleFade) {
+        storedTabBarHideStyle = ApolloTabBarHideStyleMinimize;
+    }
     sTabBarHideStyle = (ApolloTabBarHideStyle)storedTabBarHideStyle;
     sKeepSearchBarInPlace = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeepSearchBarInPlace];
     sIPadTabBarBottom = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyIPadTabBarBottom];
