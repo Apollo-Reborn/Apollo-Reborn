@@ -48,6 +48,23 @@ static NSDictionary *testSavedDatabase;
     return testSavedDatabase ? [NSJSONSerialization dataWithJSONObject:testSavedDatabase options:0 error:NULL] : nil;
 }
 @end
+// Stand-in for ApolloGalleryFilters, whose lists come from the signed-in
+// account and the tweak's Post Filters. Nil (no filters) unless a test names
+// the posts to hide, so every other test runs unfiltered.
+static NSSet<NSString *> *testHiddenPostNames;
+@interface ApolloGalleryFilters : NSObject
++ (instancetype)filtersForSourceViewController:(id)sourceViewController;
+- (BOOL)hidesPost:(NSDictionary *)post;
+@end
+@implementation ApolloGalleryFilters
++ (instancetype)filtersForSourceViewController:(id)sourceViewController {
+    return testHiddenPostNames ? [self new] : nil;
+}
+- (BOOL)hidesPost:(NSDictionary *)post {
+    return [testHiddenPostNames containsObject:post[@"name"]];
+}
+@end
+
 #define NSUserDefaults GalleryTestUserDefaults
 #include "GalleryFeedProduction.inc"
 #undef NSUserDefaults
@@ -91,6 +108,7 @@ static NSDictionary *testSavedDatabase;
 - (void)cancel {}
 @end
 static NSUInteger warmedImages;
+static NSMutableArray<NSString *> *warmedImageURLs;
 static BOOL warmedImagesAlreadyCached;
 @interface ApolloGalleryImageLoader : NSObject
 + (instancetype)sharedLoader;
@@ -100,6 +118,7 @@ static BOOL warmedImagesAlreadyCached;
 + (instancetype)sharedLoader { static id loader; if (!loader) loader = [self new]; return loader; }
 - (ApolloGalleryImageRequest *)prefetchThumbnailAtURL:(NSURL *)url {
     warmedImages++;
+    if (url.absoluteString) [warmedImageURLs addObject:url.absoluteString];
     return warmedImagesAlreadyCached ? nil : [ApolloGalleryImageRequest new];
 }
 @end
@@ -532,6 +551,51 @@ static void TestSavedFeed(void) {
     testSavedDatabase = nil;
 }
 
+// Issue #1866: posts the source screen's Filters & Blocks hide never become
+// tiles, whether they come from the feed's own rows or the gallery's pages.
+static void TestFeedFilters(void) {
+    testHiddenPostNames = [NSSet setWithObjects:@"t3_hidden1", @"t3_hidden2", @"t3_hidden3", nil];
+    GalleryTestFeed *feed = [[GalleryTestFeed alloc] initWithHomeFeed];
+    feed.filters = [ApolloGalleryFilters filtersForSourceViewController:nil];
+    Check([feed seedFromListing:Listing(@[Photo(@"keep1"), Photo(@"hidden1"), Photo(@"keep2")], @"t3_keep2")] &&
+          feed.items.count == 2 && [feed.items[1].postTitle isEqualToString:@"keep2"],
+          @"seed leaves out a post the filters hide");
+    feed.pages = @[Listing(@[Photo(@"hidden2"), Photo(@"keep3")], @"t3_keep3"), Listing(@[Photo(@"unused")], nil)];
+    NSRange range = Load(feed);
+    Check([feed.requestedCursors.firstObject isEqual:@"t3_keep2"] && range.location == 2 && range.length == 1 &&
+          [feed.items.lastObject.postTitle isEqualToString:@"keep3"],
+          @"a fetched page leaves out hidden posts and pages on from the source cursor");
+
+    feed = [[GalleryTestFeed alloc] initWithHomeFeed];
+    feed.filters = [ApolloGalleryFilters filtersForSourceViewController:nil];
+    Check([feed seedFromListing:Listing(@[Photo(@"keep1")], @"t3_keep1")], @"filtered paging starts from a seed");
+    feed.pages = @[Listing(@[Photo(@"hidden1"), Photo(@"hidden2")], @"t3_hidden2"), Listing(@[Photo(@"keep4")], nil)];
+    range = Load(feed);
+    Check(feed.requestedCursors.count == 2 && range.location == 1 && range.length == 1 && feed.isExhausted,
+          @"a page the filters empty is skipped like any empty page, and the next page still loads");
+
+    feed = [[GalleryTestFeed alloc] initWithHomeFeed];
+    feed.filters = [ApolloGalleryFilters filtersForSourceViewController:nil];
+    Check(![feed seedFromListing:Listing(@[Photo(@"hidden1"), Photo(@"hidden3")], @"t3_hidden3")] &&
+          feed.items.count == 0 && !feed.isExhausted,
+          @"a source page the filters empty cannot seed or exhaust a fresh gallery");
+
+    // The menu warm-up fetches the tiles the gallery will show.
+    NSMutableArray *links = [NSMutableArray array];
+    for (NSString *name in @[@"hidden1", @"hidden2", @"hidden3"]) [links addObject:Captured(Photo(name))];
+    for (NSUInteger i = 0; i < 20; i++) [links addObject:Captured(Photo([NSString stringWithFormat:@"shown%lu", (unsigned long)i]))];
+    warmedImages = 0;
+    warmedImageURLs = [NSMutableArray array];
+    UIViewController *owner = Owner(links, @"t3_shown19");
+    ApolloGalleryPrepareSource(owner);
+    BOOL warmedHidden = NO;
+    for (NSString *url in warmedImageURLs) warmedHidden = warmedHidden || [url containsString:@"hidden"];
+    Check(warmedImages > 0 && !warmedHidden && [warmedImageURLs.firstObject containsString:@"shown0"],
+          @"menu warm-up skips the tiles the filters hide");
+    warmedImageURLs = nil;
+    testHiddenPostNames = nil;
+}
+
 static void TestSavedSourceStartup(void) {
     activeTestUsername = @"gallery_first";
     GalleryTestLink *photo = Captured(Photo(@"first"));
@@ -642,6 +706,7 @@ int main(void) {
         TestFeedPaging();
         TestSavedFeed();
         TestSavedSourceStartup();
+        TestFeedFilters();
         printf("gallery_startup_tests: %lu checks passed\n", (unsigned long)checks);
     }
     return 0;

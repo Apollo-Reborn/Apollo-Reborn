@@ -3,6 +3,7 @@
 #import "ApolloGalleryViewController.h"
 #import "ApolloGalleryPinchIntroduction.h"
 #import "ApolloGalleryFeed.h"
+#import "ApolloGalleryFilters.h"
 #import "ApolloGalleryGridGeometry.h"
 #import "ApolloGallerySource.h"
 #import "ApolloAccountCredentials.h"
@@ -840,15 +841,18 @@ static ApolloGalleryViewController *ApolloGalleryControllerForIdentifier(NSStrin
 }
 
 static NSArray *ApolloGalleryPreparationKey(NSString *identifier, UIViewController *owner,
-                                            NSNumber *sort, NSNumber *window) {
+                                            NSNumber *sort, NSNumber *window,
+                                            ApolloGalleryFilters *filters) {
     NSDictionary *source = ApolloGallerySourcePreparationState(owner);
     if (!source || identifier.length == 0) return nil;
     // The source state includes live NSFW/spoiler flags, not only link identity.
     // Account identity is checked separately: an account switch must never
     // adopt a feed whose continuation was fetched for the previous account.
+    // The filters are part of it too: a prepared grid has already left out
+    // what they hid at the time.
     return @[identifier, sort ?: NSNull.null, window ?: NSNull.null, source,
              ApolloActiveAccountUsername() ?: @"", ApolloActiveAccountClient() ?: NSNull.null,
-             @(ApolloGalleryGridSavedTileSizeIndex(NSUserDefaults.standardUserDefaults))];
+             @(ApolloGalleryGridSavedTileSizeIndex(NSUserDefaults.standardUserDefaults)), filters];
 }
 
 + (void)prepareGalleryForSubreddit:(NSString *)subreddit
@@ -857,12 +861,15 @@ static NSArray *ApolloGalleryPreparationKey(NSString *identifier, UIViewControll
           inheritedTopWindowValue:(NSNumber *)topWindowValue {
     if (!NSThread.isMainThread || !sourceViewController.navigationController) return;
     ApolloGalleryPrepareSource(sourceViewController);
-    NSArray *key = ApolloGalleryPreparationKey(subreddit, sourceViewController, sortValue, topWindowValue);
+    ApolloGalleryFilters *filters = [ApolloGalleryFilters filtersForSourceViewController:sourceViewController];
+    NSArray *key = ApolloGalleryPreparationKey(subreddit, sourceViewController, sortValue, topWindowValue, filters);
     if (!key) return;
     ApolloGalleryViewController *gallery = objc_getAssociatedObject(sourceViewController, &kApolloGalleryPreparedController);
     if (![gallery.preparationKey isEqual:key]) {
         gallery = ApolloGalleryControllerForIdentifier(subreddit, sortValue, topWindowValue);
-        if (!gallery || !ApolloGallerySeedFeedFromSource(gallery.feed, sourceViewController)) return;
+        if (!gallery) return;
+        gallery.feed.filters = filters;
+        if (!ApolloGallerySeedFeedFromSource(gallery.feed, sourceViewController)) return;
         gallery.preparationKey = key;
         gallery.preparationWarmRequests = [NSMutableArray array];
         objc_setAssociatedObject(sourceViewController, &kApolloGalleryPreparedController, gallery, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -916,6 +923,11 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
     // Apollo's themes paint their own backgrounds; borrow the colour from the
     // screen we came from so the gallery doesn't flash system white/black.
     gallery.gridBackgroundColor = sourceViewController.view.backgroundColor ?: navigationController.view.backgroundColor;
+    // Before the seed: posts the source screen filters out never become tiles.
+    if (!gallery.feed.filters) {
+        gallery.feed.filters = [ApolloGalleryFilters filtersForSourceViewController:sourceViewController];
+    }
+    ApolloLog(@"[Gallery] %@ filters: %@", gallery.sourceDescription, gallery.feed.filters.logDescription);
     gallery.sourceSnapshotSeeded = ApolloGallerySeedFeedFromSource(gallery.feed, sourceViewController);
     [navigationController pushViewController:gallery animated:YES];
     return YES;
@@ -933,14 +945,18 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
                 inheritedSortValue:(NSNumber *)sortValue
            inheritedTopWindowValue:(NSNumber *)topWindowValue {
     if (subreddit.length == 0 || !sourceViewController) return NO;
-    NSArray *key = ApolloGalleryPreparationKey(subreddit, sourceViewController, sortValue, topWindowValue);
+    ApolloGalleryFilters *filters = [ApolloGalleryFilters filtersForSourceViewController:sourceViewController];
+    NSArray *key = ApolloGalleryPreparationKey(subreddit, sourceViewController, sortValue, topWindowValue, filters);
     ApolloGalleryViewController *prepared = objc_getAssociatedObject(sourceViewController, &kApolloGalleryPreparedController);
     ApolloGalleryViewController *gallery = key && [prepared.preparationKey isEqual:key] &&
         prepared.feed.lastErrorMessage.length == 0 ? prepared : nil;
     // One visit owns the preparation. A later menu opening makes a fresh feed
-    // with the then-current source, account, sort and blur flags.
+    // with the then-current source, account, sort, filters and blur flags.
     objc_setAssociatedObject(sourceViewController, &kApolloGalleryPreparedController, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!gallery) gallery = ApolloGalleryControllerForIdentifier(subreddit, sortValue, topWindowValue);
+    if (!gallery) {
+        gallery = ApolloGalleryControllerForIdentifier(subreddit, sortValue, topWindowValue);
+        gallery.feed.filters = filters;
+    }
     if (!ApolloGalleryPush(gallery, sourceViewController)) return NO;
     ApolloLog(@"[Gallery] opened for %@ (%@)", gallery.sourceDescription,
               gallery == prepared ? @"prepared viewport" : @"source snapshot");
