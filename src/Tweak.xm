@@ -2100,11 +2100,33 @@ static ASWebAuthenticationSession *sReopenedRedditWebAuthSession = nil;
 static __weak SFSafariViewController *sRelayedSafariSignInPage = nil;
 static NSString *sRelayedSafariSignInRedirectURI = nil;
 
-// Apollo's own presentationContextProvider is set before start is called and
-// returns the correct window.
+// Whether a sign-in sheet or alert can be presented from `window`: it needs a
+// root view controller to present from, and the window has to be on screen.
+static BOOL ApolloWebAuthWindowCanPresent(UIWindow *window) {
+    return window != nil && !window.hidden && window.rootViewController != nil;
+}
+
+// The window the tweak's own sign-in UI is presented from. Apollo's
+// presentationContextProvider is set before start is called and is asked first.
+// It answers with a brand-new UIWindow (hidden, no root view controller) when
+// the screen that started the sign-in is not on a window, which is what
+// ApolloStartAPIKeySignIn produces when the Setup Assistant drives the Profile
+// tab. Presenting from that window's nil root is a silent no-op: no sheet, no
+// error. So an anchor that cannot present is replaced by the key window, then
+// by any window that can.
 static UIWindow *ApolloWebAuthPresentationWindow(ASWebAuthenticationSession *session) {
-    UIWindow *window = [[session presentationContextProvider] presentationAnchorForWebAuthenticationSession:session];
-    return window ?: (ApolloKeyWindow() ?: ApolloAllWindows().firstObject);
+    UIWindow *anchor = [[session presentationContextProvider] presentationAnchorForWebAuthenticationSession:session];
+    if (ApolloWebAuthWindowCanPresent(anchor)) return anchor;
+
+    ApolloLog(@"[WebAuth] provider anchor cannot present (hidden=%d root=%@); looking for a visible window",
+              anchor ? anchor.hidden : -1, anchor.rootViewController);
+    UIWindow *key = ApolloKeyWindow();
+    if (ApolloWebAuthWindowCanPresent(key)) return key;
+    for (UIWindow *candidate in ApolloAllWindows()) {
+        if (ApolloWebAuthWindowCanPresent(candidate)) return candidate;
+    }
+    ApolloLog(@"[WebAuth] no window can present the sign-in UI");
+    return nil;
 }
 
 // The redirect URI the WKWebView sheet intercepts. Prefer the full redirect_uri
