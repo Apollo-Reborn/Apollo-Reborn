@@ -79,6 +79,7 @@
 static Class ApolloClassPostsViewController;
 static char kDuoFeedLinkReturnDetail, kDuoFeedLinkPage;
 static NSObject *sDuoSplitResizingTabs;
+static NSInteger sDuoLandscapeLayout __attribute__((unused)); // 0 = Feed & Comments, 1 = Post & Comments
 static CGSize sDuoSplitTargetSize;
 static NSIndexPath *(*sApolloDuoListWillSelectOriginal)(id, SEL, UITableView *, NSIndexPath *);
 static NSUInteger syncs, detailWrites, checks, failures;
@@ -237,6 +238,9 @@ int main(void) { @autoreleasepool {
     TestGuards();
     TestGallery();
     TestDrawer();
+    sDuoLandscapeLayout = 1;
+    Check(!ApolloDuoPostsUsesSplit(State(NO)), @"Post & Comments never pairs a thread beside the feed");
+    sDuoLandscapeLayout = 0;
     printf("Duo feed history: %lu checks, %lu failures\n", (unsigned long)checks, (unsigned long)failures);
     return failures ? 1 : 0;
 } }

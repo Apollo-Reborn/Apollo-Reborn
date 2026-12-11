@@ -5,6 +5,8 @@
 #import "ApolloMediaHinge.h"
 #import "ApolloDuoRail.h"
 #import "ApolloDuoSplitView.h"
+#import "ApolloDuoPostContent.h"
+#import "ApolloDevvitPosts.h"
 #import "ApolloTextureDecls.h"
 #import "ApolloState.h"
 #import "ApolloCommon.h"
@@ -403,6 +405,34 @@ static id ApolloDuoMediaLimitSpec(id element, NSArray *mediaNodes, NSArray *text
     return element;
 }
 
+// A layout element that is `node` itself, or wraps nothing else (an inset or
+// wrapper around it).
+static BOOL ApolloDuoSpecHoldsOnly(id element, id node) {
+    if (element == node) return YES;
+    if (!ApolloDuoMediaIsSpec(element)) return NO;
+    NSArray *children = [(ASLayoutSpec *)element children];
+    return children.count == 1 && ApolloDuoSpecHoldsOnly(children.firstObject, node);
+}
+
+// `spec` with `node` (and any wrapper holding only it) taken out of its stack.
+// Texture's automatic subnode management then removes the node until a later
+// layout includes it again.
+static id ApolloDuoSpecLeavingOut(id spec, id node) {
+    if (!ApolloDuoMediaIsSpec(spec)) return spec;
+    NSArray *children = [(ASLayoutSpec *)spec children];
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:children.count];
+    BOOL dropped = NO;
+    for (id child in children) {
+        if (ApolloDuoSpecHoldsOnly(child, node)) {
+            dropped = YES;
+            continue;
+        }
+        [kept addObject:ApolloDuoSpecLeavingOut(child, node)];
+    }
+    if (dropped) [(ASLayoutSpec *)spec setChildren:kept];
+    return spec;
+}
+
 static ASLayoutSpec *ApolloDuoFeedColumn(id child, CGFloat width) {
     // Size a transient wrapper rather than persisting dimensions on a native
     // node. Closing/folding or opening comments can then restore native layout.
@@ -558,7 +588,45 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
 - (id)layoutSpecThatFits:(struct ApolloTextureSizeRange)range {
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
-    return ApolloDuoFeedLayoutSpec(%orig(range), availableWidth, geometry);
+    id spec = %orig(range);
+    // Post & Comments shows a link post's page, a text post's text, a poll, the
+    // card of the post a crosspost or a link to Reddit shares, or an
+    // interactive post's widget beside its comments. The header keeps its
+    // title, details and actions but leaves the rest out and hands it to the
+    // column, which shows what it needs (a page needs no link card, and the
+    // live widget stands in for the text when it shows). A poll goes over on
+    // its own, like the widget, so it fits beside the comments; the post's
+    // text stays here.
+    if (ApolloDuoPostSplitDropsLinkCard(self)) {
+        NSMutableArray *pieces = [NSMutableArray arrayWithCapacity:4];
+        id widget = ApolloDevvitCommentsHeaderWidgetHost(self);
+        id poll = widget ? nil : ApolloDuoMediaObjectIvar(self, "pollNode");
+        if (widget) {
+            [pieces addObject:widget];
+            id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
+            if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
+        } else if (poll) {
+            [pieces addObject:poll];
+        } else {
+            static const char *const kPieces[] = {"bodyNode", "crosspostNode", "linkButtonNode"};
+            for (size_t i = 0; i < sizeof(kPieces) / sizeof(kPieces[0]); i++) {
+                id piece = ApolloDuoMediaObjectIvar(self, kPieces[i]);
+                if (piece) [pieces addObject:piece];
+            }
+        }
+        for (id piece in pieces) spec = ApolloDuoSpecLeavingOut(spec, piece);
+        ApolloDuoPostContentOfferBody(self, ApolloDuoMediaObjectIvar(self, "link"), pieces);
+    }
+    return ApolloDuoFeedLayoutSpec(spec, availableWidth, geometry);
+}
+%end
+
+// A poll option Apollo rebuilt in the Post & Comments column draws as soon as it
+// has laid out (ApolloDuoPostContentDrawNewNode).
+%hook _TtC6Apollo14PollOptionNode
+- (void)layoutDidFinish {
+    %orig;
+    ApolloDuoPostContentDrawNewNode(self);
 }
 %end
 

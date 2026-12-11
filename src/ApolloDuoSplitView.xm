@@ -5,6 +5,8 @@
 #import "ApolloDuoSplitView.h"
 #import "ApolloDuoSplitDivider.h"
 #import "ApolloDuoFeedRail.h"
+#import "ApolloDuoPostContent.h"
+#import "ApolloFeedGalleryCarousel.h"
 #import "ApolloDuoDividerGeometry.h"
 #import "ApolloDuoNavigationGestures.h"
 #import "ApolloFrameRate.h"
@@ -55,6 +57,52 @@ static void ApolloDuoFeedRailRefreshSoon(ApolloDuoSplitHost *host);
 static BOOL ApolloDuoListShowsModerator(UINavigationController *list);
 // ApolloSubredditHeaders.xm: an open multireddit feed's "/user/<owner>/m/<name>".
 extern NSString *ApolloMultiredditPathFromViewController(UIViewController *viewController);
+static BOOL ApolloDuoPostContentCandidate(UIViewController *page);
+static BOOL ApolloDuoPostContentInstall(ApolloDuoSplitHost *host, UIViewController *page);
+static void ApolloDuoPostContentUninstall(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentPark(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentDropKept(NSArray<UIViewController *> *pages, UIViewController *except);
+static void ApolloDuoPostContentDropAllKept(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewController *page);
+static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, BOOL linkCard);
+static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width);
+static CGFloat ApolloDuoPostContentWidth(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentToggle(ApolloDuoSplitHost *host);
+static void ApolloDuoUpdatePostContentDivider(ApolloDuoSplitHost *host);
+@class ApolloDuoPostsGeometry;
+@interface ApolloDuoFeedAnchor : NSObject
+@property(nonatomic, strong) NSIndexPath *path;
+@property(nonatomic) CGFloat fraction;
+@property(nonatomic) CGFloat screenY;
+@property(nonatomic) BOOL atTop;
+@end
+static NSArray<ApolloDuoPostsGeometry *> *ApolloDuoPostsCaptureGeometry(UIView *feed, UIView *surface);
+static void ApolloDuoPostsAnimateGeometry(NSArray<ApolloDuoPostsGeometry *> *geometry,
+                                         UIView *feed, UIView *surface, NSTimeInterval duration);
+static void ApolloDuoHoldTextLayout(NSArray<UIView *> *roots);
+static ApolloDuoFeedAnchor *ApolloDuoCaptureFeedAnchor(UITableView *table);
+static void ApolloDuoRestoreFeedAnchor(UITableView *table, ApolloDuoFeedAnchor *anchor);
+// A column move's animations run on their own clock (Back button, opened post)
+// or, `scrubbed`, wait from `begin` in paused time for a finger to drive them.
+typedef struct {
+    NSTimeInterval duration;
+    BOOL scrubbed;
+    CFTimeInterval begin;
+} ApolloDuoGeometryTiming;
+@class ApolloDuoTextFade;
+static NSArray<ApolloDuoPostsGeometry *> *ApolloDuoPostsCaptureGeometryWithLayers(UIView *feed, UIView *surface,
+                                                                                  BOOL bareLayers);
+static NSMapTable<CALayer *, id> *ApolloDuoCaptureTextDrawings(NSArray<UIView *> *roots);
+static void ApolloDuoAnimateGeometry(NSArray<ApolloDuoPostsGeometry *> *geometry, UIView *feed, UIView *surface,
+                                     ApolloDuoGeometryTiming timing, BOOL convertReparentedDescendants,
+                                     BOOL fadeRecenteredBarItems, UIView *fadeHost, NSMutableArray<ApolloDuoTextFade *> *pins);
+static void ApolloDuoFadeInNewBarItems(UINavigationBar *bar, NSArray<ApolloDuoPostsGeometry *> *geometry,
+                                       ApolloDuoGeometryTiming timing);
+static NSArray<ApolloDuoTextFade *> *ApolloDuoCrossfadeTextLayout(NSArray<UIView *> *roots, NSMapTable<CALayer *, id> *drawings,
+                                                                  ApolloDuoGeometryTiming timing);
+static void ApolloDuoEndTextCrossfade(NSArray<ApolloDuoTextFade *> *fades, BOOL redraw);
+static void ApolloDuoScheduleRetarget(UIView *feed, BOOL (^stillMoving)(void));
 
 @protocol ApolloDuoLayoutControl <NSObject>
 - (void)updateFeedLayoutButton;
@@ -397,15 +445,47 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 - (void)refreshFeedRailSelection;
 // Whether the drawer's list currently leaves out the rows the rail holds.
 @property(nonatomic) BOOL listOmitsRailRows;
+// Post & Comments with Split View on: the left column showing a post's content
+// beside its comments, the comments page it belongs to, and whether that page
+// keeps the column's width.
+@property(nonatomic) BOOL postContentSplitEnabled;
+@property(nonatomic, strong) ApolloDuoPostContentViewController *postContent;
+@property(nonatomic, weak) UIViewController *postContentPage;
+@property(nonatomic) BOOL postContentReserved;
+// During a push or Back between two posts that both have a column, the column
+// of the post being left, moving with its page until the transition settles
+// (its own edge swipe may be the one driving a Back).
+@property(nonatomic, strong) ApolloDuoPostContentViewController *leavingPostContent;
+@property(nonatomic, weak) UIViewController *leavingPostContentPage;
+
+// The Split View toggle is moving the columns; layout leaves them alone.
+@property(nonatomic) BOOL postContentAnimating;
+// Which meaning the Split button was last drawn for (nil before the first).
+@property(nonatomic, strong) NSNumber *splitButtonPostContent;
+// The divider between a post's left column and its comments, and the width
+// it shows while held.
+@property(nonatomic, strong) ApolloDuoSplitDivider *postContentDivider;
+@property(nonatomic, strong) NSNumber *postContentPreviewWidth;
 // Follows a push or Back on the feed frame by frame (see ApolloDuoFeedTransitionTick).
 @property(nonatomic, strong) CADisplayLink *feedTransitionLink;
 @property(nonatomic, weak) UIViewController *feedTransitionThread;
+- (BOOL)hasLandscapeRoom;
 - (BOOL)usesFeedRail;
 - (BOOL)showsFeedRail;
 - (void)layoutFeedBackdrop:(BOOL)rail;
+- (BOOL)usesPostContent;
 - (void)toggleList;
 @end
 static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
+
+// Post & Comments (Features > iPhone Duo > Landscape Layout): the feed never
+// pairs a thread beside it. Posts open full width on the feed's own stack
+// (beside the rail while the Feed Sidebar is on), and with Split View on a
+// post's content stands beside its comments.
+static BOOL ApolloDuoPostsUsesPostAndComments(void) { return sDuoLandscapeLayout == 1; }
+static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
+    return host.postsSplitEnabled && !ApolloDuoPostsUsesPostAndComments();
+}
 
 @implementation ApolloDuoSplitHost
 - (void)viewDidLoad {
@@ -626,6 +706,8 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
 }
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    [self.postContent pausePlayback];
+    [self.postContentDivider cancel];
     [self.dividerGrip cancel];
     self.pendingFeedControlsReveal = NO;
     if (self.subredditList) {
@@ -641,6 +723,7 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
     ApolloDuoPostsStopGeometry(self.searchNavigation.viewIfLoaded);
 }
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [self.postContentDivider cancel];
     [self.dividerGrip cancel];
     ApolloDuoColumnScrubFinishNow(self);
     ApolloDuoPostsStopGeometry(self.searchNavigation.viewIfLoaded);
@@ -695,7 +778,9 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
 }
 - (void)updateSplitButton {
     UIImage *symbol = [UIImage systemImageNamed:@"rectangle.split.2x1"];
-    if (!self.postsSplitEnabled) {
+    BOOL postContent = [self usesPostContent];
+    BOOL enabled = postContent ? self.postContentSplitEnabled : self.postsSplitEnabled;
+    if (!enabled) {
         // One template image lets the glass button resolve the slash and the
         // symbol together, including appearance and accessibility changes.
         // A separate CGColor layer captures the pre-window system-blue tint.
@@ -720,10 +805,13 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
     configuration.baseForegroundColor = ApolloNavigationButtonAccentColor() ?: ApolloNavigationChromeColor();
     self.splitButton.configuration = configuration;
     self.splitBarItem.image = symbol;
-    self.splitButton.accessibilityValue = self.postsSplitEnabled ? @"On" : @"Off";
+    self.splitButton.accessibilityValue = enabled ? @"On" : @"Off";
+    self.splitButton.accessibilityLabel = postContent ? @"Toggle Post and Comments Split" : @"Toggle Feed and Comments Split";
 }
 - (void)toggleSplit {
-    if (self.togglePostsSplit) self.togglePostsSplit();
+    // In Post & Comments, Split View puts a post's content beside its comments.
+    if ([self usesPostContent]) ApolloDuoPostContentToggle(self);
+    else if (self.togglePostsSplit) self.togglePostsSplit();
 }
 - (void)updateFeedLayoutButton {
     ApolloDuoRegisterLayoutControl(self);
@@ -933,17 +1021,26 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (width <= 0) width = MIN(360, self.view.bounds.size.width - 84 - [self listLeading]);
     return MAX(0, width) + [self listLeading];
 }
-// Landscape, where the feed has room for the rail, while the Feed Sidebar
-// setting is on. Unfolded portrait and a short pane keep the List button.
-- (BOOL)usesFeedRail {
-    if (!sDuoFeedSidebarEnabled || !self.subredditList || ApolloDuoSplitIsShortPane()) return NO;
+// Landscape, with room beside the feed. Unfolded portrait and a short pane
+// keep one column and the List button.
+- (BOOL)hasLandscapeRoom {
+    if (!self.subredditList || ApolloDuoSplitIsShortPane()) return NO;
     CGSize size = self.view.bounds.size;
     return size.width > size.height;
 }
-// Whether the rail shows: a thread paired beside the feed takes its place,
-// and the List button comes back.
+// The rail takes that room while the Feed Sidebar setting is on.
+- (BOOL)usesFeedRail {
+    return sDuoFeedSidebarEnabled && [self hasLandscapeRoom];
+}
+// Whether the rail shows: in Feed & Comments a thread paired beside the feed
+// takes its place, and the List button comes back.
 - (BOOL)showsFeedRail {
-    return [self usesFeedRail] && !self.postsColumnsPaired;
+    return [self usesFeedRail] && (ApolloDuoPostsUsesPostAndComments() || !self.postsColumnsPaired);
+}
+// Post & Comments: the left column, a post's content beside its comments, with or
+// without the sidebar.
+- (BOOL)usesPostContent {
+    return ApolloDuoPostsUsesPostAndComments() && [self hasLandscapeRoom];
 }
 - (void)refreshFeedRailSelection {
     if (!self.feedRail) return;
@@ -1012,12 +1109,19 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     // no hidden rail or favorite icon loads. Turning it off gives back every
     // inset and drawer row it held, as folding does.
     if (!sDuoFeedSidebarEnabled) {
-        if (!self.feedRail) return;
-        ApolloDuoFeedRailRelease(self);
-        [self.feedRail removeFromSuperview];
-        self.feedRail = nil;
-        [self layoutTrailingBackdrop:NO];
-        ApolloLog(@"[DuoSplit] feed sidebar removed (turned off)");
+        if (self.feedRail) {
+            ApolloDuoFeedRailRelease(self);
+            [self.feedRail removeFromSuperview];
+            self.feedRail = nil;
+            [self layoutTrailingBackdrop:NO];
+            ApolloLog(@"[DuoSplit] feed sidebar removed (turned off)");
+        }
+        // In Post & Comments the left column stands without the rail: placed, and
+        // its page's room made, as beside it.
+        if (self.postsNavigation.transitionCoordinator) return;
+        [self layoutPostContent:[self usesPostContent]];
+        if (self.postContentAnimating) return;
+        ApolloDuoFeedRailApplyInsets(self, self.postsNavigation.topViewController, nil);
         return;
     }
     if (!self.feedRail && self.listContainer) [self installFeedRail];
@@ -1042,9 +1146,40 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     self.feedRail.subredditsSelected = self.listVisible;
     // A push or Back moves the rail with its own transition.
     if (self.feedRailTransitioning || self.postsNavigation.transitionCoordinator) return;
+    [self layoutPostContent:[self usesPostContent]];
+    // So does the Split View toggle.
+    if (self.postContentAnimating) return;
     UIViewController *top = self.postsNavigation.topViewController;
     ApolloDuoFeedRailApplyInsets(self, top, nil);
     [self setFeedRailShown:rail && ApolloDuoFeedRailReservesPage(top)];
+}
+// A post's left column, once no push, Back or toggle is moving it: gone when
+// its page left or the layout no longer has room (portrait, a fold, Split
+// View off), back when a post with content shows in landscape again.
+- (void)layoutPostContent:(BOOL)rail {
+    if (self.postContentAnimating) return;
+    UINavigationController *feed = self.postsNavigation;
+    UIViewController *top = feed.topViewController;
+    NSArray<UIViewController *> *stack = feed.viewControllers;
+    // Columns are kept off screen only while Post & Comments can show them
+    // again: out of room (portrait, a short pane), one comes back as it was.
+    BOOL keeps = ApolloDuoPostsUsesPostAndComments() && self.postContentSplitEnabled;
+    if (self.postContent && (!rail || !self.postContentSplitEnabled || ![stack containsObject:self.postContentPage])) {
+        if (!rail && keeps && [stack containsObject:self.postContentPage]) ApolloDuoPostContentPark(self);
+        else ApolloDuoPostContentUninstall(self);
+    }
+    if (!keeps) ApolloDuoPostContentDropAllKept(self);
+    if (!self.postContent && rail && self.postContentSplitEnabled && ApolloDuoPostContentCandidate(top)
+        && ApolloDuoPostContentInstall(self, top)) {
+        self.postContentReserved = YES;
+        ApolloDuoPostContentCollapseHeader(top, YES, !self.postContent.showsMedia);
+    }
+    if (!self.postContent) return;
+    ApolloDuoPostContentPlace(self, ApolloDuoPostContentWidth(self));
+    BOOL onTop = top == self.postContentPage;
+    self.postContent.view.transform = CGAffineTransformIdentity;
+    self.postContent.view.alpha = onTop ? 1 : 0;
+    self.postContent.view.userInteractionEnabled = onTop;
 }
 // The drawer's on-screen translation: -listTravel hidden, 0 shown.
 - (CGFloat)listOffset {
@@ -1353,8 +1488,16 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
         // navigation items installed so opening it never reflows the bar.
         // The rail's Subreddits button stands in for List.
         self.listButton.hidden = rail;
+        // Split stays on every page: in Post & Comments it puts a post's
+        // content beside its comments, in Feed & Comments it decides how posts open.
         self.splitButton.hidden = portrait;
+        BOOL postContent = [self usesPostContent];
+        if (!self.splitButtonPostContent || self.splitButtonPostContent.boolValue != postContent) {
+            self.splitButtonPostContent = @(postContent);
+            [self updateSplitButton];
+        }
         [self layoutFeedRail:rail];
+        ApolloDuoUpdatePostContentDivider(self);
         // UIKit lays out the real controls in the title row, above the search
         // field. They follow their content column and the bar's safe area.
         UINavigationController *navigation = self.postsNavigation;
@@ -1659,7 +1802,7 @@ CGFloat ApolloDuoSplitTransitionContentWidth(UIView *view, CGFloat trailingInset
     if (state.feed && state.split && MIN(sDuoSplitTargetSize.width, sDuoSplitTargetSize.height) >= 600) {
         if (owner.navigationController == state.primary) return MIN(360, width - 96);
         BOOL landscape = sDuoSplitTargetSize.width > sDuoSplitTargetSize.height;
-        BOOL paired = state.host.postsSplitEnabled && landscape && (state.secondary.viewControllers.count > 1 || state.feed.viewControllers.count > 1);
+        BOOL paired = ApolloDuoPostsPairsThreads(state.host) && landscape && (state.secondary.viewControllers.count > 1 || state.feed.viewControllers.count > 1);
         if (paired) width *= 0.5;
         BOOL feedColumn = paired && owner.navigationController == state.feed;
         // Feed pages sit beside the leading rail while it's on, unless a thread pairs.
@@ -1744,16 +1887,13 @@ CGRect ApolloDuoSplitContentFrame(UIViewController *controller, UIView *coordina
     // trailing rail would shift its media as it joins or leaves the feed.
     BOOL besideRail = [state.host showsFeedRail]
         && (nav == state.feed || (state.host.postsShowingDetail && !state.host.postsColumnsPaired));
-    if (besideRail) {
-        insets.right = state.host.view.safeAreaInsets.right;
-        // The navigation's leading inset follows the page on top (the rail);
-        // a page under it keeps its own reserve,
-        // also while it is off screen with no safe area of its own.
-        if (nav == state.feed && pageView)
-            insets.left = state.host.view.safeAreaInsets.left + ApolloDuoPostsLeadingReserve(state.host, page);
-    } else {
-        insets.right = 0.0;
-    }
+    insets.right = besideRail ? state.host.view.safeAreaInsets.right : 0.0;
+    // The navigation's leading inset follows the page on top (the rail, or a
+    // post's left column, which also stands without the rail); a page under
+    // it keeps its own reserve, also while it is off screen with no safe area
+    // of its own.
+    if (nav == state.feed && pageView && (besideRail || [state.host usesPostContent]))
+        insets.left = state.host.view.safeAreaInsets.left + ApolloDuoPostsLeadingReserve(state.host, page);
     CGRect content = UIEdgeInsetsInsetRect(view.bounds, insets);
     CGRect column = [coordinateView convertRect:content fromView:view];
     // A drag shifts the pane's contents by its sublayerTransform; measure at rest,
@@ -2046,7 +2186,8 @@ static void ApolloDuoDividerReleaseText(ApolloDuoSplitHost *host) {
     __weak ApolloDuoSplitHost *weakHost = host;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         ApolloDuoSplitHost *strongHost = weakHost;
-        if (!strongHost || strongHost.dividerHeldTextGeneration != generation || strongHost.dividerGrip.dragging) return;
+        if (!strongHost || strongHost.dividerHeldTextGeneration != generation || strongHost.dividerGrip.dragging
+            || strongHost.postContentDivider.dragging) return;
         NSHashTable *held = strongHost.dividerHeldText;
         strongHost.dividerHeldText = nil;
         for (id node in held)
@@ -2103,7 +2244,7 @@ static BOOL ApolloDuoPostsHasLandscapeColumns(ApolloDuoSplitState *state) {
 }
 
 static BOOL ApolloDuoPostsUsesSplit(ApolloDuoSplitState *state) {
-    return state.host.postsSplitEnabled && ApolloDuoPostsHasLandscapeColumns(state);
+    return ApolloDuoPostsPairsThreads(state.host) && ApolloDuoPostsHasLandscapeColumns(state);
 }
 
 
@@ -2129,10 +2270,17 @@ static NSUInteger ApolloDuoFeedStackKeptCount(UINavigationController *feed) {
     return kept;
 }
 
+// Split View in Post & Comments: a post's content in the left column beside its
+// comments. The pages' reserves read it too, so they follow the button at once.
+static BOOL ApolloDuoPostContentSplitOn(void) {
+    return ![NSUserDefaults.standardUserDefaults boolForKey:@"ApolloDuoPostContentSplitDisabled"];
+}
+
 // Feed pages keep the rail's width beside them whether or not they are on top,
-// so opening and closing a post never re-measures the feed. So does a post on
-// the feed's own stack, which keeps the rail beside it. Every other page uses
-// the full width.
+// so opening and closing a post never re-measures the feed. So does a post
+// that shows whole (in Post & Comments a text post with no text or pictures, or any post
+// while Split View is off; in Feed & Comments any post on the feed's own stack),
+// which keeps the rail beside it. Every other page uses the full width.
 static char kDuoFeedRailInset;
 static BOOL ApolloDuoFeedRailReservesPage(UIViewController *page) {
     if (!page) return NO;
@@ -2141,7 +2289,8 @@ static BOOL ApolloDuoFeedRailReservesPage(UIViewController *page) {
     // The empty feed's placeholder, while the pinned drawer waits for a pick.
     if (page.class == UIViewController.class || ApolloDuoIsFeedPage(page)
         || [objc_getAssociatedObject(page, &kDuoFeedLinkPage) boolValue]) return YES;
-    return ApolloClassCommentsViewController && [page isKindOfClass:ApolloClassCommentsViewController];
+    return ApolloClassCommentsViewController && [page isKindOfClass:ApolloClassCommentsViewController]
+        && (!ApolloDuoPostsUsesPostAndComments() || !ApolloDuoPostContentSplitOn() || !ApolloDuoPostContentCandidate(page));
 }
 
 // The rail's share of a controller's additionalSafeAreaInsets.left. Applied
@@ -2175,17 +2324,70 @@ static void ApolloDuoSetFeedRailTrailingInset(UIViewController *controller, CGFl
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+#pragma mark - Post & Comments: a post's content beside its comments
+
+// A column kept off screen for its post (one under another post, or one out
+// of room: folded, portrait, the cover-sized snapshot iOS takes on the way to
+// the background) lives on the post's own page, since the split makes a new
+// host each time it opens. Showing that post again shows its column as it
+// was, a page in Safari or a video where it was, instead of loading it again.
+static char kDuoKeptPostContent;
+static ApolloDuoPostContentViewController *ApolloDuoPostContentKept(UIViewController *page) {
+    return page ? objc_getAssociatedObject(page, &kDuoKeptPostContent) : nil;
+}
+static void ApolloDuoPostContentSetKept(UIViewController *page, ApolloDuoPostContentViewController *content) {
+    if (page) objc_setAssociatedObject(page, &kDuoKeptPostContent, content, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// A comments page whose post has something of its own to show on the left.
+static BOOL ApolloDuoPostContentCandidate(UIViewController *page) {
+    if (!ApolloClassCommentsViewController || ![page isKindOfClass:ApolloClassCommentsViewController]) return NO;
+    return [ApolloDuoPostContentViewController hasContentForLink:ApolloObjectIvar(page, "link")];
+}
+
+// The left column's width: what its divider holds or saved, measured like the
+// Feed & Comments divider's (UDKeyDuoPostContentShare of the display), or the
+// left page when the Duo is half open like a book.
+static CGFloat ApolloDuoPostContentWidth(ApolloDuoSplitHost *host) {
+    CGFloat width = CGRectGetWidth(host.view.bounds);
+    CGRect division = ApolloDuoActiveVerticalDivision(host.view);
+    if (!CGRectIsNull(division)) return floor(MAX(0, CGRectGetMinX(division)));
+    CGFloat inset = host.view.safeAreaInsets.right;
+    double share = [NSUserDefaults.standardUserDefaults doubleForKey:UDKeyDuoPostContentShare];
+    if (!(share > 0 && share < 1) || !isfinite(share)) share = 0.5;
+    CGFloat requested = host.postContentPreviewWidth ? host.postContentPreviewWidth.doubleValue : share * width;
+    return floor(ApolloDuoDividerClamp(requested, width, inset));
+}
+
+// Sized through bounds and center: pushes and Back slide the column with a
+// transform, which a frame write would distort.
+static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width) {
+    UIView *view = host.postContent.viewIfLoaded;
+    if (!view) return;
+    CGFloat height = CGRectGetHeight((view.superview ?: host.view).bounds);
+    view.bounds = CGRectMake(0, 0, width, height);
+    view.center = CGPointMake(width / 2, height / 2);
+}
+
 // What a page keeps clear on its leading edge: the feed rail beside feed
-// pages, nothing elsewhere.
+// pages, the left column beside the post it shows, nothing elsewhere.
 static CGFloat ApolloDuoPostsLeadingReserve(ApolloDuoSplitHost *host, UIViewController *page) {
-    if (!page || ![host showsFeedRail]) return 0;
-    return ApolloDuoFeedRailReservesPage(page) ? ApolloDuoFeedRail.reservedWidth : 0;
+    if (!page) return 0;
+    if (ApolloDuoFeedRailReservesPage(page)) return [host showsFeedRail] ? ApolloDuoFeedRail.reservedWidth : 0;
+    if (![host usesPostContent]) return 0;
+    if ((page == host.postContentPage && host.postContent && host.postContentReserved)
+        || (page == host.leavingPostContentPage && host.leavingPostContent)) {
+        // Half open like a book, the comments start past the hinge.
+        CGRect division = ApolloDuoActiveVerticalDivision(host.view);
+        return CGRectIsNull(division) ? ApolloDuoPostContentWidth(host) : ceil(CGRectGetMaxX(division));
+    }
+    return 0;
 }
 
 // The feed navigation controller takes the reserve of the page on top (or
-// arriving), so its bar's title and search field clear the rail. Each page's
-// own inset makes up the difference, so no page changes width when another
-// comes or goes, including one a Back is taking off.
+// arriving), so its bar's title and search field clear the rail or the left
+// column. Each page's own inset makes up the difference, so no page changes
+// width when another comes or goes, including one a Back is taking off.
 static void ApolloDuoFeedRailApplyInsets(ApolloDuoSplitHost *host, UIViewController *top, UIViewController *leaving) {
     UINavigationController *feed = host.postsNavigation;
     if (!feed) return;
@@ -2199,7 +2401,7 @@ static void ApolloDuoFeedRailApplyInsets(ApolloDuoSplitHost *host, UIViewControl
         ApolloDuoSetFeedRailInset(page, ApolloDuoPostsLeadingReserve(host, page) - navigation);
         ApolloDuoSetFeedRailTrailingInset(page, -gap);
     }
-    // Feed & Thread's Split View toggle shows a thread's own stack full width
+    // In Feed & Comments the Split View toggle shows a thread's own stack full width
     // beside the rail while the columns move. It takes the same room, so the
     // thread neither slides under the rail nor jumps when it joins the feed.
     UINavigationController *thread = ApolloDuoSplitStateForNavigation(feed, NO).secondary;
@@ -2213,6 +2415,477 @@ static void ApolloDuoFeedRailApplyInsets(ApolloDuoSplitHost *host, UIViewControl
         ApolloDuoSetFeedRailTrailingInset(page, -threadGap);
     }
 }
+
+// A comments table whose media row the left column shows instead, and a cell
+// hidden for being that row.
+static char kDuoPostSplitTable, kDuoPostSplitHiddenCell;
+
+BOOL ApolloDuoPostSplitHidesRow(UITableView *table, NSIndexPath *path) {
+    if (!path || ![objc_getAssociatedObject(table, &kDuoPostSplitTable) boolValue]) return NO;
+    SEL nodeSelector = NSSelectorFromString(@"nodeForRowAtIndexPath:");
+    if (!ApolloClassRichMediaHeaderCellNode || ![table respondsToSelector:nodeSelector]) return NO;
+    id node = ((id (*)(id, SEL, id))objc_msgSend)(table, nodeSelector, path);
+    return [node isKindOfClass:ApolloClassRichMediaHeaderCellNode];
+}
+
+// The folded media row's video sits out while the left column plays the post.
+// Apollo shares one AVPlayer between a v.redd.it video's feed card and this
+// header (on the node's player layer); it went on decoding unseen behind the
+// column. Folding pauses it and turns the node's autoplay off; the header then
+// takes no visibility events or unpause-all resumes (ApolloVideoUnmute asks
+// ApolloDuoPostSplitSilencesHeader), so nothing plays, unmutes or moves it into
+// Picture in Picture. Unfolding (Split View off) or Back, which takes the post
+// away, resumes it if it was playing, so the feed card plays on as before.
+static char kDuoPostSplitHeldVideo;
+
+static AVPlayer *ApolloDuoPostSplitHeaderPlayer(id richMediaNode) {
+    id video = ApolloObjectIvar(richMediaNode, "videoNode");
+    id layer = [video respondsToSelector:@selector(playerLayer)] ? ((id (*)(id, SEL))objc_msgSend)(video, @selector(playerLayer)) : nil;
+    AVPlayer *player = [layer isKindOfClass:AVPlayerLayer.class] ? ((AVPlayerLayer *)layer).player : nil;
+    if (!player && [video respondsToSelector:@selector(player)]) player = ((id (*)(id, SEL))objc_msgSend)(video, @selector(player));
+    return [player isKindOfClass:AVPlayer.class] ? player : nil;
+}
+
+static void ApolloDuoPostSplitHoldHeader(id headerNode, BOOL hold) {
+    if (!ApolloClassRichMediaHeaderCellNode || ![headerNode isKindOfClass:ApolloClassRichMediaHeaderCellNode]) return;
+    NSMutableDictionary *held = objc_getAssociatedObject(headerNode, &kDuoPostSplitHeldVideo);
+    if (!hold && !held) return;
+    id media = ApolloObjectIvar(headerNode, "richMediaNode");
+    id video = ApolloObjectIvar(media, "videoNode");
+    AVPlayer *player = ApolloDuoPostSplitHeaderPlayer(media);
+    BOOL autoplayKnown = [video respondsToSelector:@selector(shouldAutoplay)] && [video respondsToSelector:@selector(setShouldAutoplay:)];
+    if (hold) {
+        if (!held) {
+            held = [NSMutableDictionary dictionaryWithDictionary:@{
+                @"autoplay": @(autoplayKnown && ((BOOL (*)(id, SEL))objc_msgSend)(video, @selector(shouldAutoplay))),
+                @"playing": @(player.rate > 0)}];
+            objc_setAssociatedObject(headerNode, &kDuoPostSplitHeldVideo, held, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (media) objc_setAssociatedObject(media, &kDuoPostSplitHeldVideo, held, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (autoplayKnown) ((void (*)(id, SEL, BOOL))objc_msgSend)(video, @selector(setShouldAutoplay:), NO);
+            ApolloLog(@"[DuoPostContent] holding the folded row's video (was playing: %d)", [held[@"playing"] boolValue]);
+        }
+        if (player.rate > 0) {
+            held[@"playing"] = @YES;
+            [player pause];
+        }
+        return;
+    }
+    objc_setAssociatedObject(headerNode, &kDuoPostSplitHeldVideo, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (media) objc_setAssociatedObject(media, &kDuoPostSplitHeldVideo, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (autoplayKnown) ((void (*)(id, SEL, BOOL))objc_msgSend)(video, @selector(setShouldAutoplay:), [held[@"autoplay"] boolValue]);
+    if ([held[@"playing"] boolValue] && player.rate == 0) [player play];
+    ApolloLog(@"[DuoPostContent] released the media row's video (resumed: %d)", [held[@"playing"] boolValue]);
+}
+
+BOOL ApolloDuoPostSplitSilencesHeader(id node) {
+    NSMutableDictionary *held = node ? objc_getAssociatedObject(node, &kDuoPostSplitHeldVideo) : nil;
+    if (!held) return NO;
+    BOOL header = ApolloClassRichMediaHeaderCellNode && [node isKindOfClass:ApolloClassRichMediaHeaderCellNode];
+    AVPlayer *player = ApolloDuoPostSplitHeaderPlayer(header ? ApolloObjectIvar(node, "richMediaNode") : node);
+    // Whatever started the shared player since (the feed card's handoff, a
+    // resume) is undone; Back or Split View off resumes it.
+    if (player.rate > 0) {
+        held[@"playing"] = @YES;
+        [player pause];
+    }
+    return YES;
+}
+
+// The post's first rows: its media row and its header (title, link card,
+// info, actions) come first in a comments table.
+static NSArray *ApolloDuoPostHeaderNodes(UITableView *table) {
+    SEL nodeSelector = NSSelectorFromString(@"nodeForRowAtIndexPath:");
+    if (![table respondsToSelector:nodeSelector]) return @[];
+    NSMutableArray *nodes = [NSMutableArray array];
+    for (NSInteger section = 0; section < MIN(table.numberOfSections, 3); section++) {
+        for (NSInteger row = 0; row < MIN([table numberOfRowsInSection:section], 2); row++) {
+            id node = ((id (*)(id, SEL, id))objc_msgSend)(table, nodeSelector, [NSIndexPath indexPathForRow:row inSection:section]);
+            if (node) [nodes addObject:node];
+        }
+    }
+    return nodes;
+}
+
+// Whether the table's folded media row holds its video (Back clears it as the
+// post starts to leave, while the row stays folded), and the check that keeps
+// holding it: Apollo hands the feed card's playing player to the header a
+// moment after the row appears, past any callback, so every half second the
+// header's current player is paused again (and Back resumes it).
+static char kDuoPostSplitHoldsVideo, kDuoPostSplitHoldTimer;
+static void ApolloDuoPostContentHoldVideo(UIViewController *page, BOOL hold) {
+    UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
+    if (!table) return;
+    objc_setAssociatedObject(table, &kDuoPostSplitHoldsVideo, hold ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (id node in ApolloDuoPostHeaderNodes(table)) ApolloDuoPostSplitHoldHeader(node, hold);
+    NSTimer *timer = objc_getAssociatedObject(table, &kDuoPostSplitHoldTimer);
+    if (!hold) {
+        [timer invalidate];
+        objc_setAssociatedObject(table, &kDuoPostSplitHoldTimer, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (timer.isValid) return;
+    __weak UITableView *weakTable = table;
+    timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tick) {
+        UITableView *live = weakTable;
+        if (!live || ![objc_getAssociatedObject(live, &kDuoPostSplitHoldsVideo) boolValue]) {
+            [tick invalidate];
+            return;
+        }
+        for (id node in ApolloDuoPostHeaderNodes(live)) ApolloDuoPostSplitHoldHeader(node, YES);
+    }];
+    timer.tolerance = 0.2;
+    objc_setAssociatedObject(table, &kDuoPostSplitHoldTimer, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Whether a post on top of the Post & Comments feed can take its left column
+// now: it has one, isn't showing it (the column there, if any, is a covered
+// post's), and nothing is moving.
+static BOOL ApolloDuoPostContentCanJoin(ApolloDuoSplitHost *host, UIViewController *page) {
+    UINavigationController *feed = host.postsNavigation;
+    return page && feed.topViewController == page && !feed.transitionCoordinator && [host usesPostContent]
+        && host.postContentSplitEnabled && host.postContentPage != page && !host.postContentAnimating
+        && !host.feedRailTransitioning && host.viewIfLoaded.window && ApolloDuoPostContentCandidate(page);
+}
+
+// A post opened from a link (a highlight card, a link in a comment) learns
+// what it is only as its comments load, after the page arrived without its
+// column and with the rail beside it. Its post rows showing up are the first
+// sign (its media row, or its title row); the column joins then, as Split
+// View on brings it in.
+static void ApolloDuoPostContentNoticeHeader(UITableView *table) {
+    UIViewController *page = nil;
+    for (UIResponder *responder = table.nextResponder; responder; responder = responder.nextResponder) {
+        if ([responder isKindOfClass:UIViewController.class]) { page = (id)responder; break; }
+    }
+    if (!ApolloClassCommentsViewController || ![page isKindOfClass:ApolloClassCommentsViewController]) return;
+    ApolloDuoSplitHost *host = ApolloDuoSplitStateForNavigation(page.navigationController, NO).host;
+    if (!host || !ApolloDuoPostContentCanJoin(host, page)) return;
+    __weak ApolloDuoSplitHost *weakHost = host;
+    __weak UIViewController *weakPage = page;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApolloDuoSplitHost *live = weakHost;
+        UIViewController *post = weakPage;
+        if (!live || !ApolloDuoPostContentCanJoin(live, post)) return;
+        ApolloDuoPostContentArrive(live, post);
+    });
+}
+
+// The column joining a post already on screen. Everything goes straight to its
+// final place under a picture of the screen as it was, which then fades away:
+// sliding columns over a post that is still laying itself out at a new width
+// stretched its text on the way.
+static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewController *page) {
+    UIView *surface = host.view;
+    BOOL animated = surface.window && !UIAccessibilityIsReduceMotionEnabled();
+    UIView *before = animated ? [surface snapshotViewAfterScreenUpdates:NO] : nil;
+    if (before) {
+        before.frame = surface.bounds;
+        before.userInteractionEnabled = NO;
+        [surface addSubview:before];
+    }
+    if (!ApolloDuoPostContentInstall(host, page)) {
+        [before removeFromSuperview];
+        return;
+    }
+    host.postContentReserved = YES;
+    ApolloDuoPostContentCollapseHeader(page, YES, !host.postContent.showsMedia);
+    ApolloDuoFeedRailApplyInsets(host, page, nil);
+    [host setFeedRailShown:NO];
+    ApolloDuoPostContentPlace(host, ApolloDuoPostContentWidth(host));
+    host.postContent.view.transform = CGAffineTransformIdentity;
+    host.postContent.view.alpha = 1;
+    host.postContent.view.userInteractionEnabled = YES;
+    [surface layoutIfNeeded];
+    ApolloDuoRailPrepareTableForTransition(ApolloDuoSplitFindTable(page.view));
+    [surface setNeedsLayout];
+    ApolloLog(@"[DuoPostContent] the post's column joined once its post loaded");
+    if (!before) return;
+    ApolloFullFrameRateBegin();
+    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        before.alpha = 0;
+    } completion:^(__unused BOOL finished) {
+        [before removeFromSuperview];
+        ApolloFullFrameRateEnd(0.1);
+    }];
+}
+
+// A zero-height row still draws its node past its bounds; hide the cell too.
+void ApolloDuoPostSplitDisplayCell(UITableView *table, UITableViewCell *cell, NSIndexPath *path) {
+    BOOL hide = ApolloDuoPostSplitHidesRow(table, path);
+    id node = [cell respondsToSelector:@selector(node)] ? ((id (*)(id, SEL))objc_msgSend)(cell, @selector(node)) : nil;
+    if ((ApolloClassCommentsHeaderCellNode && [node isKindOfClass:ApolloClassCommentsHeaderCellNode])
+        || (ApolloClassRichMediaHeaderCellNode && [node isKindOfClass:ApolloClassRichMediaHeaderCellNode]))
+        ApolloDuoPostContentNoticeHeader(table);
+    ApolloDuoPostSplitHoldHeader(node, hide && [objc_getAssociatedObject(table, &kDuoPostSplitHoldsVideo) boolValue]);
+    if (hide == [objc_getAssociatedObject(cell, &kDuoPostSplitHiddenCell) boolValue]) return;
+    cell.hidden = hide;
+    objc_setAssociatedObject(cell, &kDuoPostSplitHiddenCell, hide ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// A link post's header leaves out its link card, and a text post's its text,
+// while the left column shows them (ApolloMediaHinge reads this while laying
+// the header out, off the main thread, through the cell's owning table node).
+static char kDuoPostSplitDropsLinkCard;
+BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
+    static SEL owningNode;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ owningNode = sel_registerName("owningNode"); });
+    id tableNode = [headerCellNode respondsToSelector:owningNode] ? ((id (*)(id, SEL))objc_msgSend)(headerCellNode, owningNode) : nil;
+    return tableNode && [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue];
+}
+
+// A link or text post's header leaves its link card or text out beside the
+// column. Set this before the column's width changes: that re-measures every
+// row, the header included, and a separate relayout here would measure it at
+// the old width after that, and win.
+static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop) {
+    UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
+    id tableNode = [table respondsToSelector:@selector(tableNode)] ? ((id (*)(id, SEL))objc_msgSend)(table, @selector(tableNode)) : nil;
+    // The column lets go of the text or widget first, so the header's next
+    // layout takes it back.
+    if (!drop) ApolloDuoPostContentReleaseBody(ApolloObjectIvar(page, "link"));
+    if (!tableNode || [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue] == drop) return;
+    objc_setAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard, drop ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloLog(@"[DuoPostContent] link card or text %@", drop ? @"left out beside the column" : @"back in the post");
+}
+
+// Folds the post's media row away while the left column shows it, and brings
+// it back for the full post. Texture's own begin/endUpdates only apply node
+// changes; UIKit's re-ask every row height without touching a node. Animated,
+// the row opens at the top of the post with its picture clipped to it, or
+// folds at once while a picture of it rises away under the bar. `done` runs
+// once it settles.
+static void ApolloDuoPostContentFoldMedia(UIViewController *page, BOOL fold, BOOL animated, dispatch_block_t done) {
+    UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
+    if (!table) {
+        if (done) done();
+        return;
+    }
+    BOOL folded = [objc_getAssociatedObject(table, &kDuoPostSplitTable) boolValue];
+    // Shrinking the row in place uncovered comments already at their new
+    // places. Instead it folds at once and a picture of it rises under the bar
+    // with the comments beneath it, so everything moves together. Scrolling the
+    // table there would collapse its Find bar.
+    if (fold && animated && !folded && table.superview) {
+        UITableViewCell *mediaCell = nil;
+        for (UITableViewCell *cell in table.visibleCells) {
+            id node = [cell respondsToSelector:@selector(node)] ? ((id (*)(id, SEL))objc_msgSend)(cell, @selector(node)) : nil;
+            if (ApolloClassRichMediaHeaderCellNode && [node isKindOfClass:ApolloClassRichMediaHeaderCellNode]) {
+                mediaCell = cell;
+                break;
+            }
+        }
+        CGFloat travel = mediaCell ? CGRectGetMaxY(mediaCell.frame) - (table.contentOffset.y + table.adjustedContentInset.top) : 0;
+        UIView *picture = travel > 1 ? [mediaCell snapshotViewAfterScreenUpdates:NO] : nil;
+        if (picture) {
+            UIView *surface = table.superview;
+            picture.frame = [table convertRect:mediaCell.frame toView:surface];
+            picture.userInteractionEnabled = NO;
+            [surface insertSubview:picture aboveSubview:table];
+            [UIView performWithoutAnimation:^{
+                ApolloDuoPostContentFoldMedia(page, YES, NO, nil);
+                [table layoutIfNeeded];
+            }];
+            table.transform = CGAffineTransformMakeTranslation(0, travel);
+            [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+                table.transform = CGAffineTransformIdentity;
+                picture.transform = CGAffineTransformMakeTranslation(0, -travel);
+            } completion:^(__unused BOOL finished) {
+                table.transform = CGAffineTransformIdentity;
+                [picture removeFromSuperview];
+                if (done) done();
+            }];
+            ApolloLog(@"[DuoPostContent] media row folded, rising away");
+            return;
+        }
+    }
+    // Rows off screen get no display callback; hold or release them here.
+    ApolloDuoPostContentHoldVideo(page, fold);
+    if (folded == fold) {
+        if (done) done();
+        return;
+    }
+    objc_setAssociatedObject(table, &kDuoPostSplitTable, fold ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSMutableArray<UITableViewCell *> *opening = [NSMutableArray array];
+    for (UITableViewCell *cell in table.visibleCells) {
+        NSIndexPath *path = [table indexPathForCell:cell];
+        if (path) ApolloDuoPostSplitDisplayCell(table, cell, path);
+        id node = [cell respondsToSelector:@selector(node)] ? ((id (*)(id, SEL))objc_msgSend)(cell, @selector(node)) : nil;
+        if (!animated || fold || !ApolloClassRichMediaHeaderCellNode || ![node isKindOfClass:ApolloClassRichMediaHeaderCellNode]) continue;
+        cell.clipsToBounds = YES;
+        cell.alpha = 0;
+        [opening addObject:cell];
+    }
+    IMP begin = class_getMethodImplementation(UITableView.class, @selector(beginUpdates));
+    IMP end = class_getMethodImplementation(UITableView.class, @selector(endUpdates));
+    void (^update)(void) = ^{
+        ((void (*)(id, SEL))begin)(table, @selector(beginUpdates));
+        ((void (*)(id, SEL))end)(table, @selector(endUpdates));
+        for (UITableViewCell *cell in opening) cell.alpha = 1;
+    };
+    if (opening.count) {
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:update
+                         completion:^(__unused BOOL finished) {
+            for (UITableViewCell *cell in opening) {
+                cell.clipsToBounds = NO;
+                cell.alpha = 1;
+            }
+            if (done) done();
+        }];
+    } else {
+        [UIView performWithoutAnimation:update];
+        if (done) done();
+    }
+    ApolloLog(@"[DuoPostContent] media row %@", fold ? @"folded beside the content" : @"back in the post");
+}
+
+static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, BOOL linkCard) {
+    ApolloDuoPostContentDropLinkCard(page, collapse && linkCard);
+    ApolloDuoPostContentFoldMedia(page, collapse, NO, nil);
+}
+
+// Builds the left column for `page`, replacing any other post's. NO when the
+// post has nothing to show there.
+// The feed card a post opened from, on the feed page beneath it: its media.
+static id ApolloDuoFeedCardMedia(ApolloDuoSplitHost *host, UIViewController *page) {
+    id link = ApolloObjectIvar(page, "link");
+    NSArray<UIViewController *> *stack = host.postsNavigation.viewControllers;
+    NSUInteger index = [stack indexOfObjectIdenticalTo:page];
+    UIViewController *feedPage = index != NSNotFound && index > 0 ? stack[index - 1] : nil;
+    if (!link || !ApolloClassPostsViewController || ![feedPage isKindOfClass:ApolloClassPostsViewController]) return nil;
+    if (!ApolloClassLargePostCellNode) return nil;
+    for (UITableViewCell *cell in ApolloDuoSplitFindTable(feedPage.viewIfLoaded).visibleCells) {
+        id node = [cell respondsToSelector:@selector(node)] ? ((id (*)(id, SEL))objc_msgSend)(cell, @selector(node)) : nil;
+        if (![node isKindOfClass:ApolloClassLargePostCellNode] || ApolloObjectIvar(node, "link") != link) continue;
+        return ApolloObjectIvar(node, "richMediaNode") ?: ApolloObjectIvar(ApolloObjectIvar(node, "crosspostNode"), "richMediaNode");
+    }
+    return nil;
+}
+
+// A new column picks up from the card the post opened from, instead of
+// loading again: the album page it was on, the pictures it shows, and its
+// video where it was.
+static void ApolloDuoPostContentTakeFeedCard(ApolloDuoSplitHost *host, UIViewController *page,
+                                             ApolloDuoPostContentViewController *content) {
+    id media = content.showsMedia ? ApolloDuoFeedCardMedia(host, page) : nil;
+    if (!media) return;
+    NSInteger albumIndex = 0;
+    NSDictionary<NSNumber *, UIImage *> *pictures =
+        ApolloFeedGalleryCarouselPictures(ApolloObjectIvar(media, "albumThumbnailsNode"), &albumIndex);
+    if (pictures) {
+        content.startIndex = albumIndex;
+        content.feedImages = pictures;
+    } else {
+        id thumbnail = ApolloObjectIvar(media, "thumbnailNode");
+        id image = [thumbnail respondsToSelector:@selector(image)] ? ((id (*)(id, SEL))objc_msgSend)(thumbnail, @selector(image)) : nil;
+        if ([image isKindOfClass:UIImage.class]) content.feedImages = @{@0: image};
+    }
+    [content continueFromPlayer:ApolloDuoPostSplitHeaderPlayer(media)];
+    ApolloLog(@"[DuoPostContent] picked up the feed card: page %ld, %lu picture(s)",
+              (long)content.startIndex, (unsigned long)content.feedImages.count);
+}
+
+static BOOL ApolloDuoPostContentInstall(ApolloDuoSplitHost *host, UIViewController *page) {
+    if (host.postContent && host.postContentPage == page) return YES;
+    // The column there gives way, kept for its post if that stays on the
+    // stack beneath this one.
+    UIViewController *previous = host.postContentPage;
+    if (host.postContent && previous && [host.postsNavigation.viewControllers containsObject:previous])
+        ApolloDuoPostContentPark(host);
+    else ApolloDuoPostContentUninstall(host);
+    ApolloDuoPostContentViewController *content = ApolloDuoPostContentKept(page);
+    if (content) {
+        ApolloDuoPostContentSetKept(page, nil);
+        ApolloLog(@"[DuoPostContent] brought back the column kept for this post");
+    } else {
+        content = [ApolloDuoPostContentViewController contentForLink:ApolloObjectIvar(page, "link")];
+        ApolloDuoPostContentTakeFeedCard(host, page, content);
+    }
+    if (!content) return NO;
+    host.postContent = content;
+    host.postContentPage = page;
+    [host addChildViewController:content];
+    // Above the columns, under the drawer and the feed rail.
+    [host.view insertSubview:content.view aboveSubview:host.split.view];
+    // The column covers the feed's leading edge, so its edge pan runs
+    // Apollo's interactive Back on the feed, as the rail's swipe does.
+    __weak UINavigationController *weakFeed = host.postsNavigation;
+    content.edgeBack = ^(UIPanGestureRecognizer *pan) {
+        UINavigationController *feed = weakFeed;
+        if ([feed respondsToSelector:@selector(screenEdgePanned:)])
+            ((void (*)(id, SEL, id))objc_msgSend)(feed, @selector(screenEdgePanned:), pan);
+    };
+    ApolloDuoPostContentPlace(host, ApolloDuoPostContentWidth(host));
+    [content didMoveToParentViewController:host];
+    return YES;
+}
+
+// Takes a column off screen. A Back its edge swipe is driving ends first, as
+// cancelled: removed mid-swipe, the swipe never ended and the Back never
+// settled, which kept the split from closing on a fold.
+static void ApolloDuoPostContentDetach(ApolloDuoPostContentViewController *content) {
+    if (!content) return;
+    [content cancelEdgeBack];
+    [content pausePlayback];
+    [content willMoveToParentViewController:nil];
+    [content.view removeFromSuperview];
+    [content removeFromParentViewController];
+}
+
+// Keeps `content` off screen for `page`.
+static void ApolloDuoPostContentParkContent(ApolloDuoSplitHost *host, ApolloDuoPostContentViewController *content,
+                                            UIViewController *page) {
+    if (!content) return;
+    ApolloDuoPostContentDetach(content);
+    if (!page) return;
+    ApolloDuoPostContentSetKept(page, content);
+    ApolloLog(@"[DuoPostContent] kept the column for its post off screen");
+}
+
+// The columns kept for `pages`, but the one for `except`, go with their pages
+// and players.
+static void ApolloDuoPostContentDropKept(NSArray<UIViewController *> *pages, UIViewController *except) {
+    for (UIViewController *page in pages) {
+        ApolloDuoPostContentViewController *kept = page == except ? nil : ApolloDuoPostContentKept(page);
+        if (!kept) continue;
+        ApolloDuoPostContentSetKept(page, nil);
+        ApolloDuoPostContentDetach(kept);
+        ApolloLog(@"[DuoPostContent] dropped a column kept off screen");
+    }
+}
+
+// Every column kept for the split's posts, wherever the layout has put them.
+static void ApolloDuoPostContentDropAllKept(ApolloDuoSplitHost *host) {
+    ApolloDuoPostContentDropKept(host.postsNavigation.viewControllers, nil);
+    UINavigationController *secondary = ApolloDuoSplitStateForNavigation(host.postsNavigation, NO).secondary;
+    if (secondary && secondary != host.postsNavigation) ApolloDuoPostContentDropKept(secondary.viewControllers, nil);
+}
+
+static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host) {
+    ApolloDuoPostContentViewController *leaving = host.leavingPostContent;
+    UIViewController *page = host.leavingPostContentPage;
+    host.leavingPostContent = nil;
+    host.leavingPostContentPage = nil;
+    if (!leaving) return;
+    ApolloDuoPostContentCollapseHeader(page, NO, NO);
+    ApolloDuoPostContentDetach(leaving);
+}
+
+// Removes the left column; its post shows its media row again. Parked, the
+// column is kept for its post. Callers then apply the insets, since its page
+// no longer keeps the column's width.
+static void ApolloDuoPostContentRemove(ApolloDuoSplitHost *host, BOOL park) {
+    ApolloDuoPostContentViewController *content = host.postContent;
+    UIViewController *page = host.postContentPage;
+    host.postContent = nil;
+    host.postContentPage = nil;
+    host.postContentReserved = NO;
+    ApolloDuoPostContentCollapseHeader(page, NO, NO);
+    if (park) ApolloDuoPostContentParkContent(host, content, page);
+    else ApolloDuoPostContentDetach(content);
+}
+static void ApolloDuoPostContentUninstall(ApolloDuoSplitHost *host) { ApolloDuoPostContentRemove(host, NO); }
+static void ApolloDuoPostContentPark(ApolloDuoSplitHost *host) { ApolloDuoPostContentRemove(host, YES); }
 
 // Gives back every inset the rail took, before the feed's pages leave it.
 static void ApolloDuoFeedRailRelease(ApolloDuoSplitHost *host) {
@@ -2238,7 +2911,7 @@ static void ApolloDuoFeedRailRelease(ApolloDuoSplitHost *host) {
     }
 }
 
-// Feed & Thread: a thread pairing beside the feed takes the rail and the
+// Feed & Comments: a thread pairing beside the feed takes the rail and the
 // trailing divider away, and closing it brings them back. Layout set them
 // with animations off (the columns replay their own geometry), so they move
 // from where they were over the columns' duration.
@@ -2261,9 +2934,10 @@ static void ApolloDuoFeedRailAnimateChange(ApolloDuoSplitHost *host, BOOL railWa
 }
 
 // UIKit scrubs an interactive Back's animations only inside its own
-// container; the rail lives outside it. So while a feed transition runs, each
-// frame reads where the moving page actually is on screen: the rail shows as
-// much as that page has uncovered the feed.
+// container; the rail and the left column live outside it. So while a feed
+// transition runs, each frame reads where the moving pages actually are on
+// screen: the column sits on its post, and the rail shows as much as the
+// thread has uncovered the feed.
 @interface ApolloDuoFeedTransitionTicker : NSObject
 @property(nonatomic, weak) ApolloDuoSplitHost *host;
 @end
@@ -2280,6 +2954,12 @@ static void ApolloDuoFeedTransitionTick(ApolloDuoSplitHost *host) {
     UIView *container = feed.viewIfLoaded;
     if (!container) return;
     CGFloat travel = MAX(1, CGRectGetWidth(container.bounds));
+    UIViewController *page = host.postContentPage;
+    if (host.postContent && page.isViewLoaded && page.view.window)
+        host.postContent.view.transform = CGAffineTransformMakeTranslation(ApolloDuoPresentedOffset(page.view, container), 0);
+    UIViewController *leavingPage = host.leavingPostContentPage;
+    if (host.leavingPostContent && leavingPage.isViewLoaded && leavingPage.view.window)
+        host.leavingPostContent.view.transform = CGAffineTransformMakeTranslation(ApolloDuoPresentedOffset(leavingPage.view, container), 0);
     UIViewController *thread = host.feedTransitionThread;
     if (thread.isViewLoaded && [host showsFeedRail]) {
         CGFloat shown = MAX(0, MIN(1, ApolloDuoPresentedOffset(thread.view, container) / travel));
@@ -2299,28 +2979,58 @@ static void ApolloDuoFeedTransitionStopTracking(ApolloDuoSplitHost *host) {
     host.feedTransitionThread = nil;
 }
 
-// `thread` is the page between the feed and the rail in this transition (a
-// full-width page arriving over a feed page, or leaving one), nil when the
-// rail stays.
+// `thread` is the page between the feed and the rail in this transition (the
+// post arriving over a feed page, or leaving one), nil when the rail stays.
 static void ApolloDuoFeedTransitionStartTracking(ApolloDuoSplitHost *host, UIViewController *thread) {
     ApolloDuoFeedTransitionStopTracking(host);
     host.feedTransitionThread = thread;
     ApolloDuoFeedTransitionTicker *ticker = [ApolloDuoFeedTransitionTicker new];
     ticker.host = host;
     host.feedTransitionLink = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
-    // The rail moves at the display's full rate, with the pages UIKit slides
-    // beside it.
+    // The rail and the left column move at the display's full rate, with the
+    // pages UIKit slides beside them.
     ApolloDisplayLinkUsesFullFrameRate(host.feedTransitionLink);
     ApolloFullFrameRateBegin();
     [host.feedTransitionLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
-// A push or Back on the feed. The rail fades out under an arriving page that
-// takes the full width and back in with the feed; an interactive Back moves
-// it with the finger.
+// The column of the post a transition between two posts left: kept for its
+// post when that is still on the stack (under the new one, or on top again
+// after a cancelled Back, when the arrived post's column is the one kept).
+static void ApolloDuoPostContentSettleLeaving(ApolloDuoSplitHost *host, BOOL cancelled) {
+    ApolloDuoPostContentViewController *leaving = host.leavingPostContent;
+    UIViewController *leavingPage = host.leavingPostContentPage;
+    host.leavingPostContent = nil;
+    host.leavingPostContentPage = nil;
+    if (!leaving) return;
+    NSArray<UIViewController *> *stack = host.postsNavigation.viewControllers;
+    if (cancelled && leavingPage && [stack containsObject:leavingPage]) {
+        ApolloDuoPostContentViewController *arrived = host.postContent;
+        UIViewController *arrivedPage = host.postContentPage;
+        host.postContent = leaving;
+        host.postContentPage = leavingPage;
+        host.postContentReserved = YES;
+        if (arrived) {
+            ApolloDuoPostContentCollapseHeader(arrivedPage, NO, NO);
+            if ([stack containsObject:arrivedPage]) ApolloDuoPostContentParkContent(host, arrived, arrivedPage);
+            else ApolloDuoPostContentDetach(arrived);
+        }
+        ApolloLog(@"[DuoPostContent] Back cancelled; the column it left is back on top");
+        return;
+    }
+    ApolloDuoPostContentCollapseHeader(leavingPage, NO, NO);
+    if (leavingPage && [stack containsObject:leavingPage]) ApolloDuoPostContentParkContent(host, leaving, leavingPage);
+    else ApolloDuoPostContentDetach(leaving);
+}
+
+// A push or Back on the feed. The rail fades out under an arriving post and
+// back in with the feed. A post with content arrives with its left column,
+// which slides in and out with it, and fades while another page covers it;
+// an interactive Back moves both with the finger.
 static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
     UINavigationController *feed = host.postsNavigation;
-    if (!host.feedRail || !feed) return;
+    // In Post & Comments the left column follows pushes and Back without the rail too.
+    if (!feed || (!host.feedRail && !host.postContent && ![host usesPostContent])) return;
     // While the split moves its stacks (opening, the Split View toggle, a
     // fold), layout places the rail once they settle. A fold has already
     // given the insets back (ApolloDuoFeedRailRelease); applying them again
@@ -2329,18 +3039,69 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
     id<UIViewControllerTransitionCoordinator> coordinator = feed.transitionCoordinator;
     UIViewController *to = [coordinator viewControllerForKey:UITransitionContextToViewControllerKey] ?: feed.topViewController;
     UIViewController *from = [coordinator viewControllerForKey:UITransitionContextFromViewControllerKey];
-    ApolloDuoFeedRailApplyInsets(host, to, from);
+    BOOL push = from && [feed.viewControllers containsObject:from];
+    BOOL arrives = NO;
+    if (!host.postContentAnimating && [host usesPostContent] && host.postContentSplitEnabled
+        && host.postContentPage != to && ApolloDuoPostContentCandidate(to)) {
+        // Between two posts with columns, the column being left stays with
+        // its page until the transition settles.
+        ApolloDuoPostContentDropLeaving(host);
+        if (coordinator && host.postContent && host.postContentPage == from) {
+            host.leavingPostContent = host.postContent;
+            host.leavingPostContentPage = from;
+            host.postContent = nil;
+            host.postContentPage = nil;
+            host.postContentReserved = NO;
+        }
+        arrives = ApolloDuoPostContentInstall(host, to);
+        if (arrives) {
+            host.postContentReserved = YES;
+            ApolloDuoPostContentCollapseHeader(to, YES, !host.postContent.showsMedia);
+            // A post pushed over another arrives on top of its column.
+            if (push && host.leavingPostContent.viewIfLoaded.superview == host.view)
+                [host.view insertSubview:host.postContent.view aboveSubview:host.leavingPostContent.view];
+        }
+        if (host.leavingPostContent)
+            ApolloLog(@"[DuoPostContent] %@ between two posts with columns", push ? @"push" : @"Back");
+    }
+    // The bar's items for the page arriving take their places at once: set
+    // inside UIKit's transition, the bar's leading inset (the left column's
+    // width beside a post, the rail's beside the feed) slid its buttons and
+    // title across from where the other page had them.
+    [UIView performWithoutAnimation:^{
+        ApolloDuoFeedRailApplyInsets(host, to, from);
+        [feed.navigationBar setNeedsLayout];
+        [feed.navigationBar layoutIfNeeded];
+    }];
     BOOL shown = [host showsFeedRail] && ApolloDuoFeedRailReservesPage(to);
+    UIView *content = host.postContent.view;
+    BOOL contentOnTop = content && host.postContentPage == to;
+    BOOL contentLeaves = content && host.postContentPage && host.postContentPage == from && !push;
     if (!coordinator) {
         [host setFeedRailShown:shown];
         __weak ApolloDuoSplitHost *weakSelectionHost = host;
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelectionHost refreshFeedRailSelection]; });
+        if (contentLeaves) {
+            ApolloDuoPostContentUninstall(host);
+            ApolloDuoFeedRailApplyInsets(host, to, nil);
+        }
         [host.view setNeedsLayout];
         return;
     }
+    CGFloat travel = CGRectGetWidth(feed.view.bounds);
+    if (content) ApolloLog(@"[DuoPostContent] navigation push=%d arrives=%d onTop=%d leaves=%d interactive=%d",
+                           push, arrives, contentOnTop, contentLeaves, coordinator.isInteractive);
+    if (arrives) {
+        // A push brings the post in from the trailing edge; a Back uncovers it.
+        content.transform = push ? CGAffineTransformMakeTranslation(travel, 0) : CGAffineTransformIdentity;
+        content.alpha = push ? 1 : 0;
+    }
+    content.userInteractionEnabled = NO;
+    // Back is taking the post away: its media row's shared video plays on in
+    // the feed card it returns to.
+    if (contentLeaves) ApolloDuoPostContentHoldVideo(from, NO);
     host.feedRailTransitioning = YES;
-    // Between a feed page and a full-width page, the rail follows that page
-    // frame by frame.
+    // Between a feed page and a post, the rail follows the post frame by frame.
     BOOL railMoves = ApolloDuoFeedRailReservesPage(to) != ApolloDuoFeedRailReservesPage(from);
     UIViewController *thread = railMoves ? (ApolloDuoFeedRailReservesPage(to) ? from : to) : nil;
     ApolloDuoFeedTransitionStartTracking(host, thread);
@@ -2349,25 +3110,315 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
     __weak UIViewController *weakFrom = from;
     [coordinator animateAlongsideTransition:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
         ApolloDuoSplitHost *live = weakHost;
-        // Rail changes no page drives (a feed over a feed) fade with time.
+        // Rail changes that no post drives (a feed over a feed) fade with time.
         if (!live.feedTransitionThread) [live setFeedRailShown:shown];
+        // A page pushed over the post covers its column too.
+        if (content && !contentOnTop && !contentLeaves) content.alpha = 0;
+        if (contentOnTop) content.alpha = 1;
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         ApolloDuoSplitHost *live = weakHost;
         if (!live) return;
         ApolloDuoFeedTransitionStopTracking(live);
         live.feedRailTransitioning = NO;
+        ApolloDuoPostContentSettleLeaving(live, context.isCancelled);
         UIViewController *left = weakFrom;
         // A finished Back drops the page it took; it keeps no inset.
         if (left && ![live.postsNavigation.viewControllers containsObject:left]) ApolloDuoSetFeedRailInset(left, 0);
+        if (!context.isCancelled && contentLeaves && live.postContentPage == left) ApolloDuoPostContentUninstall(live);
+        if (context.isCancelled && contentLeaves && live.postContentPage == left && live.postContentReserved)
+            ApolloDuoPostContentHoldVideo(left, YES);
         UIViewController *top = live.postsNavigation.topViewController;
         ApolloDuoFeedRailApplyInsets(live, top, nil);
         [live setFeedRailShown:[live showsFeedRail] && ApolloDuoFeedRailReservesPage(top)];
         // A cancelled Back from Gallery View leaves it on top: hide the
         // backdrop now rather than wait for the host's next layout.
         if ([top isKindOfClass:ApolloGalleryViewController.class]) [live layoutFeedBackdrop:[live showsFeedRail]];
+        if (live.postContent) {
+            BOOL onTop = live.postContentPage == top;
+            live.postContent.view.transform = CGAffineTransformIdentity;
+            live.postContent.view.alpha = onTop ? 1 : 0;
+            live.postContent.view.userInteractionEnabled = onTop;
+            if (!onTop) [live.postContent pausePlayback];
+        }
         [live.view setNeedsLayout];
         if (context.isCancelled) ApolloLog(@"[DuoFeedRail] Back cancelled; rail stays %@", ApolloDuoFeedRailReservesPage(top) ? @"shown" : @"hidden");
     }];
+}
+
+// The comments change width beside the left column. Bar items slide with them
+// (the title settled first) and text crossfades into its new wrapping, as when
+// Feed & Comments opens a thread; recentered items fading instead showed two
+// titles at once. Settle the bar once the new layout is in, then animate; the
+// returned text fades end with ApolloDuoEndTextCrossfade.
+static void ApolloDuoPostContentSettleBar(ApolloDuoSplitHost *host) {
+    UINavigationBar *bar = host.postsNavigation.navigationBar;
+    [bar layoutIfNeeded];
+    ApolloNavigationTitlePresentationSettle(bar);
+    [bar layoutIfNeeded];
+    [host.view layoutIfNeeded];
+}
+static NSArray<ApolloDuoTextFade *> *ApolloDuoPostContentAnimateComments(ApolloDuoSplitHost *host,
+                                                                       NSArray<ApolloDuoPostsGeometry *> *geometry,
+                                                                       NSMapTable<CALayer *, id> *text,
+                                                                       BOOL (^stillMoving)(void)) {
+    UIView *hostView = host.view;
+    UIView *feedView = host.postsNavigation.view;
+    ApolloDuoGeometryTiming timing = {0.32, NO, 0};
+    NSMutableArray<ApolloDuoTextFade *> *pins = [NSMutableArray array];
+    ApolloDuoAnimateGeometry(geometry, feedView, hostView, timing, YES, NO, hostView, pins);
+    ApolloDuoFadeInNewBarItems(host.postsNavigation.navigationBar, geometry, timing);
+    [pins addObjectsFromArray:ApolloDuoCrossfadeTextLayout(@[feedView], text, timing)];
+    ApolloDuoScheduleRetarget(feedView, stillMoving);
+    return pins;
+}
+
+// Split View off: the left column slides out past the leading edge while the
+// comments widen into its place and the rail slides back beside them, the way
+// Feed & Comments resizes its feed. Then the media row opens at the top of the
+// post; a reader partway down the comments keeps their place instead.
+static void ApolloDuoPostContentHide(ApolloDuoSplitHost *host, UIViewController *page, BOOL animated) {
+    ApolloDuoPostContentViewController *content = host.postContent;
+    if (!content || host.postContentPage != page) return;
+    // Layout passes below must not take the column away mid-animation.
+    host.postContentAnimating = YES;
+    UIView *hostView = host.view;
+    UIView *feedView = host.postsNavigation.view;
+    UITableView *table = ApolloDuoSplitFindTable(page.view);
+    BOOL animate = animated && hostView.window;
+    [hostView layoutIfNeeded];
+    NSArray<ApolloDuoPostsGeometry *> *geometry = animate ? ApolloDuoPostsCaptureGeometryWithLayers(feedView, hostView, YES) : nil;
+    NSMapTable<CALayer *, id> *text = animate ? ApolloDuoCaptureTextDrawings(@[feedView]) : nil;
+    ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
+    host.postContentReserved = NO;
+    [UIView performWithoutAnimation:^{
+        ApolloDuoPostContentDropLinkCard(page, NO);
+        ApolloDuoFeedRailApplyInsets(host, page, nil);
+        [hostView layoutIfNeeded];
+        ApolloDuoRailPrepareTableForTransition(table);
+        ApolloDuoMediaPrepareTableForTransition(table);
+        SEL commit = NSSelectorFromString(@"waitUntilAllUpdatesAreCommitted");
+        if ([table respondsToSelector:commit]) ((void (*)(id, SEL))objc_msgSend)(table, commit);
+        [table layoutIfNeeded];
+        if (anchor) {
+            ApolloDuoRestoreFeedAnchor(table, anchor);
+            [table layoutIfNeeded];
+        }
+        ApolloDuoPostContentSettleBar(host);
+    }];
+    // The media row comes back where the reader is: opening at the top of the
+    // post, or above a reader partway down without moving what they read.
+    void (^restoreMedia)(BOOL) = ^(BOOL animateRow) {
+        ApolloDuoFeedAnchor *place = ApolloDuoCaptureFeedAnchor(table);
+        ApolloDuoPostContentFoldMedia(page, NO, animateRow && place.atTop, nil);
+        if (place && !place.atTop) {
+            [table layoutIfNeeded];
+            ApolloDuoRestoreFeedAnchor(table, place);
+        }
+    };
+    if (!animate) {
+        restoreMedia(NO);
+        host.postContentAnimating = NO;
+        ApolloDuoPostContentUninstall(host);
+        [host setFeedRailShown:[host showsFeedRail]];
+        [hostView setNeedsLayout];
+        return;
+    }
+    content.view.userInteractionEnabled = NO;
+    CGFloat travel = CGRectGetWidth(content.view.bounds);
+    __weak ApolloDuoSplitHost *weakHost = host;
+    ApolloFullFrameRateBegin();
+    __block NSArray<ApolloDuoTextFade *> *textFades = nil;
+    // A transaction completion also runs when a fold or the app leaving cuts
+    // the animation short.
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        ApolloFullFrameRateEnd(0.1);
+        ApolloDuoEndTextCrossfade(textFades, NO);
+        ApolloDuoSplitHost *live = weakHost;
+        live.postContentAnimating = NO;
+        if (live.postContent != content) return;
+        restoreMedia(YES);
+        ApolloDuoPostContentUninstall(live);
+        [live.view setNeedsLayout];
+    }];
+    textFades = ApolloDuoPostContentAnimateComments(host, geometry, text, ^BOOL {
+        return weakHost.postContentAnimating && weakHost.postContent == content;
+    });
+    [UIView animateWithDuration:0.32 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        content.view.transform = CGAffineTransformMakeTranslation(-travel, 0);
+        ApolloDuoSplitHost *live = weakHost;
+        [live setFeedRailShown:[live showsFeedRail]];
+    } completion:nil];
+    [CATransaction commit];
+    ApolloLog(@"[DuoPostContent] Split View off");
+}
+
+// Split View on, the reverse of off: the media row folds away at the top of
+// the post (a reader partway down keeps their place at once), then the left
+// column slides in from the leading edge while the comments narrow beside it
+// and the rail slides out.
+static void ApolloDuoPostContentShow(ApolloDuoSplitHost *host, UIViewController *page, BOOL animated) {
+    if (!ApolloDuoPostContentInstall(host, page)) return;
+    host.postContentAnimating = YES;
+    ApolloDuoPostContentViewController *content = host.postContent;
+    UIView *hostView = host.view;
+    UIView *feedView = host.postsNavigation.view;
+    UITableView *table = ApolloDuoSplitFindTable(page.view);
+    BOOL linkCard = !content.showsMedia;
+    // Lays the comments out beside the column, keeping the reader's place.
+    void (^split)(void) = ^{
+        ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
+        host.postContentReserved = YES;
+        [UIView performWithoutAnimation:^{
+            ApolloDuoPostContentCollapseHeader(page, YES, linkCard);
+            ApolloDuoFeedRailApplyInsets(host, page, nil);
+            [hostView layoutIfNeeded];
+            ApolloDuoRailPrepareTableForTransition(table);
+            ApolloDuoMediaPrepareTableForTransition(table);
+            SEL commit = NSSelectorFromString(@"waitUntilAllUpdatesAreCommitted");
+            if ([table respondsToSelector:commit]) ((void (*)(id, SEL))objc_msgSend)(table, commit);
+            [table layoutIfNeeded];
+            if (anchor) {
+                ApolloDuoRestoreFeedAnchor(table, anchor);
+                [table layoutIfNeeded];
+            }
+            ApolloDuoPostContentSettleBar(host);
+        }];
+    };
+    if (!animated || !hostView.window) {
+        split();
+        host.postContentAnimating = NO;
+        [host setFeedRailShown:NO];
+        [hostView setNeedsLayout];
+        return;
+    }
+    // Past the leading edge until it slides in.
+    content.view.transform = CGAffineTransformMakeTranslation(-CGRectGetWidth(content.view.bounds), 0);
+    content.view.userInteractionEnabled = NO;
+    __weak ApolloDuoSplitHost *weakHost = host;
+    ApolloFullFrameRateBegin();
+    dispatch_block_t slide = ^{
+        ApolloDuoSplitHost *live = weakHost;
+        if (!live || live.postContent != content) {
+            live.postContentAnimating = NO;
+            ApolloFullFrameRateEnd(0.1);
+            return;
+        }
+        [hostView layoutIfNeeded];
+        NSArray<ApolloDuoPostsGeometry *> *geometry = ApolloDuoPostsCaptureGeometryWithLayers(feedView, hostView, YES);
+        NSMapTable<CALayer *, id> *text = ApolloDuoCaptureTextDrawings(@[feedView]);
+        split();
+        __block NSArray<ApolloDuoTextFade *> *textFades = nil;
+        // A transaction completion also runs when a fold or the app leaving cuts
+        // the animation short.
+        [CATransaction begin];
+        [CATransaction setCompletionBlock:^{
+            ApolloFullFrameRateEnd(0.1);
+            ApolloDuoEndTextCrossfade(textFades, NO);
+            ApolloDuoSplitHost *settled = weakHost;
+            settled.postContentAnimating = NO;
+            if (settled.postContent != content) return;
+            content.view.transform = CGAffineTransformIdentity;
+            content.view.userInteractionEnabled = YES;
+            [settled.view setNeedsLayout];
+        }];
+        textFades = ApolloDuoPostContentAnimateComments(live, geometry, text, ^BOOL {
+            return weakHost.postContentAnimating && weakHost.postContent == content;
+        });
+        [UIView animateWithDuration:0.32 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            content.view.transform = CGAffineTransformIdentity;
+            [weakHost setFeedRailShown:NO];
+        } completion:nil];
+        [CATransaction commit];
+    };
+    ApolloDuoFeedAnchor *place = ApolloDuoCaptureFeedAnchor(table);
+    if (place.atTop) {
+        ApolloDuoPostContentFoldMedia(page, YES, YES, slide);
+    } else {
+        [UIView performWithoutAnimation:^{
+            ApolloDuoPostContentFoldMedia(page, YES, NO, nil);
+            if (place) {
+                [table layoutIfNeeded];
+                ApolloDuoRestoreFeedAnchor(table, place);
+            }
+        }];
+        slide();
+    }
+    ApolloLog(@"[DuoPostContent] Split View on");
+}
+
+// The same divider as in Feed & Comments, between a post's left column and its
+// comments: while the column shows on top, flat (the left page sets it in
+// book posture), and nothing moves it.
+static BOOL ApolloDuoPostContentDividerVisible(ApolloDuoSplitHost *host) {
+    return host.postContent && host.postContentReserved && !host.postContentAnimating && !host.feedRailTransitioning
+        && host.postsNavigation.topViewController == host.postContentPage && [host usesPostContent]
+        && host.viewIfLoaded.window && CGRectIsNull(ApolloDuoActiveVerticalDivision(host.view));
+}
+
+static BOOL ApolloDuoPostContentDividerAvailable(ApolloDuoSplitHost *host) {
+    if (!ApolloDuoPostContentDividerVisible(host) || sDuoSplitResizingTabs) return NO;
+    for (UIViewController *vc = host; vc; vc = vc.parentViewController)
+        if (vc.presentedViewController || vc.transitionCoordinator || vc.isBeingDismissed) return NO;
+    return !host.postsNavigation.transitionCoordinator && !host.postsNavigation.topViewController.presentedViewController
+        && !host.postContent.presentedViewController;
+}
+
+static void ApolloDuoUpdatePostContentDivider(ApolloDuoSplitHost *host) {
+    if (!host.postsNavigation) return;
+    if (!host.postContentDivider) {
+        ApolloDuoSplitDivider *grip = [[ApolloDuoSplitDivider alloc] initWithFrame:CGRectZero];
+        grip.accessibilityLabel = @"Post and comments divider";
+        __weak ApolloDuoSplitHost *weakHost = host;
+        grip.canBegin = ^BOOL { return ApolloDuoPostContentDividerAvailable(weakHost); };
+        grip.changeWidth = ^(CGFloat width, BOOL commit) {
+            ApolloDuoSplitHost *strongHost = weakHost;
+            UIViewController *page = strongHost.postContentPage;
+            if (!strongHost || !strongHost.postContent || !page) return;
+            if (commit) [NSUserDefaults.standardUserDefaults setDouble:width / MAX(1, strongHost.view.bounds.size.width)
+                                                                forKey:UDKeyDuoPostContentShare];
+            BOOL dragging = strongHost.postContentDivider.dragging;
+            strongHost.postContentPreviewWidth = dragging ? @(width) : nil;
+            // Comment text draws as it resizes, as beside the Feed & Comments divider.
+            if (dragging) {
+                strongHost.dividerHeldTextGeneration++;
+                if (!strongHost.dividerHeldText) strongHost.dividerHeldText = [NSHashTable weakObjectsHashTable];
+                ApolloDuoDividerHoldText(page.view.layer, strongHost.dividerHeldText);
+            } else {
+                ApolloDuoDividerReleaseText(strongHost);
+            }
+            ApolloDuoPostContentPlace(strongHost, ApolloDuoPostContentWidth(strongHost));
+            ApolloDuoFeedRailApplyInsets(strongHost, strongHost.postsNavigation.topViewController, nil);
+            [strongHost.view layoutIfNeeded];
+            ApolloDuoRailPrepareTableForTransition(ApolloDuoSplitFindTable(page.view));
+            [strongHost.view setNeedsLayout];
+            if (commit) ApolloLog(@"[DuoPostContent] divider set the column to %.0f", width);
+        };
+        // Above every post's left column (each goes in just above the columns).
+        [host.view addSubview:grip];
+        host.postContentDivider = grip;
+    }
+    CGFloat x = host.postContent ? CGRectGetMaxX(host.postContent.view.frame) : 0;
+    BOOL visible = ApolloDuoPostContentDividerVisible(host) && x > 0;
+    [host.postContentDivider updateWithDivider:x trailingInset:host.view.safeAreaInsets.right enabled:visible];
+    if (visible) {
+        CGFloat share = x / MAX(1, host.view.bounds.size.width) * 100;
+        host.postContentDivider.accessibilityValue = [NSString stringWithFormat:@"Post %.0f percent, comments %.0f percent", share, 100 - share];
+    }
+}
+
+static void ApolloDuoPostContentToggle(ApolloDuoSplitHost *host) {
+    UINavigationController *feed = host.postsNavigation;
+    UIViewController *page = feed.topViewController;
+    if (host.postContentAnimating || feed.transitionCoordinator) return;
+    BOOL enable = !host.postContentSplitEnabled;
+    host.postContentSplitEnabled = enable;
+    [NSUserDefaults.standardUserDefaults setBool:!enable forKey:@"ApolloDuoPostContentSplitDisabled"];
+    [host updateSplitButton];
+    if (![host usesPostContent] || !ApolloDuoPostContentCandidate(page)) return;
+    BOOL animated = host.view.window && !UIAccessibilityIsReduceMotionEnabled();
+    if (enable) ApolloDuoPostContentShow(host, page, animated);
+    else ApolloDuoPostContentHide(host, page, animated);
 }
 
 // Which rail shortcut the feed shows: 0 Home, 1 Popular, 2 All, else -1.
@@ -2687,7 +3738,7 @@ static void ApolloDuoPostsSyncColumnsWithAnimation(ApolloDuoSplitState *state, B
     // Only a real split (or its width-toggle preparation) needs two stacks.
     // Never migrate a page while Apollo's native push/pop owns its transition.
     BOOL separateComments = ApolloDuoPostsHasLandscapeColumns(state)
-        && (state.host.postsSplitEnabled || state.postsTogglingSplit);
+        && (ApolloDuoPostsPairsThreads(state.host) || state.postsTogglingSplit);
     NSUInteger feedKept = ApolloDuoFeedStackKeptCount(state.feed);
     if (separateComments && state.feed.viewControllers.count > feedKept && !state.feed.transitionCoordinator) {
         NSArray *pushed = [state.feed.viewControllers subarrayWithRange:NSMakeRange(feedKept, state.feed.viewControllers.count - feedKept)];
@@ -2964,14 +4015,6 @@ static BOOL ApolloDuoGeometryRecentersBarItem(ApolloDuoPostsGeometry *item, UIVi
     return fabs(CGRectGetMidX(now) - CGRectGetMidX(item.surfaceFrame)) > 24.0
         && fabs(CGRectGetWidth(now) - CGRectGetWidth(item.surfaceFrame)) < 8.0;
 }
-
-// A column move's animations run on their own clock (Back button, opened post)
-// or, `scrubbed`, wait from `begin` in paused time for a finger to drive them.
-typedef struct {
-    NSTimeInterval duration;
-    BOOL scrubbed;
-    CFTimeInterval begin;
-} ApolloDuoGeometryTiming;
 
 static void ApolloDuoGeometryTime(CAAnimation *animation, ApolloDuoGeometryTiming timing) {
     animation.duration = timing.duration;
@@ -3773,12 +4816,6 @@ static NSString *ApolloDuoCommentsPostID(UIViewController *page) {
 // The feed rewraps when a thread opens or closes beside it, so rows above the
 // reader's place change height and the page drifts up or down. Keep the row
 // at the middle of the visible feed at the same height on screen instead.
-@interface ApolloDuoFeedAnchor : NSObject
-@property(nonatomic, strong) NSIndexPath *path;
-@property(nonatomic) CGFloat fraction;
-@property(nonatomic) CGFloat screenY;
-@property(nonatomic) BOOL atTop;
-@end
 @implementation ApolloDuoFeedAnchor @end
 
 static ApolloDuoFeedAnchor *ApolloDuoCaptureFeedAnchor(UITableView *table) {
@@ -4020,7 +5057,7 @@ BOOL ApolloDuoSplitIsColumnDragging(void) {
 - (void)tick:(__unused CADisplayLink *)link { ApolloDuoColumnScrubTick(self); }
 @end
 
-// Feed & Thread: a column drag shows or hides the rail and the trailing
+// Feed & Comments: a column drag shows or hides the rail and the trailing
 // divider. Layout already put them where the drag ends, so each moves from
 // where it was, paused like the feed for the finger to drive.
 static NSString *const kApolloDuoRailScrubFade = @"ApolloDuoRailScrubFade";
@@ -5364,6 +6401,7 @@ static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
         postsHost.pendingFeedControlsReveal = revealFeedControls;
         postsHost.listPinned = pinList;
         postsHost.postsSplitEnabled = ![NSUserDefaults.standardUserDefaults boolForKey:@"ApolloDuoPostsSplitDisabled"];
+        postsHost.postContentSplitEnabled = ![NSUserDefaults.standardUserDefaults boolForKey:@"ApolloDuoPostContentSplitDisabled"];
         split.displayModeButtonVisibility = UISplitViewControllerDisplayModeButtonVisibilityNever;
         split.presentsWithGesture = NO;
         __weak ApolloDuoSplitState *weakPostsState = state;
@@ -5551,6 +6589,10 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
         state.feedBackHiddenItem = nil;
         NSArray *comments = detail.count > 1 ? [detail subarrayWithRange:NSMakeRange(1, detail.count - 1)] : @[];
         ApolloDuoFeedTransitionStopTracking(state.host);
+        ApolloDuoPostContentDropLeaving(state.host);
+        // The post moves to the single column; its column waits for the split
+        // to open again (a fold and unfold, the background snapshot).
+        ApolloDuoPostContentPark(state.host);
         ApolloDuoFeedRailRelease(state.host);
         detail = [state.feed.viewControllers arrayByAddingObjectsFromArray:comments];
         [state.feed setViewControllers:@[] animated:NO];
@@ -6931,7 +7973,7 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
 // Every push and Back on the feed, including Apollo's interactive Back, which
 // pops through UINavigationController's own implementation and never reaches
 // the pop hooks below. The transition coordinator exists here, so the feed
-// rail moves with the finger.
+// rail and a post's left column move with the finger.
 %new
 - (void)navigationController:(UINavigationController *)navigation willShowViewController:(UIViewController *)controller animated:(BOOL)animated {
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
@@ -6964,6 +8006,11 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     %orig;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(self, NO);
     if (self == state.feed) ApolloDuoPostsReviewClosedThread(state, ApolloDuoClosedThreadEventMemoryWarning, 0.0);
+    // Covered posts give up the columns they keep. The post on screen keeps
+    // its own (kept through a fold or the snapshot iOS takes on the way to the
+    // background): dropping it reloads the page the reader comes back to.
+    UINavigationController *stack = (UINavigationController *)self;
+    ApolloDuoPostContentDropKept(stack.viewControllers, stack.topViewController);
     // The visited profile a Back left is a forward page like Apollo's own.
     if (self == state.feed || self == state.secondary || self == state.outer) ApolloDuoSplitForgetProfileForward(state);
     // So is the Account page the split's own Back left. The kept pictures go

@@ -468,7 +468,7 @@ static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *q
 
 #pragma mark - Navigation
 
-static void ApolloSearchFlashRow(UITableView *table, NSIndexPath *indexPath) {
+void ApolloSettingsSearchFlashRow(UITableView *table, NSIndexPath *indexPath) {
     [table scrollToRowAtIndexPath:indexPath atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [table selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
@@ -497,7 +497,7 @@ static void ApolloSearchFinishOnTopOfNav(UINavigationController *nav, ApolloSett
     if (entry.pushesFinalRow) {
         [table.delegate tableView:table didSelectRowAtIndexPath:indexPath];
     } else {
-        ApolloSearchFlashRow(table, indexPath);
+        ApolloSettingsSearchFlashRow(table, indexPath);
     }
 }
 

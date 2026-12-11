@@ -2221,6 +2221,12 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
         titleBounds.origin.x = leftLimit;
         titleBounds.size.width = MAX(0, rightLimit - leftLimit);
     }
+    // A Duo split column is its own title area, and the side each button is on
+    // is judged from its middle: a post's comments column starts past the
+    // bar's middle, and judged from the bar's, its leading button counted as
+    // a trailing one and left the title no room at all.
+    CGRect columnBounds = ApolloDuoSplitContentFrame(topVC, bar);
+    if (!CGRectIsNull(columnBounds)) titleBounds = columnBounds;
     UIView *jumpBar = ApolloFindJumpBar(titleControl);
     BOOL searching = jumpBar && ApolloJumpBarIsSearching(jumpBar);
     BOOL searchActions = NO;
@@ -2312,9 +2318,6 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
     CGFloat capsulePadding = !searching && (jumpBar || !ApolloPaneUsesUnifiedChrome(bar)) &&
         ApolloResolvedScrollEdgeEffectStyle() != ApolloScrollEdgeEffectStyleHard
         ? kApolloTitleCapsuleHorizontalPadding : 0.0;
-    // A Duo split column is its own title area.
-    CGRect columnBounds = ApolloDuoSplitContentFrame(topVC, bar);
-    if (!CGRectIsNull(columnBounds)) titleBounds = columnBounds;
     CGRect floatingTabs = ApolloIPadFloatingTabsFrame(bar, topVC);
     BOOL lowerIPadTitle = !CGRectIsNull(floatingTabs);
     // Short bars (e.g. Settings) have no search/large-title space beneath the
