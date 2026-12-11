@@ -22,6 +22,9 @@
 // desync), and collapse the trailing ThickSeparatorCellNode so hidden posts don't
 // leave stacked 8pt breaker gaps.
 //
+// Gallery View never shows these cells; it tests each post's listing JSON with
+// ApolloPostFiltersHidePostJSON (ApolloPostFilters.h) through ApolloGalleryFilters.
+//
 // Threading: the matcher reads the immutable ApolloState snapshots
 // (sPostFilterSubreddits / sPostFilterNameSubstrings) off-main during Texture
 // layout. Writes always swap in a fresh [copy] (see ApolloPostFilterStore), so a
@@ -34,6 +37,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloState.h"
+#import "ApolloPostFilters.h"
 #import "ApolloPostFilterStore.h"
 #import "ApolloSwiftRuntime.h"
 #import "Tweak.h"
@@ -84,43 +88,43 @@ static BOOL ApolloPFSubredditNameBlocked(NSString *name) {
     return NO;
 }
 
-// The post's visible flair label, normalized via the SAME transform the store
-// applies to typed flair filters (ApolloPostFilterStore normalizeFlair: — strips
+// The visible flair label, normalized via the SAME transform the store applies
+// to typed flair filters (ApolloPostFilterStore normalizeFlair: — strips
 // ":emoji:" snoomoji tokens, collapses whitespace, trims, lowercases) so an exact
 // match lines up. Reddit post flairs frequently embed emoji tokens in the raw
-// linkFlairText (e.g. r/soccer's ":n_media: Media"); only the trailing words
-// render as the visible label. Falls back to linkFlairRichText text segments when
-// linkFlairText is empty.
-static NSString *ApolloPFNormalizedFlairLabel(id linkObj) {
-    NSString *flair = nil;
-    @try { flair = ((RDKLink *)linkObj).linkFlairText; } @catch (__unused id e) {}
-    if (![flair isKindOfClass:[NSString class]] || flair.length == 0) {
-        @try {
-            id rich = [(NSObject *)linkObj valueForKey:@"linkFlairRichText"];
-            if ([rich isKindOfClass:[NSArray class]]) {
-                NSMutableString *acc = [NSMutableString string];
-                for (id seg in (NSArray *)rich) {
-                    if ([seg isKindOfClass:[NSDictionary class]]) {
-                        id t = ((NSDictionary *)seg)[@"t"];
-                        if ([t isKindOfClass:[NSString class]]) [acc appendString:(NSString *)t];
-                    }
-                }
-                flair = acc;
+// flair text (e.g. r/soccer's ":n_media: Media"); only the trailing words render
+// as the visible label. Falls back to the rich-text segments' text when the
+// plain flair text is empty.
+static NSString *ApolloPFFlairLabel(id text, id richText) {
+    NSString *flair = [text isKindOfClass:[NSString class]] ? (NSString *)text : nil;
+    if (flair.length == 0 && [richText isKindOfClass:[NSArray class]]) {
+        NSMutableString *acc = [NSMutableString string];
+        for (id seg in (NSArray *)richText) {
+            if ([seg isKindOfClass:[NSDictionary class]]) {
+                id t = ((NSDictionary *)seg)[@"t"];
+                if ([t isKindOfClass:[NSString class]]) [acc appendString:(NSString *)t];
             }
-        } @catch (__unused id e) {}
+        }
+        flair = acc;
     }
     return [ApolloPostFilterStore normalizeFlair:flair];
 }
 
-// Tests a single link object (top-level post or a crosspost parent) against the
-// configured rules. Returns YES if it should be hidden.
-static BOOL ApolloPFLinkMatchesRules(id linkObj) {
-    Class linkCls = ApolloClassRDKLink;
-    if (!linkCls || ![linkObj isMemberOfClass:linkCls]) return NO;
-    RDKLink *link = (RDKLink *)linkObj;
+static NSString *ApolloPFNormalizedFlairLabel(id linkObj) {
+    NSString *flair = nil;
+    @try { flair = ((RDKLink *)linkObj).linkFlairText; } @catch (__unused id e) {}
+    id rich = nil;
+    if (![flair isKindOfClass:[NSString class]] || flair.length == 0) {
+        @try { rich = [(NSObject *)linkObj valueForKey:@"linkFlairRichText"]; } @catch (__unused id e) {}
+    }
+    return ApolloPFFlairLabel(flair, rich);
+}
 
-    NSString *sub = nil;
-    @try { sub = link.subreddit; } @catch (__unused id e) {}
+// The configured rules, tested on one post's fields (a feed's RDKLink or a
+// listing's JSON). Title, URL and flair are read only when a rule for the
+// post's subreddit needs them: this runs for every feed cell during layout.
+static BOOL ApolloPFFieldsMatchRules(NSString *sub, NSString *(^title)(void), NSString *(^urlString)(void),
+                                     NSString *(^flairLabel)(void)) {
     if (![sub isKindOfClass:[NSString class]] || sub.length == 0) return NO;
     NSString *subKey = sub.lowercaseString;
 
@@ -133,21 +137,18 @@ static BOOL ApolloPFLinkMatchesRules(id linkObj) {
 
     NSArray<NSString *> *keywords = rules[@"keywords"];
     if ([keywords isKindOfClass:[NSArray class]] && keywords.count > 0) {
-        NSString *title = nil; @try { title = link.title; } @catch (__unused id e) {}
-        NSString *titleLower = [title isKindOfClass:[NSString class]] ? title.lowercaseString : @"";
+        NSString *titleText = title();
+        NSString *titleLower = [titleText isKindOfClass:[NSString class]] ? titleText.lowercaseString : @"";
         if (ApolloPFContainsAnyTerm(titleLower, keywords)) return YES;
         // Also test the link URL, mirroring Apollo's native "title, link, or flair".
-        NSString *urlLower = @"";
-        @try {
-            NSURL *u = link.URL;
-            if ([u isKindOfClass:[NSURL class]]) urlLower = u.absoluteString.lowercaseString ?: @"";
-        } @catch (__unused id e) {}
+        NSString *urlText = urlString();
+        NSString *urlLower = [urlText isKindOfClass:[NSString class]] ? urlText.lowercaseString : @"";
         if (ApolloPFContainsAnyTerm(urlLower, keywords)) return YES;
     }
 
     NSArray<NSString *> *flairs = rules[@"flairs"];
     if ([flairs isKindOfClass:[NSArray class]] && flairs.count > 0) {
-        NSString *flairLower = ApolloPFNormalizedFlairLabel(link);
+        NSString *flairLower = flairLabel();
         if (flairLower.length > 0) {
             for (NSString *f in flairs) {
                 if (f.length > 0 && [f isEqualToString:flairLower]) return YES; // exact (visible) label match
@@ -155,6 +156,41 @@ static BOOL ApolloPFLinkMatchesRules(id linkObj) {
         }
     }
     return NO;
+}
+
+// Tests a single link object (top-level post or a crosspost parent) against the
+// configured rules. Returns YES if it should be hidden.
+static BOOL ApolloPFLinkMatchesRules(id linkObj) {
+    Class linkCls = ApolloClassRDKLink;
+    if (!linkCls || ![linkObj isMemberOfClass:linkCls]) return NO;
+    RDKLink *link = (RDKLink *)linkObj;
+
+    NSString *sub = nil;
+    @try { sub = link.subreddit; } @catch (__unused id e) {}
+    return ApolloPFFieldsMatchRules(sub, ^NSString *{
+        NSString *title = nil;
+        @try { title = link.title; } @catch (__unused id e) {}
+        return title;
+    }, ^NSString *{
+        NSString *urlString = nil;
+        @try {
+            NSURL *u = link.URL;
+            if ([u isKindOfClass:[NSURL class]]) urlString = u.absoluteString;
+        } @catch (__unused id e) {}
+        return urlString;
+    }, ^NSString *{
+        return ApolloPFNormalizedFlairLabel(link);
+    });
+}
+
+// Same test for a post as listing JSON (its link_flair_* keys are what RedditKit
+// maps to linkFlairText / linkFlairRichText).
+static BOOL ApolloPFPostJSONMatchesRules(NSDictionary *post) {
+    if (![post isKindOfClass:[NSDictionary class]]) return NO;
+    return ApolloPFFieldsMatchRules(post[@"subreddit"], ^NSString *{ return post[@"title"]; },
+                                    ^NSString *{ return post[@"url"]; }, ^NSString *{
+        return ApolloPFFlairLabel(post[@"link_flair_text"], post[@"link_flair_richtext"]);
+    });
 }
 
 static BOOL ApolloPFFiltersConfigured(void) {
@@ -171,6 +207,14 @@ static BOOL ApolloPFShouldHideLink(id link) {
         if (parent && ApolloPFLinkMatchesRules(parent)) return YES;
     } @catch (__unused id e) {}
     return NO;
+}
+
+BOOL ApolloPostFiltersHidePostJSON(NSDictionary *post) {
+    if (!ApolloPFFiltersConfigured() || ![post isKindOfClass:[NSDictionary class]]) return NO;
+    if (ApolloPFPostJSONMatchesRules(post)) return YES;
+    id parents = post[@"crosspost_parent_list"];
+    return [parents isKindOfClass:[NSArray class]] && [(NSArray *)parents count] > 0 &&
+        ApolloPFPostJSONMatchesRules([(NSArray *)parents firstObject]);
 }
 
 #pragma mark - Cell / node helpers
