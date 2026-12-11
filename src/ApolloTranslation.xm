@@ -3266,6 +3266,10 @@ static id ApolloBestVisiblePostBodyTextNodeForController(UIViewController *viewC
         if (!cellNode) cellNode = cell.contentView ?: cell;
         if (ApolloCommentFromCellNode(cellNode)) continue;
         ApolloCollectAttributedTextNodesBounded(cellNode, 12, visited, candidates, 768);
+        // Post & Comments on the Duo shows the post's text in its own column,
+        // outside the table; the header's body node still holds it.
+        id bodyNode = ApolloObjectIvar(cellNode, "bodyNode");
+        if (bodyNode) ApolloCollectAttributedTextNodesBounded(bodyNode, 12, visited, candidates, 768);
     }
     if (tableView.tableHeaderView) {
         ApolloCollectAttributedTextNodesBounded(tableView.tableHeaderView, 12, visited, candidates, 1024);
@@ -3380,6 +3384,10 @@ static id ApolloBestPostBodyTextNode(id headerCellNode, RDKLink *link, NSString 
     NSMutableArray *candidates = [NSMutableArray array];
     NSHashTable *visited = [[NSHashTable alloc] initWithOptions:NSHashTableObjectPointerPersonality capacity:64];
     ApolloCollectAttributedTextNodes(headerCellNode, 5, visited, candidates);
+    // Post & Comments on the Duo shows the post's text in its own column, out
+    // of the header's subnodes; its body node still holds it.
+    id bodyNode = ApolloObjectIvar(headerCellNode, "bodyNode");
+    if (bodyNode) ApolloCollectAttributedTextNodes(bodyNode, 5, visited, candidates);
     id best = nil;
     NSInteger bestScore = NSIntegerMin;
     for (id n in candidates) {

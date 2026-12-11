@@ -29,4 +29,8 @@ void ApolloSettingsSearchEnableScrollAway(UIViewController *settingsVC);
 void ApolloSettingsSearchPrepareForScrollToTop(UIViewController *settingsVC);
 void ApolloSettingsSearchFinishScrollToTop(UIViewController *settingsVC);
 
+// Scroll the row to the middle of the table and flash its selection, as a
+// search result lands on it.
+void ApolloSettingsSearchFlashRow(UITableView *table, NSIndexPath *indexPath);
+
 __END_DECLS

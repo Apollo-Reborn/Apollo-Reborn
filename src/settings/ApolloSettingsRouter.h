@@ -47,4 +47,9 @@ BOOL ApolloSettingsRouteOpenNowInScene(NSString *routeId, UIWindowScene *scene);
 // the tab controller comes up. Unknown ids are logged and dropped.
 void ApolloSettingsRouteOpen(NSString *routeId);
 
+// ApolloSettingsRouteOpen, then scroll the pushed form screen to the row
+// `rowID` and flash it, as a settings search result does. Fails soft: an
+// unknown or hidden row leaves the screen open where it starts.
+void ApolloSettingsRouteOpenAtRow(NSString *routeId, NSString *rowID);
+
 __END_DECLS
