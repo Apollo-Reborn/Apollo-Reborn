@@ -1,0 +1,141 @@
+#import <Foundation/Foundation.h>
+#import "ApolloPiPPolicy.h"
+
+static int sFailures = 0;
+static int sChecks = 0;
+
+#define CHECK(cond, name) do { \
+    sChecks++; \
+    if (!(cond)) { sFailures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, (name)); } \
+} while (0)
+
+// Does a card hold the sound? Unmuted + playing + not a GIF + active.
+static void TestCardHoldsSound(void) {
+    CHECK(ApolloPiPCardHoldsSound(YES, NO, YES, NO), "audible playing card holds");
+    CHECK(!ApolloPiPCardHoldsSound(YES, YES, YES, NO), "muted card does not");
+    CHECK(!ApolloPiPCardHoldsSound(YES, NO, NO, NO), "paused or ended card does not");
+    CHECK(!ApolloPiPCardHoldsSound(YES, NO, YES, YES), "GIF card does not");
+    CHECK(!ApolloPiPCardHoldsSound(NO, NO, YES, NO), "inactive card does not");
+}
+
+// Pins every cell of mode (3) x request (3) x cardHoldsSound (2) = 18.
+// Every mode is a no-op (Allow) when the card does not hold the sound; Close
+// PiP closes the card for every request kind only when it does.
+static void TestConflictTable(void) {
+    typedef struct {
+        ApolloPiPSoundConflict mode;
+        ApolloPiPSoundRequest request;
+        ApolloPiPConflictAction holding;    // expected when the card holds sound
+        ApolloPiPConflictAction silent;     // expected when it does not
+    } Cell;
+    static const Cell cells[] = {
+        { ApolloPiPSoundConflictKeepSound,       ApolloPiPSoundRequestAutomatic,  ApolloPiPConflictActionHoldBack,  ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictKeepSound,       ApolloPiPSoundRequestManualTap,  ApolloPiPConflictActionPauseCard, ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictKeepSound,       ApolloPiPSoundRequestFullscreen, ApolloPiPConflictActionPauseCard, ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictOtherTakesSound, ApolloPiPSoundRequestAutomatic,  ApolloPiPConflictActionMuteCard,  ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictOtherTakesSound, ApolloPiPSoundRequestManualTap,  ApolloPiPConflictActionMuteCard,  ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictOtherTakesSound, ApolloPiPSoundRequestFullscreen, ApolloPiPConflictActionMuteCard,  ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictClosePiP,        ApolloPiPSoundRequestAutomatic,  ApolloPiPConflictActionCloseCard, ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictClosePiP,        ApolloPiPSoundRequestManualTap,  ApolloPiPConflictActionCloseCard, ApolloPiPConflictActionAllow },
+        { ApolloPiPSoundConflictClosePiP,        ApolloPiPSoundRequestFullscreen, ApolloPiPConflictActionCloseCard, ApolloPiPConflictActionAllow },
+    };
+    for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); i++) {
+        for (int holds = 1; holds >= 0; holds--) {
+            ApolloPiPConflictAction expected = holds ? cells[i].holding : cells[i].silent;
+            ApolloPiPConflictAction actual = ApolloPiPConflictActionFor(cells[i].mode, cells[i].request, holds ? YES : NO);
+            char name[160];
+            snprintf(name, sizeof(name), "conflict cell mode=%ld request=%ld cardHoldsSound=%d: expected action %ld, got %ld",
+                     (long)cells[i].mode, (long)cells[i].request, holds, (long)expected, (long)actual);
+            CHECK(actual == expected, name);
+        }
+    }
+}
+
+static void TestUnmuteOnOpen(void) {
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, NO, NO), "always: scroll-away card unmutes");
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, YES, NO), "explicit: long-press/button unmutes");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, NO, NO), "explicit: scroll-away keeps state");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenNever, YES, NO), "never");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, YES, YES), "GIF never unmutes");
+}
+
+static void TestRemember(void) {
+    CHECK(ApolloPiPTapCountsTowardFeedRemember(ApolloPiPCardOriginFeed), "feed-origin taps count");
+    CHECK(!ApolloPiPTapCountsTowardFeedRemember(ApolloPiPCardOriginComments), "comments-origin taps don't");
+    CHECK(!ApolloPiPTapCountsTowardFeedRemember(ApolloPiPCardOriginFullscreen), "fullscreen-origin taps don't");
+}
+
+// Comments header mute state after a comments-origin card closes.
+static void TestHeaderAfterCardClose(void) {
+    CHECK(ApolloPiPHeaderMutedAfterCardClose(0, NO), "Default: muted");
+    CHECK(!ApolloPiPHeaderMutedAfterCardClose(2, YES), "Always: unmuted");
+    CHECK(ApolloPiPHeaderMutedAfterCardClose(1, YES) && !ApolloPiPHeaderMutedAfterCardClose(1, NO), "Remember from Full Screen: copies the card");
+}
+
+static void TestStoredValues(void) {
+    CHECK(ApolloPiPSoundConflictFromStored(0) == ApolloPiPSoundConflictKeepSound, "stored 0 → Keep Sound");
+    CHECK(ApolloPiPSoundConflictFromStored(1) == ApolloPiPSoundConflictOtherTakesSound, "stored 1 → Other Takes Sound");
+    CHECK(ApolloPiPSoundConflictFromStored(2) == ApolloPiPSoundConflictClosePiP, "stored 2 → Close PiP");
+    CHECK(ApolloPiPUnmuteOnOpenFromStored(0) == ApolloPiPUnmuteOnOpenAlways, "stored 0 → Always");
+    CHECK(ApolloPiPUnmuteOnOpenFromStored(1) == ApolloPiPUnmuteOnOpenExplicitOnly, "stored 1 → Explicit Only");
+    CHECK(ApolloPiPUnmuteOnOpenFromStored(2) == ApolloPiPUnmuteOnOpenNever, "stored 2 → Never");
+    CHECK(ApolloPiPUnmuteOnOpenFromStored(-1) == ApolloPiPUnmuteOnOpenNever, "negative unmute value → default");
+    CHECK(ApolloPiPSoundConflictFromStored(7) == ApolloPiPSoundConflictClosePiP && ApolloPiPSoundConflictFromStored(-1) == ApolloPiPSoundConflictClosePiP, "bad conflict value → default");
+    CHECK(ApolloPiPUnmuteOnOpenFromStored(9) == ApolloPiPUnmuteOnOpenNever, "bad unmute value → default");
+}
+
+// Does the card hold over a visible home video? Args: returnToPost,
+// pinnedHomeStillOnScreen, inCommentsHeader, isCardsOwnHomeNode.
+static void TestShouldHoldOverVisibleHome(void) {
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(YES, YES, NO, YES), "return-to-post, pinned home on screen: holds");
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(NO, YES, NO, YES), "no return-to-post, pinned home on screen: holds");
+    CHECK(!ApolloPiPShouldHoldOverVisibleHome(YES, NO, NO, YES), "return-to-post, pinned home gone: returns, does not hold");
+    CHECK(!ApolloPiPShouldHoldOverVisibleHome(YES, NO, YES, YES), "return-to-post, comments header, own home node: does not hold");
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(NO, NO, NO, NO), "no return-to-post, not a comments header: holds");
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(NO, NO, NO, YES), "no return-to-post, feed cell that is the card's own node: holds");
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(NO, NO, YES, YES), "no return-to-post, comments header but the card's own home node: holds");
+    CHECK(!ApolloPiPShouldHoldOverVisibleHome(NO, NO, YES, NO), "no return-to-post, comments header of another node: does not hold");
+    CHECK(!ApolloPiPShouldHoldOverVisibleHome(NO, YES, YES, NO), "pinned, new header, OFF: returns");
+    CHECK(!ApolloPiPShouldHoldOverVisibleHome(YES, YES, YES, NO), "pinned, new header, ON: returns");
+    CHECK(ApolloPiPShouldHoldOverVisibleHome(YES, YES, YES, YES), "pinned, own header, ON: holds");
+}
+
+// Hand-off play/pause: args are wasPlaying, playDecidedSince, latest is play.
+static void TestHandoffShouldPlay(void) {
+    CHECK(ApolloPiPHandoffShouldPlay(YES, NO, NO), "no decision, was playing: plays");
+    CHECK(!ApolloPiPHandoffShouldPlay(NO, NO, YES), "no decision, was paused: stays paused");
+    CHECK(!ApolloPiPHandoffShouldPlay(YES, YES, NO), "pause decided since, was playing: stays paused");
+    CHECK(!ApolloPiPHandoffShouldPlay(NO, YES, NO), "pause decided since, was paused: stays paused");
+    CHECK(ApolloPiPHandoffShouldPlay(YES, YES, YES), "play decided since, was playing: plays");
+    CHECK(ApolloPiPHandoffShouldPlay(NO, YES, YES), "play decided since, was paused: plays");
+}
+
+// Hand-off sound: args are wasAudible, soundDecidedSince, latest is audible.
+static void TestHandoffShouldBeAudible(void) {
+    CHECK(ApolloPiPHandoffShouldBeAudible(YES, NO, NO), "no decision, was audible: audible");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(NO, NO, YES), "no decision, was muted: muted");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(YES, YES, NO), "silence decided since, was audible: silent");
+    CHECK(!ApolloPiPHandoffShouldBeAudible(NO, YES, NO), "silence decided since, was muted: silent");
+    CHECK(ApolloPiPHandoffShouldBeAudible(YES, YES, YES), "audible decided since, was audible: audible");
+    CHECK(ApolloPiPHandoffShouldBeAudible(NO, YES, YES), "audible decided since, was muted: audible");
+}
+
+int main(void) {
+    @autoreleasepool {
+        TestShouldHoldOverVisibleHome();
+        TestCardHoldsSound();
+        TestConflictTable();
+        TestUnmuteOnOpen();
+        TestRemember();
+        TestHeaderAfterCardClose();
+        TestStoredValues();
+        TestHandoffShouldPlay();
+        TestHandoffShouldBeAudible();
+    }
+    if (sFailures) {
+        fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);
+        return 1;
+    }
+    printf("pip_policy_tests: all %d checks passed\n", sChecks);
+    return 0;
+}

@@ -348,6 +348,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloYouTubePlayback.m \
     $(SRC_DIR)/ApolloYouTubeCaptions.xm \
     $(SRC_DIR)/ApolloPictureInPicture.xm \
+    $(SRC_DIR)/ApolloPiPPolicy.m \
     $(SRC_DIR)/ApolloScrollToTop.xm \
     $(SRC_DIR)/ApolloInboxCommentScroll.xm \
     $(SRC_DIR)/ApolloFloatingTabs.xm \

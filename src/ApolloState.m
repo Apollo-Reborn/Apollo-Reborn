@@ -212,6 +212,9 @@ BOOL sPiPStartHidden = NO;
 BOOL sPiPSkipButtons = NO;
 NSInteger sPiPSkipSeconds = 10;
 BOOL sPiPProgressBar = NO;
+NSInteger sPiPSoundConflict = 2; // ApolloPiPSoundConflictClosePiP
+NSInteger sPiPUnmuteOnOpen = 2;  // ApolloPiPUnmuteOnOpenNever
+BOOL sPiPReturnToPost = YES;
 
 NSInteger sNSFWBlurOverride = 0;
 BOOL sTagFilterEnabled = NO;
