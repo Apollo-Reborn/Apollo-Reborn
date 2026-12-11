@@ -70,6 +70,7 @@
 #import "ApolloCommon.h"
 #import "ApolloFilterAddPrompt.h"
 #import "ApolloFilterText.h"
+#import "settings/ApolloNewSettings.h"
 #import "ApolloPostFilterStore.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
@@ -1129,20 +1130,26 @@ static CGFloat ApolloFBFooterHeight(UITableView *tableView, UIView *footer) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     ApolloFBScreen *screen = ApolloFBScreenFor(self);
-    if (!screen) return %orig;
-    ApolloFBRow row = [screen rowAtIndexPath:indexPath];
-    if (!ApolloFBIsNativeSection(indexPath.section) || row.kind == ApolloFBRowHeading) {
-        return [screen cellForRow:row atIndexPath:indexPath];
-    }
-    NSIndexPath *native = [screen nativeIndexPathForRow:row inSection:indexPath.section];
-    if (!native) return [screen placeholderCellAtIndexPath:indexPath];
-    screen.activeDisplayIndexPath = indexPath;
     UITableViewCell *cell = nil;
-    @try {
-        cell = %orig((UITableView *)screen.facade, native);
-    } @finally {
-        screen.activeDisplayIndexPath = nil;
+    if (!screen) {
+        cell = %orig;
+    } else {
+        ApolloFBRow row = [screen rowAtIndexPath:indexPath];
+        NSIndexPath *native = nil;
+        if (!ApolloFBIsNativeSection(indexPath.section) || row.kind == ApolloFBRowHeading) {
+            cell = [screen cellForRow:row atIndexPath:indexPath];
+        } else if (!(native = [screen nativeIndexPathForRow:row inSection:indexPath.section])) {
+            cell = [screen placeholderCellAtIndexPath:indexPath];
+        } else {
+            screen.activeDisplayIndexPath = indexPath;
+            @try {
+                cell = %orig((UITableView *)screen.facade, native);
+            } @finally {
+                screen.activeDisplayIndexPath = nil;
+            }
+        }
     }
+    ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsScreenTitle((UIViewController *)self));
     return cell;
 }
 

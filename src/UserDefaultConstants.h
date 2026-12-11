@@ -8,6 +8,10 @@ static NSString *const UDKeySettingsTabShortcuts = @"SettingsTabShortcuts";
 // 4 existing installation. The preset records a starting point, never a policy.
 static NSString *const UDKeySetupAssistantState = @"ApolloRebornSetupAssistantState";
 static NSString *const UDKeySetupPreset = @"ApolloRebornSetupPreset";
+// Identifiers of the new settings (ApolloNewSettings.m) whose row the user has
+// tapped, or that were already there on a new install. Not registered: absent
+// until the first launch with the list.
+static NSString *const UDKeyNewSettingsSeen = @"ApolloRebornNewSettingsSeen";
 // Optional iOS 27 Siri framework's preference; default OFF. The actor owns
 // state, with no duplicate BOOL mirror (Shortcuts can change it out of UI).
 static NSString *const UDKeySiriContentIndexing = @"ApolloSiriContentEnabled";
