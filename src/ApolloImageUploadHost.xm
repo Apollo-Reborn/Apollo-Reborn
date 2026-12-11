@@ -694,6 +694,7 @@ static BOOL ApolloSubmitURLStringLooksLikeHostedMedia(NSString *urlString) {
     NSURL *url = [NSURL URLWithString:urlString];
     NSString *host = url.host.lowercaseString ?: @"";
     if ([host isEqualToString:@"imgur.com"] || [host hasSuffix:@".imgur.com"]) return YES;
+    if ([host isEqualToString:@"imgchest.com"] || [host hasSuffix:@".imgchest.com"]) return YES;
     if ([host isEqualToString:@"redd.it"] || [host hasSuffix:@".redd.it"]) return YES;
     if ([host containsString:@"reddit-uploaded-media"] || [host containsString:@"reddit-uploaded-video"]) return YES;
     return NO;
