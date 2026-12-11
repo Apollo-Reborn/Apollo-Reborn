@@ -330,13 +330,20 @@ async function detectionTests() {
     await test('checklist: an unticked box is named, with the device tester hint', () => {
         const checklist = withBox(CHECKLIST, 'a person tried it', false);
         const line = problems(prBody({ checklist })).find((l) => l.startsWith('**Checklist:**'));
-        requireThat(line && line.includes('"a person tried it"') && !line.includes('"both builds"'), `got ${line}`);
+        requireThat(line && line.includes('"a person tried it"') && !line.includes('"Liquid Glass on and off"'), `got ${line}`);
         requireThat(line.includes('Needs a device tester'), 'hints at the device tester box');
     });
 
     await test('checklist: an unticked build box gets no device tester hint', () => {
         const line = problems(prBody({ checklist: withBox(CHECKLIST, 'make package', false) })).find((l) => l.startsWith('**Checklist:**'));
         requireThat(line && line.includes('"`make package` passes"') && !line.includes('device tester'), `got ${line}`);
+    });
+
+    await test('checklist: the build box from the older template still counts', () => {
+        const checklist = CHECKLIST.replace(/^- \[x\] I tested with Liquid Glass on and off.*$/m,
+            '- [x] I tested both the Standard and the Liquid Glass build.');
+        requireThat(checklist !== CHECKLIST, 'swapped in the old wording');
+        requireEqual(problems(prBody({ checklist })), [], 'passes');
     });
 
     await test('checklist: deleting boxes fails', () => {

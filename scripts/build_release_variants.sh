@@ -8,22 +8,20 @@ IPA_PATH=""
 DEB_PATH=""
 OUTPUT_DIR="${REPO_DIR}/dist/out"
 NAME_PREFIX="Apollo"
-BUILD_GLASS_ICONS=1
 WIDGET_APPEX=""
 
 usage() {
     echo "Usage: $0 --ipa <Apollo.ipa> [--deb <packages/*.deb>] [--output-dir <dir>] [--name-prefix <name>]"
-    echo "          [--no-glass-icons] [--widget-appex <ApolloRebornWidgets.appex>]"
+    echo "          [--widget-appex <ApolloRebornWidgets.appex>]"
     echo ""
-    echo "Builds the six distributable IPA variants used by AltStore/SideStore/Feather:"
-    echo "  1. standard"
-    echo "  2. no-extensions"
-    echo "  3. standard + Liquid Glass"
-    echo "  4. no-extensions + Liquid Glass"
-    echo "  5. standard + Liquid Glass icons-only"
-    echo "  6. no-extensions + Liquid Glass icons-only"
+    echo "Builds the two distributable IPAs used by AltStore/SideStore/Feather:"
+    echo "  1. Apollo Reborn (<name>.ipa)"
+    echo "  2. Apollo Reborn No Extensions (<name>-NOEXTENSIONS.ipa)"
     echo ""
-    echo "  --no-glass-icons   skip variants 5 and 6 (PR test builds)"
+    echo "Both carry the Liquid Glass patch and install on the same iOS versions as"
+    echo "the stock app. Liquid Glass only turns on with iOS 26+, where"
+    echo "Settings > Interface can switch it off."
+    echo ""
     echo "  --widget-appex     inject this prebuilt ApolloRebornWidgets.appex instead of"
     echo "                     building it with xcodegen + xcodebuild (CI cache hit)"
 }
@@ -117,10 +115,6 @@ while [[ $# -gt 0 ]]; do
             NAME_PREFIX="$2"
             shift 2
             ;;
-        --no-glass-icons)
-            BUILD_GLASS_ICONS=0
-            shift
-            ;;
         --widget-appex)
             WIDGET_APPEX="$2"
             shift 2
@@ -208,12 +202,17 @@ PY
 APP_BUILD_VERSION="$(read_source_build_version)"
 
 BASE_NAME="${NAME_PREFIX}-Reborn-${TWEAK_VERSION}"
-STANDARD_IPA="${OUTPUT_DIR}/${BASE_NAME}.ipa"
-NOEXT_IPA="${OUTPUT_DIR}/${BASE_NAME}-NOEXTENSIONS.ipa"
-GLASS_IPA="${OUTPUT_DIR}/${BASE_NAME}-GLASS.ipa"
-NOEXT_GLASS_IPA="${OUTPUT_DIR}/${BASE_NAME}-GLASS-NOEXTENSIONS.ipa"
-GLASS_ICONS_IPA="${OUTPUT_DIR}/${BASE_NAME}-GLASSICONS.ipa"
-NOEXT_GLASS_ICONS_IPA="${OUTPUT_DIR}/${BASE_NAME}-GLASSICONS-NOEXTENSIONS.ipa"
+# The injected IPAs without the Liquid Glass patch are only steps toward the
+# two shipped IPAs, so they stay out of the output directory (releases upload
+# every IPA in it).
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+STANDARD_IPA="${WORK_DIR}/${BASE_NAME}.ipa"
+NOEXT_IPA="${WORK_DIR}/${BASE_NAME}-NOEXTENSIONS.ipa"
+# Up to 4.2.0 these were -GLASS and -GLASS-NOEXTENSIONS beside unpatched IPAs
+# with these names; update_source_json.py tells them apart by version.
+GLASS_IPA="${OUTPUT_DIR}/${BASE_NAME}.ipa"
+NOEXT_GLASS_IPA="${OUTPUT_DIR}/${BASE_NAME}-NOEXTENSIONS.ipa"
 
 echo "Input IPA     : $IPA_PATH"
 echo "Tweak DEB     : $DEB_PATH"
@@ -222,11 +221,10 @@ echo "Tweak version : $TWEAK_VERSION"
 echo "Build version : $APP_BUILD_VERSION"
 echo "Output dir    : $OUTPUT_DIR"
 
-rm -f "$STANDARD_IPA" "$NOEXT_IPA" "$GLASS_IPA" "$NOEXT_GLASS_IPA" \
-      "$GLASS_ICONS_IPA" "$NOEXT_GLASS_ICONS_IPA"
+rm -f "$GLASS_IPA" "$NOEXT_GLASS_IPA"
 
 # Build the widget appex once; the inject-widgets module injects this prebuilt
-# product into the standard variant (Glass variants inherit it). A caller that
+# product into the standard IPA (the patched IPA inherits it). A caller that
 # already has the product (CI cache hit) passes it via --widget-appex.
 WIDGETS_MODULE="inject-widgets"
 if [[ -n "$WIDGET_APPEX" ]]; then
@@ -240,14 +238,8 @@ fi
 VERSIONS_MODULE="patch-bundle-versions:${TWEAK_VERSION}:${APP_BUILD_VERSION}"
 SCHEMES_MODULE="inject-url-schemes:${DEFAULT_URL_SCHEMES}"
 
-if [[ $BUILD_GLASS_ICONS -eq 1 ]]; then
-    TOTAL_STEPS=6
-else
-    TOTAL_STEPS=4
-fi
-
 echo ""
-echo "[1/${TOTAL_STEPS}] Building standard injected IPA..."
+echo "[1/4] Building standard injected IPA..."
 # cyan injects the tweak dylibs + CydiaSubstrate.framework into the stock base
 # IPA. Its output is only an intermediate that apply-patches.sh unpacks again
 # right away, so write it stored (-c 0): deflating ~300 MB of app contents is
@@ -259,9 +251,9 @@ cyan -i "$IPA_PATH" -f "$DEB_PATH" -o "$STANDARD_IPA" -c 0
 # Everything else for the standard variant in ONE unpack/repack: strip the
 # CydiaSubstrate arm64e slice, install the manual + legacy Safari extensions,
 # repair the Open-in-Apollo share extension, set versions, and inject the
-# widget extension. The GLASS and GLASSICONS variants are derived from this IPA
-# below and inherit all of it; the no-extensions variants have no appex and
-# omit the extension/widget modules.
+# widget extension. The Apollo Reborn IPA is derived from this one below and
+# inherits all of it; the no-extensions IPAs have no appex and omit the
+# extension/widget modules.
 apply_patches_in_place "$STANDARD_IPA" \
     --module backup-document \
     --module enable-promotion \
@@ -270,11 +262,10 @@ apply_patches_in_place "$STANDARD_IPA" \
     --module fix-openin-extension \
     --module "$VERSIONS_MODULE" \
     --module "$SCHEMES_MODULE" \
-    --module "$WIDGETS_MODULE" \
-    --module stamp-build-variant:ipa
+    --module "$WIDGETS_MODULE"
 
 echo ""
-echo "[2/${TOTAL_STEPS}] Building no-extensions injected IPA..."
+echo "[2/4] Building no-extensions injected IPA..."
 # `cyan -e` injects the tweak AND strips all PlugIns (the no-extensions variant);
 # the orchestrator then strips the CydiaSubstrate arm64e slice, sets versions,
 # and injects the default URL schemes in one unpack/repack.
@@ -284,11 +275,10 @@ apply_patches_in_place "$NOEXT_IPA" \
     --module enable-promotion \
     --module strip-substrate-arm64e \
     --module "$VERSIONS_MODULE" \
-    --module "$SCHEMES_MODULE" \
-    --module stamp-build-variant:ipa-noext
+    --module "$SCHEMES_MODULE"
 
 echo ""
-echo "[3/${TOTAL_STEPS}] Applying Liquid Glass patch to standard IPA..."
+echo "[3/4] Applying Liquid Glass patch to standard IPA..."
 bash "$APPLY_PATCHES" --ipa "$STANDARD_IPA" -o "$GLASS_IPA" \
     --module liquid-glass-binary \
     --module liquid-glass-assets \
@@ -296,32 +286,13 @@ bash "$APPLY_PATCHES" --ipa "$STANDARD_IPA" -o "$GLASS_IPA" \
     --module stamp-build-variant:glass
 
 echo ""
-echo "[4/${TOTAL_STEPS}] Applying Liquid Glass patch to no-extensions IPA..."
+echo "[4/4] Applying Liquid Glass patch to no-extensions IPA..."
 bash "$APPLY_PATCHES" --ipa "$NOEXT_IPA" -o "$NOEXT_GLASS_IPA" \
     --module liquid-glass-binary \
     --module liquid-glass-assets \
     --module "$VERSIONS_MODULE" \
     --module stamp-build-variant:glass-noext
 
-if [[ $BUILD_GLASS_ICONS -eq 1 ]]; then
-    echo ""
-    echo "[5/6] Applying Liquid Glass icons-only patch to standard IPA..."
-    bash "$APPLY_PATCHES" --ipa "$STANDARD_IPA" -o "$GLASS_ICONS_IPA" \
-        --module liquid-glass-assets \
-        --module "$VERSIONS_MODULE" \
-        --module stamp-build-variant:glassicons
-
-    echo ""
-    echo "[6/6] Applying Liquid Glass icons-only patch to no-extensions IPA..."
-    bash "$APPLY_PATCHES" --ipa "$NOEXT_IPA" -o "$NOEXT_GLASS_ICONS_IPA" \
-        --module liquid-glass-assets \
-        --module "$VERSIONS_MODULE" \
-        --module stamp-build-variant:glassicons-noext
-fi
-
 echo ""
 echo "Created:"
-printf '  %s\n' "$STANDARD_IPA" "$NOEXT_IPA" "$GLASS_IPA" "$NOEXT_GLASS_IPA"
-if [[ $BUILD_GLASS_ICONS -eq 1 ]]; then
-    printf '  %s\n' "$GLASS_ICONS_IPA" "$NOEXT_GLASS_ICONS_IPA"
-fi
+printf '  %s\n' "$GLASS_IPA" "$NOEXT_GLASS_IPA"
