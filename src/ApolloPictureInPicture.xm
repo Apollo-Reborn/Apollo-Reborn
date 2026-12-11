@@ -65,6 +65,7 @@ extern AVPlayer *ApolloVideoUnmute_GetPlayerFromVideoNode(id videoNode);
 extern void ApolloVideoUnmute_SyncMuteButtonIcon(id richMediaNode, BOOL isMuted);
 extern void ApolloVideoUnmute_ClearProtectionIfPlayer(AVPlayer *player);
 extern BOOL ApolloVideoUnmute_IsNavigatingBack(void);
+extern BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player);
 extern void ApolloVideoUnmute_NotePlayerDeliberatelyStopped(AVPlayer *player);
 // Exported from ApolloSwipeUpComments.xm. A media pane leaves the fullscreen
 // pager visible, so hidden comments-header lifecycle callbacks must not pause
@@ -97,6 +98,58 @@ static BOOL PiPNodeIsShareable(id videoNode) {
     SEL sel = @selector(allowPlayerLayerToBeShareable);
     if (![videoNode respondsToSelector:sel]) return NO;
     return ((BOOL (*)(id, SEL))objc_msgSend)(videoNode, sel);
+}
+
+// Process-wide weak registry of EVERY AVPictureInPictureController, including
+// Apollo's own (fullscreen viewer) ones we never see a reference to. With feed
+// autoplay on, the fullscreen viewer shares the inline AVPlayer, and Apollo's
+// own controller is the one that starts system PiP on a home swipe. Without
+// knowing about it, our inline controller would arm a SECOND controller on the
+// same player during background churn, and its 0.7s failsafe — seeing only its
+// own controller inactive — would pause the player, making iOS close Apollo's
+// PiP window ~1s after the swipe. Filled by the AVPictureInPictureController
+// init hooks below; guarded by @synchronized on the table since init can run off
+// the main thread.
+static NSHashTable<AVPictureInPictureController *> *PiPControllerRegistry(void) {
+    static NSHashTable *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        table = [NSHashTable weakObjectsHashTable];
+    });
+    return table;
+}
+
+static void PiPRegisterController(AVPictureInPictureController *controller) {
+    if (!controller) return;
+    NSHashTable *table = PiPControllerRegistry();
+    @synchronized (table) {
+        [table addObject:controller];
+    }
+}
+
+// Is some PiP controller NOT in `excluding` (compared by pointer) currently
+// active for `player` (or for any player when `player` is nil)? Used to leave
+// playback alone when Apollo's own controller already owns system PiP.
+static BOOL PiPOtherControllerActiveForPlayer(AVPlayer *player, NSArray *excluding) {
+    NSHashTable *table = PiPControllerRegistry();
+    NSArray<AVPictureInPictureController *> *snapshot;
+    @synchronized (table) {
+        snapshot = table.allObjects;
+    }
+    for (AVPictureInPictureController *controller in snapshot) {
+        BOOL excluded = NO;
+        for (id other in excluding) {
+            if (other == controller) { excluded = YES; break; }
+        }
+        if (excluded) continue;
+        if (!controller.pictureInPictureActive) continue;
+        if (!player) return YES;
+        if (controller.playerLayer.player == player) return YES;
+        if (@available(iOS 15.0, *)) {
+            if (controller.contentSource.playerLayer.player == player) return YES;
+        }
+    }
+    return NO;
 }
 
 // Does the currently-playing item carry an audio track? This is what separates
@@ -603,6 +656,19 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // time — possible=0).
 @property (nonatomic, assign) BOOL nativePiPBornUnderPlayback;
 @property (nonatomic, assign) BOOL inlineNativePiPBornUnderPlayback;
+// YES between the inline controller's WillStart and DidStart/failed/stop
+// callbacks. In that window the controller is STARTING but
+// pictureInPictureActive is still NO. The fullscreen guard in
+// armInlineNativePiPForVideoNode:player: reads it so it does not retire the
+// controller mid-start (nil-ing its delegate / dropping the strong ref can fail
+// the start or leave the PiP that does appear with no delegate); it defers the
+// retire instead (inlineNativePiPDisarmWhenIdle). The shared disarm helper does
+// not read it: its other callers keep their existing behaviour.
+@property (nonatomic, assign) BOOL inlineNativePiPStarting;
+// A disarm the fullscreen guard asked for while the inline controller was
+// starting or active; carried out when that start fails or the PiP stops, and
+// only if fullscreen still owns the player by then.
+@property (nonatomic, assign) BOOL inlineNativePiPDisarmWhenIdle;
 
 // YES for a card created from the fullscreen viewer's PiP button. Such a card
 // has no inline video-node identity (owned players only) — it floats until
@@ -2354,6 +2420,33 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)armInlineNativePiPForVideoNode:(id)videoNode player:(AVPlayer *)player {
     if (@available(iOS 15.0, *)) {
         if (self.active) return; // the floating card's controller owns native PiP
+        // Apollo's fullscreen viewer shares this player (feed autoplay) and its
+        // own controller starts system PiP for it; a second controller armed
+        // here would be paired with a failsafe that pauses Apollo's PiP away.
+        // A controller armed earlier for this same player (feed unmute) is
+        // retired too, so it can't compete with the viewer's at a home swipe.
+        // The disarm helper leaves an active PiP alone; one that is still
+        // starting is not torn down mid-start, and an active one can't be
+        // retired now — either way the retire is deferred until the start
+        // settles or the PiP stops.
+        if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(player)) {
+            BOOL retiringArmed = (self.inlineNativePlayer == player);
+            if (retiringArmed && (self.inlineNativePiPStarting || self.inlineNativePiP.pictureInPictureActive)) {
+                self.inlineNativePiPDisarmWhenIdle = YES;
+                ApolloLog(@"[PiP] Inline native PiP is starting or active — fullscreen retire deferred until the start settles or the PiP stops");
+            } else if (retiringArmed) {
+                [self disarmInlineNativePiPIfIdle];
+            }
+            ApolloLog(@"[PiP] Not arming inline native PiP — player %p is presented fullscreen (Apollo's viewer owns PiP for it); retired armed inline controller: %@", player, retiringArmed ? @"yes" : @"no");
+            return;
+        }
+        NSMutableArray *ownControllers = [NSMutableArray array];
+        if (self.inlineNativePiP) [ownControllers addObject:self.inlineNativePiP];
+        if (self.nativePiP) [ownControllers addObject:self.nativePiP];
+        if (PiPOtherControllerActiveForPlayer(nil, ownControllers)) {
+            ApolloLog(@"[PiP] Not arming inline native PiP — another PiP is already active");
+            return;
+        }
         if (self.inlineNativePiP) {
             if (self.inlineNativePlayer == player) {
                 // Already armed on this player — but rebind the bookkeeping node
@@ -2410,6 +2503,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         controller.delegate = (id<AVPictureInPictureControllerDelegate>)self;
         controller.canStartPictureInPictureAutomaticallyFromInline = YES;
         self.inlineNativePiP = controller;
+        self.inlineNativePiPStarting = NO; // a fresh controller has not started anything
+        self.inlineNativePiPDisarmWhenIdle = NO;
         self.inlineNativePlayer = player;
         self.inlineNativeVideoNode = videoNode;
         self.inlineNativePiPBornUnderPlayback =
@@ -2472,19 +2567,45 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         if (controller.pictureInPictureActive) return; // system PiP running — leave it
         controller.delegate = nil;
         self.inlineNativePiP = nil;
+        self.inlineNativePiPStarting = NO;
+        self.inlineNativePiPDisarmWhenIdle = NO;
         self.inlineNativePlayer = nil;
         self.inlineNativeVideoNode = nil;
         ApolloLog(@"[PiP] Inline native PiP disarmed");
     }
 }
 
+// Settles a retire the fullscreen guard deferred. Fullscreen may have been
+// dismissed since, and the feed may have reclaimed the player — then this
+// controller is the feed's legitimate one again, so only retire it while
+// fullscreen still owns the player.
+- (void)carryOutDeferredInlineNativePiPRetire {
+    self.inlineNativePiPDisarmWhenIdle = NO;
+    if (ApolloVideoUnmute_IsPlayerPresentedFullscreen(self.inlineNativePlayer)) {
+        ApolloLog(@"[PiP] Carrying out the deferred fullscreen retire");
+        [self disarmInlineNativePiPIfIdle];
+    } else {
+        ApolloLog(@"[PiP] Deferred fullscreen retire dropped — fullscreen no longer owns the player; keeping the inline controller");
+    }
+}
+
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
     ApolloLog(@"[PiP] Native PiP starting — hiding in-app card");
     self.card.hidden = YES;
+    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = YES;
+}
+
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller == self.inlineNativePiP) {
+        // pictureInPictureActive is YES from here, which guards the disarm on its own.
+        self.inlineNativePiPStarting = NO;
+        ApolloLog(@"[PiP] Inline native PiP started");
+    }
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
     ApolloLog(@"[PiP] Native PiP stopped");
+    if (controller == self.inlineNativePiP) self.inlineNativePiPStarting = NO;
     // X-closed from the home screen (app still backgrounded): the handoff is
     // over and the player is stopped — release the handoff claim so music we
     // paused gets its resume cue now. A stop that restores into the app runs
@@ -2506,6 +2627,13 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // still be backgrounded.
     if (controller == self.inlineNativePiP) {
         PiPRewindIfStoppedAtEnd(self.inlineNativePlayer);
+        // The fullscreen guard asked to retire this controller while it was
+        // starting or active; the PiP has stopped now, so settle that (after
+        // the rewind above, which needs inlineNativePlayer).
+        if (self.inlineNativePiPDisarmWhenIdle) {
+            ApolloLog(@"[PiP] Inline PiP stopped — settling the deferred fullscreen retire");
+            [self carryOutDeferredInlineNativePiPRetire];
+        }
     }
 }
 
@@ -2519,6 +2647,13 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller
     failedToStartPictureInPictureWithError:(NSError *)error {
     ApolloLogError(@"[PiP] Native PiP failed to start: %@", error);
+    if (controller == self.inlineNativePiP) {
+        self.inlineNativePiPStarting = NO;
+        if (self.inlineNativePiPDisarmWhenIdle) {
+            ApolloLog(@"[PiP] Inline start failed — settling the deferred fullscreen retire");
+            [self carryOutDeferredInlineNativePiPRetire];
+        }
+    }
 }
 
 // =============================================================================
@@ -2632,6 +2767,14 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
                 AVPlayer *inlinePlayer = weakInline;
                 if (!strongSelf || !inlinePlayer) return;
                 if (strongSelf.inlineNativePiP.pictureInPictureActive) return; // PiP took over — fine
+                // A controller we don't own (Apollo's fullscreen viewer) may
+                // be the one presenting PiP for this shared player — pausing
+                // here would make iOS close its PiP window.
+                NSArray *inlineOwn = strongSelf.inlineNativePiP ? @[strongSelf.inlineNativePiP] : @[];
+                if (PiPOtherControllerActiveForPlayer(inlinePlayer, inlineOwn)) {
+                    ApolloLog(@"[PiP] Inline failsafe: another PiP controller is active for player %p — leaving playback alone", inlinePlayer);
+                    return;
+                }
                 if ([UIApplication sharedApplication].applicationState != UIApplicationStateBackground) return; // user already returned — don't pause a foreground video
                 if (inlinePlayer.rate == 0) return;
                 ApolloLog(@"[PiP] Inline System PiP never started on background — pausing to avoid background audio");
@@ -2688,6 +2831,11 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
                 if (!strongSelf.active || strongSelf.player != cardPlayer) return;
                 if ([UIApplication sharedApplication].applicationState != UIApplicationStateBackground) return;
                 if (strongSelf.nativePiP.pictureInPictureActive) return; // PiP took over — fine
+                NSArray *cardOwn = strongSelf.nativePiP ? @[strongSelf.nativePiP] : @[];
+                if (PiPOtherControllerActiveForPlayer(cardPlayer, cardOwn)) {
+                    ApolloLog(@"[PiP] Card failsafe: another PiP controller is active for player %p — leaving playback alone", cardPlayer);
+                    return;
+                }
                 if (cardPlayer.rate == 0) return; // already paused
                 ApolloLog(@"[PiP] Card System PiP never started on background — pausing to avoid background audio");
                 strongSelf.resumeOnForeground = YES;
@@ -3441,6 +3589,37 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
 // =============================================================================
 
 // ---------------------------------------------------------------------------
+// AVPictureInPictureController init — feeds PiPControllerRegistry so we can see
+// controllers Apollo's own fullscreen viewer creates (see the registry comment).
+// -initWithContentSource: is iOS 15+ (release floor is iOS 14, and the internal
+// Logos generator would add a missing method), so it lives in its own group the
+// %ctor initializes only when the selector exists.
+// ---------------------------------------------------------------------------
+%hook AVPictureInPictureController
+
+- (instancetype)initWithPlayerLayer:(AVPlayerLayer *)playerLayer {
+    id result = %orig;
+    if (result) PiPRegisterController(result);
+    return result;
+}
+
+%end
+
+%group PiPContentSourceInit
+
+%hook AVPictureInPictureController
+
+- (instancetype)initWithContentSource:(AVPictureInPictureControllerContentSource *)contentSource {
+    id result = %orig;
+    if (result) PiPRegisterController(result);
+    return result;
+}
+
+%end
+
+%end
+
+// ---------------------------------------------------------------------------
 // TouchHintVideoNode.didExitVisibleState fires when a video node fully leaves
 // the screen and is THE trigger for Apollo's mute dance (sub_10058cb30 →
 // sub_1003414cc: pause-all broadcast, Ambient downgrade, setMuted:YES).
@@ -3807,6 +3986,10 @@ BOOL ApolloPiP_WillHandleFullscreenDismiss(void) {
         FriendsViewController = friendsVCClass ?: postsVCClass,
         ASVideoNode = asVideoNodeClass
     );
+
+    if ([AVPictureInPictureController instancesRespondToSelector:@selector(initWithContentSource:)]) {
+        %init(PiPContentSourceInit);
+    }
 
     ApolloLog(@"[PiP] ctor: hooks initialized");
 }

@@ -2255,6 +2255,17 @@ BOOL ApolloVideoUnmute_IsNavigatingBack(void) {
     return sIsNavigatingBack;
 }
 
+// YES while Apollo's fullscreen media viewer is presented AND showing exactly
+// this player. With feed autoplay on, the viewer shares the inline AVPlayer, and
+// Apollo's OWN fullscreen AVPictureInPictureController is the one that starts
+// system PiP for it on a home swipe. The PiP module uses this to leave such a
+// player alone (no second inline controller, no failsafe pause) so it doesn't
+// fight the viewer's PiP.
+BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player) {
+    if (!player || !sPresentedMediaPageVC) return NO;
+    return GetPlayerFromMediaPageVC(sPresentedMediaPageVC) == player;
+}
+
 // =============================================================================
 // MARK: - PostsSearchResultsViewController playerLayer reclaim (native bug fix)
 // =============================================================================
