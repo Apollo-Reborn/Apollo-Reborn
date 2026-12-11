@@ -2923,6 +2923,14 @@ static BOOL PiPInlineShieldEngaged(AVPlayer *player) {
     return [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
 }
 
+// Consulted by ApolloVideoUnmute.xm's volume-button unmute: the card is up and
+// playing a video with sound, so a volume press is for it.
+BOOL ApolloPiP_CardIsAudible(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    return controller && controller.active && controller.player
+        && !controller.player.muted && !controller.cardIsGifContent;
+}
+
 BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
     if (sPiPSessionHandbackInProgress) return NO;
     ApolloPiPController *controller = sPiPSharedController;
