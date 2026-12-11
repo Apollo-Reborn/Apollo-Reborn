@@ -70,6 +70,9 @@ extern BOOL ApolloPiP_ShouldBlockMuteOfPlayer(AVPlayer *player);
 extern void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer);
 extern void ApolloPiP_NoteInlineVideoAudible(id videoNode, AVPlayer *player);
 extern void ApolloPiP_NoteInlinePlayerMuted(AVPlayer *player);
+// YES while the PiP card is up playing a video with sound (a volume press is
+// then for it, not for an inline video).
+extern BOOL ApolloPiP_CardIsAudible(void);
 // YES while a fullscreen→PiP button dismissal is in flight: the PiP side owns
 // the post-dismissal mute/session state, so the "Remember/Always from Full
 // Screen" re-unmute below must stand down for that one dismissal.
@@ -1288,6 +1291,226 @@ static void RestoreInlineVideoSilencedForViewer(id viewer, BOOL handedToPiP) {
     } else {
         ApolloLog(@"[VideoUnmute] Fullscreen viewer closed - the inline video it muted left the screen meanwhile, leaving it muted");
     }
+}
+
+// =============================================================================
+// MARK: - Volume buttons unmute the video playing inline (issue #1874)
+// =============================================================================
+//
+// Apollo's fullscreen viewer unmutes its video when you press a volume button:
+// MediaPageViewController registers for the system volume notification at init
+// (FUN_10025adfc) and its handler (volumeButtonPressed(notification:) →
+// FUN_1002685d8) unmutes the viewer's player when the change's reason is
+// ExplicitVolumeChange and no other app is playing audio. Nothing else listens,
+// so a video autoplaying muted in the feed or a post's header stays muted
+// however far you turn the volume up.
+//
+// This listens app-wide for the same notification and, when the press is not
+// the viewer's, unmutes the video playing inline on screen by sending the tap
+// its own speaker button sends (muteUnmuteButtonTappedWithSender: →
+// FUN_10058b800). A volume press then does exactly what a tap does: Apollo's
+// unmute (FUN_100341894: Playback session, setMuted:NO, activeAudioPlayer) and
+// the tweak's tap hook below ("Unmute Videos in Feed" Remember memory, the one
+// audible feed video, resuming a force-paused video, PiP audio hand-off). No
+// second unmute path with its own rules.
+//
+// It stays out of the way when:
+//   - the change isn't a button press (Reason != ExplicitVolumeChange), the
+//     app isn't active, or a fullscreen viewer is up (its listener owns it);
+//   - another app is playing audio (secondaryAudioShouldBeSilencedHint, the
+//     viewer's own test) or the PiP card is playing with sound;
+//   - a screen is presented over it (a sheet or an alert): the press is
+//     about that, not the video behind it;
+//   - a video on screen already has sound: the press is just a volume change.
+// Only a playing video that shows a mute button counts. When several muted
+// videos play at once (two short videos in the feed, or the feed and a post
+// side by side on a wide screen), the one with most of its picture on screen
+// gets the sound.
+
+// Notification and reason key, per platform (the viewer's init and handler
+// pick the same pair on isiOSAppOnMac).
+static NSString *const kVolumeChangeNotificationName = @"SystemVolumeDidChange";
+static NSString *const kVolumeChangeReasonKey = @"Reason";
+static NSString *const kVolumeChangeNotificationNameMac = @"AVSystemController_SystemVolumeDidChangeNotification";
+static NSString *const kVolumeChangeReasonKeyMac = @"AVSystemController_AudioVolumeChangeReasonNotificationParameter";
+static NSString *const kVolumeChangeReasonButtonPress = @"ExplicitVolumeChange";
+static NSString *sVolumeChangeReasonKey = nil;
+
+// The viewer creates an MPVolumeView right before it registers. Keep one alive
+// the same way, so whether presses are delivered never depends on a viewer
+// having been opened. It is never put in a window, so the system volume HUD
+// still shows.
+static UIView *sVolumeNotificationView = nil;
+
+// The app's own top screen in each foreground window: the presented chain
+// followed to its end. A window whose top screen is presented over the app
+// (a sheet, alert or the viewer) yields that screen, which holds no inline
+// video, so presses made there are left alone.
+static UIViewController *VolumeUnmuteTopViewController(UIWindow *window) {
+    UIViewController *viewController = window.rootViewController;
+    while (viewController.presentedViewController
+           && !viewController.presentedViewController.isBeingDismissed) {
+        viewController = viewController.presentedViewController;
+    }
+    return viewController;
+}
+
+// Every visible table under view (feed, comments, profile, search results, and
+// both columns of a split screen). Tab and navigation containers only keep
+// their current child's view in the hierarchy, so a hidden tab or a screen
+// under a push is not walked.
+static void CollectVisibleTableViews(UIView *view, NSMutableArray<UITableView *> *tables) {
+    if (!view || view.hidden || view.alpha < 0.01) return;
+    if ([view isKindOfClass:[UITableView class]]) {
+        [tables addObject:(UITableView *)view];
+        return;
+    }
+    for (UIView *subview in view.subviews) CollectVisibleTableViews(subview, tables);
+}
+
+// Area of the layer's picture inside its window (0 when off screen).
+static CGFloat VisibleAreaOfLayerInWindow(CALayer *layer, UIWindow *window) {
+    if (!layer || !window) return 0;
+    CGRect inWindow = [layer convertRect:layer.bounds toLayer:window.layer];
+    CGRect visible = CGRectIntersection(inWindow, window.layer.bounds);
+    if (CGRectIsNull(visible)) return 0;
+    return visible.size.width * visible.size.height;
+}
+
+// YES when the node's mute button is in a window and not hidden: the video has
+// a sound control (Apollo shows none on a silent GIF).
+static BOOL RichMediaNodeShowsMuteButton(id richMediaNode) {
+    id muteButtonNode = ApolloObjectIvar(richMediaNode, "muteUnmuteButtonNode");
+    if (!muteButtonNode || !NodeViewIsInWindow(muteButtonNode)) return NO;
+    UIView *buttonView = ((UIView *(*)(id, SEL))objc_msgSend)(muteButtonNode, @selector(view));
+    return !buttonView.hidden && buttonView.alpha > 0.01;
+}
+
+static void UnmuteInlineVideoForVolumeButton(void) {
+    // Same test the viewer uses: music or a podcast from another app is
+    // playing, so the press is for it.
+    if ([[AVAudioSession sharedInstance] secondaryAudioShouldBeSilencedHint]) {
+        ApolloLog(@"[VideoUnmute] Volume button: another app is playing audio - leaving videos muted");
+        return;
+    }
+    if (ApolloPiP_CardIsAudible()) {
+        ApolloLog(@"[VideoUnmute] Volume button: the PiP card is playing with sound - leaving videos muted");
+        return;
+    }
+
+    __block id chosenNode = nil;
+    __block AVPlayer *chosenPlayer = nil;
+    __block CGFloat chosenArea = 0;
+    __block BOOL videoAlreadyAudible = NO;
+
+    for (UIWindow *window in ApolloAllWindows()) {
+        if (window.hidden || window.windowLevel != UIWindowLevelNormal) continue;
+        if (window.windowScene.activationState != UISceneActivationStateForegroundActive) continue;
+
+        NSMutableArray<UITableView *> *tables = [NSMutableArray array];
+        CollectVisibleTableViews(VolumeUnmuteTopViewController(window).view, tables);
+
+        for (UITableView *tableView in tables) {
+            EnumerateVisibleRichMediaNodes(tableView, ^(id richMediaNode) {
+                id videoNode = GetVideoNodeFromRichMediaNode(richMediaNode);
+                if (!NodeViewIsInWindow(videoNode)) return;
+
+                // The tap handler reads the player off the node's player layer,
+                // so that is the player that has to be there.
+                AVPlayerLayer *playerLayer = GetPlayerLayerFromVideoNode(videoNode);
+                AVPlayer *player = playerLayer.player;
+                if (!player || ApolloPiP_IsOwnedPlayer(player)) return;
+
+                // Only the node actually showing the picture: a feed cell whose
+                // shared layer moved into the post beside it reads NO here, and
+                // the post's header (the node holding the layer now) counts.
+                CALayer *videoNodeLayer = ((CALayer *(*)(id, SEL))objc_msgSend)(videoNode, @selector(layer));
+                if (!LayerIsInLayerTreeOf(playerLayer, videoNodeLayer)) return;
+                if (!ApolloVideoSwipeFix_LayerIsOnScreen(playerLayer)) return;
+
+                // Playing: rate, or Apollo's autoplay still holding it through a
+                // loop restart (see FeedVideoInAutoplayRange).
+                if ([player rate] <= 0.0f && !FeedVideoInAutoplayRange(richMediaNode)) return;
+
+                if (![player isMuted]) {
+                    videoAlreadyAudible = YES;
+                    return;
+                }
+                if (!RichMediaNodeShowsMuteButton(richMediaNode)) return;
+
+                CGFloat area = VisibleAreaOfLayerInWindow(playerLayer, window);
+                if (area > chosenArea) {
+                    chosenArea = area;
+                    chosenNode = richMediaNode;
+                    chosenPlayer = player;
+                }
+            });
+        }
+    }
+
+    if (videoAlreadyAudible) {
+        ApolloLog(@"[VideoUnmute] Volume button: a video on screen already has sound - just a volume change");
+        return;
+    }
+    if (!chosenNode) {
+        ApolloLog(@"[VideoUnmute] Volume button: no muted video is playing on screen");
+        return;
+    }
+
+    BOOL inCommentsHeader = ApolloReadBoolIvar(chosenNode, "isShownInCommentsHeader", NO);
+    id muteButtonNode = ApolloObjectIvar(chosenNode, "muteUnmuteButtonNode");
+    ApolloLog(@"[VideoUnmute] Volume button: unmuting the %@ video playing on screen (player %p)",
+              inCommentsHeader ? @"post header" : @"feed", chosenPlayer);
+    ((void (*)(id, SEL, id))objc_msgSend)(chosenNode, @selector(muteUnmuteButtonTappedWithSender:),
+                                          muteButtonNode);
+    if (![chosenPlayer isMuted]) return;
+
+    // Apollo's tap flips the icon first and only unmutes through the cell's
+    // actionDelegate. A post header can lack one (that is why the comments
+    // settings above unmute through UnmuteRichMediaNode): put the icon back and
+    // unmute it the same way.
+    SyncMuteButtonIcon(chosenNode, YES);
+    if (inCommentsHeader) {
+        ApolloLog(@"[VideoUnmute] Volume button: the header's tap did not unmute (no action delegate) - unmuting it directly");
+        UnmuteRichMediaNode(chosenNode, GetVideoNodeFromRichMediaNode(chosenNode));
+    } else {
+        ApolloLog(@"[VideoUnmute] Volume button: the feed video's tap did not unmute (no action delegate) - left muted");
+    }
+}
+
+static void HandleSystemVolumeChange(NSNotification *notification) {
+    id reason = sVolumeChangeReasonKey ? notification.userInfo[sVolumeChangeReasonKey] : nil;
+    if (![reason isKindOfClass:[NSString class]]
+        || ![(NSString *)reason isEqualToString:kVolumeChangeReasonButtonPress]) {
+        return;
+    }
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+    // The viewer is up: its own listener unmutes it.
+    if (sPresentedMediaPageVC != nil) return;
+    UnmuteInlineVideoForVolumeButton();
+}
+
+static void InstallVolumeButtonUnmute(void) {
+    BOOL onMac = [[NSProcessInfo processInfo] isiOSAppOnMac];
+    NSString *notificationName = onMac ? kVolumeChangeNotificationNameMac : kVolumeChangeNotificationName;
+    sVolumeChangeReasonKey = onMac ? kVolumeChangeReasonKeyMac : kVolumeChangeReasonKey;
+
+    // Posted off the main thread; everything above walks UIKit.
+    [[NSNotificationCenter defaultCenter] addObserverForName:notificationName
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *notification) {
+        HandleSystemVolumeChange(notification);
+    }];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Class volumeViewClass = NSClassFromString(@"MPVolumeView");
+        if (volumeViewClass && !sVolumeNotificationView) {
+            sVolumeNotificationView = [[volumeViewClass alloc] initWithFrame:CGRectZero];
+        }
+        ApolloLog(@"[VideoUnmute] ctor: volume button unmute installed (%@, volume view %@)",
+                  notificationName, sVolumeNotificationView ? @"created" : @"MISSING");
+    });
 }
 
 // =============================================================================
@@ -2656,6 +2879,8 @@ static void ReclaimSearchResultsPlayerLayers(UIViewController *searchVC, NSStrin
         %init(SearchResultsReclaim, PostsSearchResultsViewController = searchResultsVCClass);
         ApolloLog(@"[VideoUnmute] ctor: search results playerLayer reclaim installed");
     }
+
+    InstallVolumeButtonUnmute();
 
     ApolloLog(@"[VideoUnmute] ctor: hooks initialized");
 }
