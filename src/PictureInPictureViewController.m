@@ -1,6 +1,7 @@
 #import "PictureInPictureViewController.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
+#import "ApolloPiPPolicy.h"
 
 extern NSString *const ApolloPictureInPictureChangedNotification;
 NSString *const ApolloPictureInPictureChangedNotification = @"ApolloPictureInPictureChangedNotification";
@@ -10,48 +11,19 @@ NSString *const ApolloPictureInPictureChangedNotification = @"ApolloPictureInPic
 // and Loop apply to both features and sit in their own clearly-labeled
 // section. Longer explanations live as grey description text inside the cells
 // themselves (the repo-wide subtitle-cell pattern) rather than as footers.
-typedef NS_ENUM(NSInteger, PictureInPictureSection) {
-    PictureInPictureSectionMiniplayer = 0, // "In-App PiP": toggle, position, hidden start
-    PictureInPictureSectionControls,       // "In-App PiP Controls": overlay extras
-    PictureInPictureSectionAutoPiP,        // "System PiP": leave-app handoff toggle
-    PictureInPictureSectionShared,         // "Global Options": Activate For, Loop Videos
-    PictureInPictureSectionCount,
-};
-
-// Row KINDS for the In-App PiP section. Hidden by Default is absent (not
-// greyed) while Default Position is Last Position — which remembers its own
-// hidden state — via miniplayerRows/miniplayerRowAtIndex:.
-typedef NS_ENUM(NSInteger, PictureInPictureMiniplayerRow) {
-    PictureInPictureMiniplayerRowToggle = 0,
-    PictureInPictureMiniplayerRowStartPosition,
-    PictureInPictureMiniplayerRowStartHidden,
-};
-
-// Row KINDS for the Window Controls section. Skip Amount is hidden (the row
-// is absent, not greyed) while Show Skip Buttons is off — index<->kind
-// mapping goes through controlsRows/controlsRowAtIndex:.
-typedef NS_ENUM(NSInteger, PictureInPictureControlsRow) {
-    PictureInPictureControlsRowSkipButtons = 0,
-    PictureInPictureControlsRowSkipSeconds,
-    PictureInPictureControlsRowProgressBar,
-};
-
-typedef NS_ENUM(NSInteger, PictureInPictureSharedRow) {
-    PictureInPictureSharedRowActivation = 0,
-    PictureInPictureSharedRowLoop,
-    PictureInPictureSharedRowCount,
-};
-
+//
+// Sections, in order (the form model has no section IDs; these names are the
+// ones other code refers to in comments):
+//   miniplayer "In-App PiP":          pipEnabled, returnToPost, startPosition, startHidden
+//   sound      "In-App PiP Sound":    soundConflict, unmuteOnOpen
+//   controls   "In-App PiP Controls": skipButtons, skipSeconds, progressBar
+//   system     "System PiP":          nativeEnabled
+//   global     "Global Options":      activation, loop
 @implementation PictureInPictureViewController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Picture-in-Picture";
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self.tableView reloadData];
 }
 
 #pragma mark - Helpers
@@ -82,23 +54,50 @@ typedef NS_ENUM(NSInteger, PictureInPictureSharedRow) {
     return cell;
 }
 
-- (UITableViewCell *)switchCellLabel:(NSString *)label on:(BOOL)on enabled:(BOOL)enabled action:(SEL)action {
-    return [self switchCellLabel:label description:nil on:on enabled:enabled action:action];
+// Form row for a switch with an optional description line. The form's own
+// switchRow has no subtitle, so this is a customRow (README: subtitles are a
+// customRow case) whose cell comes from switchCellLabel:…. `enabled` is read
+// on every configure, like the built-in rows'.
+- (ApolloSettingsRow *)switchRowWithID:(NSString *)rowID
+                                 title:(NSString *)title
+                           description:(NSString *)description
+                                  isOn:(BOOL (^)(void))isOn
+                               enabled:(nullable BOOL (^)(void))enabled
+                                action:(SEL)action {
+    __weak __typeof(self) weakSelf = self;
+    ApolloSettingsRow *row = [ApolloSettingsRow customRowWithID:rowID
+                                                           cell:^UITableViewCell *(__unused UITableView *tableView, ApolloSettingsRow *r) {
+        __strong __typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return [[UITableViewCell alloc] init];
+        return [strongSelf switchCellLabel:title
+                               description:description
+                                        on:isOn()
+                                   enabled:(r.enabled ? r.enabled() : YES)
+                                    action:action];
+    }
+                                                       onSelect:nil];
+    row.enabled = enabled;
+    return row;
 }
 
 // Multi-choice row matching the repo-wide pattern (CustomAPIViewController's
-// "Body Link Previews"/"Autoplay Inline GIFs" etc.): Value1 cell, tap presents
-// an anchored action sheet with a "(Current)" suffix on the active choice.
-- (UITableViewCell *)valueCellLabel:(NSString *)label detail:(NSString *)detail enabled:(BOOL)enabled {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    cell.textLabel.text = label;
-    cell.textLabel.enabled = enabled;
-    cell.detailTextLabel.text = detail;
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-    if (enabled) [self apollo_applyPrimaryTextColorToCell:cell];
-    return cell;
+// "Body Link Previews"/"Autoplay Inline GIFs" etc.): Value1 cell with a
+// disclosure indicator, tap presents an anchored action sheet with a
+// "(Current)" suffix on the active choice. The form dims the title and blocks
+// selection while `enabled` is NO; configure keeps this screen's long-standing
+// look for the rest (disclosure indicator and secondary detail colour always).
+- (ApolloSettingsRow *)valueRowWithID:(NSString *)rowID
+                                title:(NSString *)title
+                               detail:(NSString * (^)(void))detail
+                              enabled:(BOOL (^)(void))enabled
+                             onSelect:(void (^)(void))onSelect {
+    ApolloSettingsRow *row = [ApolloSettingsRow valueRowWithID:rowID title:title detail:detail onSelect:onSelect];
+    row.enabled = enabled;
+    row.configure = ^(UITableViewCell *cell) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    };
+    return row;
 }
 
 - (NSString *)activationModeText {
@@ -119,55 +118,180 @@ typedef NS_ENUM(NSInteger, PictureInPictureSharedRow) {
     }
 }
 
+// Option titles for the two sound pickers, indexed by the policy enum's raw
+// value (so picker index == stored value).
+static NSArray<NSString *> *PiPSoundConflictTitles(void) {
+    return @[ @"PiP Keeps Sound", @"Other Video Takes Sound", @"Close PiP" ];
+}
+
+static NSArray<NSString *> *PiPUnmuteOnOpenTitles(void) {
+    return @[ @"Always", @"Only When I Open It", @"Never" ];
+}
+
+- (NSString *)soundConflictText {
+    return PiPSoundConflictTitles()[(NSUInteger)ApolloPiPSoundConflictFromStored(sPiPSoundConflict)];
+}
+
+- (NSString *)unmuteOnOpenText {
+    return PiPUnmuteOnOpenTitles()[(NSUInteger)ApolloPiPUnmuteOnOpenFromStored(sPiPUnmuteOnOpen)];
+}
+
 - (NSString *)skipSecondsText {
     return [NSString stringWithFormat:@"%ld Seconds", (long)sPiPSkipSeconds];
 }
 
-// The In-App PiP section's rows in display order. Hidden by Default appears
-// only for fixed-corner Default Positions; Last Position remembers its own
-// hidden state, so the row is omitted there.
-- (NSArray<NSNumber *> *)miniplayerRows {
-    NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
-        @(PictureInPictureMiniplayerRowToggle),
-        @(PictureInPictureMiniplayerRowStartPosition), nil];
-    if (sPiPStartPosition != ApolloPiPStartPositionLastPosition) {
-        [rows addObject:@(PictureInPictureMiniplayerRowStartHidden)];
-    }
-    return rows;
+// Shared (Global Options) rows stay live while either capability is on.
+- (BOOL)anyPiPEnabled {
+    return sPiPEnabled || sPiPNativeEnabled;
 }
 
-- (PictureInPictureMiniplayerRow)miniplayerRowAtIndex:(NSInteger)index {
-    NSArray<NSNumber *> *rows = [self miniplayerRows];
-    if (index < 0 || index >= (NSInteger)rows.count) return PictureInPictureMiniplayerRowToggle;
-    return (PictureInPictureMiniplayerRow)rows[(NSUInteger)index].integerValue;
+#pragma mark - Form
+
+- (NSArray<ApolloSettingsSection *> *)buildForm {
+    __weak __typeof(self) weakSelf = self;
+    BOOL (^inAppEnabled)(void) = ^BOOL { return sPiPEnabled; };
+    BOOL (^anyEnabled)(void) = ^BOOL { return [weakSelf anyPiPEnabled]; };
+
+    // miniplayer: "In-App PiP"
+    ApolloSettingsRow *pipEnabled =
+        [self switchRowWithID:@"pipEnabled"
+                        title:@"Enable In-App PiP"
+                  description:@"Video playback continues in miniplayer as you scroll through comments."
+                         isOn:^BOOL { return sPiPEnabled; }
+                      enabled:nil
+                       action:@selector(miniPlayerChanged:)];
+
+    ApolloSettingsRow *returnToPost =
+        [self switchRowWithID:@"returnToPost"
+                        title:@"Return Video to Post When Scrolled Back"
+                  description:@"When off, the miniplayer keeps playing until you close it."
+                         isOn:^BOOL { return sPiPReturnToPost; }
+                      enabled:inAppEnabled
+                       action:@selector(returnToPostChanged:)];
+
+    ApolloSettingsRow *startPosition =
+        [self valueRowWithID:@"startPosition"
+                       title:@"Default Position"
+                      detail:^NSString * { return [weakSelf startPositionText]; }
+                     enabled:inAppEnabled
+                    onSelect:^{
+        [weakSelf presentStartPositionSheetFromSourceView:[weakSelf cellForRowID:@"startPosition"]];
+    }];
+
+    // Hidden by Default is absent (not greyed) while Default Position is Last
+    // Position, which remembers its own hidden state.
+    ApolloSettingsRow *startHidden =
+        [self switchRowWithID:@"startHidden"
+                        title:@"Hidden by Default"
+                  description:@"Miniplayer starts in hidden state against edge of screen."
+                         isOn:^BOOL { return sPiPStartHidden; }
+                      enabled:inAppEnabled
+                       action:@selector(startHiddenChanged:)];
+    startHidden.visible = ^BOOL { return sPiPStartPosition != ApolloPiPStartPositionLastPosition; };
+
+    // sound: "In-App PiP Sound". Both pickers have no icons and stay live
+    // while the in-app miniplayer is on.
+    ApolloSettingsRow *soundConflict =
+        [self valueRowWithID:@"soundConflict"
+                       title:@"When Another Video Gets Sound"
+                      detail:^NSString * { return [weakSelf soundConflictText]; }
+                     enabled:inAppEnabled
+                    onSelect:^{
+        [weakSelf presentSoundConflictPicker];
+    }];
+    // The title is long, so the value goes on a subtitle line instead of
+    // being truncated beside it.
+    soundConflict.detailAsSubtitle = YES;
+
+    ApolloSettingsRow *unmuteOnOpen =
+        [self valueRowWithID:@"unmuteOnOpen"
+                       title:@"Unmute When Opened"
+                      detail:^NSString * { return [weakSelf unmuteOnOpenText]; }
+                     enabled:inAppEnabled
+                    onSelect:^{
+        [weakSelf presentUnmuteOnOpenPicker];
+    }];
+    unmuteOnOpen.detailAsSubtitle = YES; // matches Sound Conflict above
+
+    // controls: "In-App PiP Controls"
+    ApolloSettingsRow *skipButtons =
+        [self switchRowWithID:@"skipButtons"
+                        title:@"Show Skip Buttons"
+                  description:nil
+                         isOn:^BOOL { return sPiPSkipButtons; }
+                      enabled:inAppEnabled
+                       action:@selector(skipButtonsChanged:)];
+
+    // Skip Amount is absent (not greyed) while Show Skip Buttons is off.
+    ApolloSettingsRow *skipSeconds =
+        [self valueRowWithID:@"skipSeconds"
+                       title:@"Skip Amount"
+                      detail:^NSString * { return [weakSelf skipSecondsText]; }
+                     enabled:inAppEnabled
+                    onSelect:^{
+        [weakSelf presentSkipSecondsSheetFromSourceView:[weakSelf cellForRowID:@"skipSeconds"]];
+    }];
+    skipSeconds.visible = ^BOOL { return sPiPSkipButtons; };
+
+    ApolloSettingsRow *progressBar =
+        [self switchRowWithID:@"progressBar"
+                        title:@"Show Progress Bar"
+                  description:nil
+                         isOn:^BOOL { return sPiPProgressBar; }
+                      enabled:inAppEnabled
+                       action:@selector(progressBarChanged:)];
+
+    // system: "System PiP". Mirrors Apple's own toggle wording for this
+    // behavior (Settings > General > Picture in Picture: "Start PiP
+    // Automatically").
+    ApolloSettingsRow *nativeEnabled =
+        [self switchRowWithID:@"nativeEnabled"
+                        title:@"Enable PiP When Leaving App"
+                  description:@"Video playback continues in system PiP window when leaving Apollo."
+                         isOn:^BOOL { return sPiPNativeEnabled; }
+                      enabled:nil
+                       action:@selector(nativeChanged:)];
+
+    // global: "Global Options"
+    ApolloSettingsRow *activation =
+        [self valueRowWithID:@"activation"
+                       title:@"Activate For"
+                      detail:^NSString * { return [weakSelf activationModeText]; }
+                     enabled:anyEnabled
+                    onSelect:^{
+        [weakSelf presentActivationModeSheetFromSourceView:[weakSelf cellForRowID:@"activation"]];
+    }];
+
+    ApolloSettingsRow *loop =
+        [self switchRowWithID:@"loop"
+                        title:@"Loop Videos"
+                  description:nil
+                         isOn:^BOOL { return sPiPLoop; }
+                      enabled:anyEnabled
+                       action:@selector(loopChanged:)];
+
+    return @[
+        [ApolloSettingsSection sectionWithTitle:@"In-App PiP"
+                                         footer:nil
+                                           rows:@[ pipEnabled, returnToPost, startPosition, startHidden ]],
+        // sound: placed by order, right after the miniplayer section.
+        [ApolloSettingsSection sectionWithTitle:@"In-App PiP Sound"
+                                         footer:@"Applies to the in-app miniplayer only."
+                                           rows:@[ soundConflict, unmuteOnOpen ]],
+        [ApolloSettingsSection sectionWithTitle:@"In-App PiP Controls"
+                                         footer:nil
+                                           rows:@[ skipButtons, skipSeconds, progressBar ]],
+        [ApolloSettingsSection sectionWithTitle:@"System PiP"
+                                         footer:@"This doesn't apply to fullscreen videos, which Apollo already supports. "
+                                                @"In feeds, only unmuted videos can trigger it."
+                                           rows:@[ nativeEnabled ]],
+        [ApolloSettingsSection sectionWithTitle:@"Global Options"
+                                         footer:nil
+                                           rows:@[ activation, loop ]],
+    ];
 }
 
-- (NSIndexPath *)indexPathForMiniplayerRow:(PictureInPictureMiniplayerRow)row {
-    NSUInteger index = [[self miniplayerRows] indexOfObject:@(row)];
-    if (index == NSNotFound) return nil;
-    return [NSIndexPath indexPathForRow:(NSInteger)index inSection:PictureInPictureSectionMiniplayer];
-}
-
-// The Window Controls section's rows in display order. Skip Amount appears
-// only while Show Skip Buttons is on.
-- (NSArray<NSNumber *> *)controlsRows {
-    NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObject:@(PictureInPictureControlsRowSkipButtons)];
-    if (sPiPSkipButtons) [rows addObject:@(PictureInPictureControlsRowSkipSeconds)];
-    [rows addObject:@(PictureInPictureControlsRowProgressBar)];
-    return rows;
-}
-
-- (PictureInPictureControlsRow)controlsRowAtIndex:(NSInteger)index {
-    NSArray<NSNumber *> *rows = [self controlsRows];
-    if (index < 0 || index >= (NSInteger)rows.count) return PictureInPictureControlsRowSkipButtons;
-    return (PictureInPictureControlsRow)rows[(NSUInteger)index].integerValue;
-}
-
-- (NSIndexPath *)indexPathForControlsRow:(PictureInPictureControlsRow)row {
-    NSUInteger index = [[self controlsRows] indexOfObject:@(row)];
-    if (index == NSNotFound) return nil;
-    return [NSIndexPath indexPathForRow:(NSInteger)index inSection:PictureInPictureSectionControls];
-}
+#pragma mark - Sheets
 
 // UIAlertAction accepts an image via the long-stable "image" KVC key.
 // Takes the first symbol name that resolves (fallback chain); purely
@@ -258,6 +382,26 @@ static void PiPSetSheetActionIcon(UIAlertAction *action, NSArray<NSString *> *sy
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)presentSoundConflictPicker {
+    __weak __typeof(self) weakSelf = self;
+    ApolloSettingsPresentPicker(self, [self cellForRowID:@"soundConflict"], @"When Another Video Gets Sound",
+                                PiPSoundConflictTitles(),
+                                (NSInteger)ApolloPiPSoundConflictFromStored(sPiPSoundConflict),
+                                ^(NSInteger picked) {
+        [weakSelf setSoundConflict:picked];
+    });
+}
+
+- (void)presentUnmuteOnOpenPicker {
+    __weak __typeof(self) weakSelf = self;
+    ApolloSettingsPresentPicker(self, [self cellForRowID:@"unmuteOnOpen"], @"Unmute When Opened",
+                                PiPUnmuteOnOpenTitles(),
+                                (NSInteger)ApolloPiPUnmuteOnOpenFromStored(sPiPUnmuteOnOpen),
+                                ^(NSInteger picked) {
+        [weakSelf setUnmuteOnOpen:picked];
+    });
+}
+
 - (void)presentSkipSecondsSheetFromSourceView:(UIView *)sourceView {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Skip Amount"
                                                                    message:nil
@@ -285,160 +429,26 @@ static void PiPSetSheetActionIcon(UIAlertAction *action, NSArray<NSString *> *sy
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-#pragma mark - Table view data source
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return PictureInPictureSectionCount;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    switch (section) {
-        case PictureInPictureSectionMiniplayer: return (NSInteger)[self miniplayerRows].count;
-        case PictureInPictureSectionControls:   return (NSInteger)[self controlsRows].count;
-        case PictureInPictureSectionAutoPiP:    return 1;
-        case PictureInPictureSectionShared:     return PictureInPictureSharedRowCount;
-        default:                                return 0;
-    }
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    switch (section) {
-        case PictureInPictureSectionMiniplayer: return @"In-App PiP";
-        case PictureInPictureSectionControls:   return @"In-App PiP Controls";
-        case PictureInPictureSectionAutoPiP:    return @"System PiP";
-        case PictureInPictureSectionShared:     return @"Global Options";
-        default:                                return nil;
-    }
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    switch (section) {
-        case PictureInPictureSectionAutoPiP:
-            return @"This doesn't apply to fullscreen videos, which Apollo already supports. "
-                   @"In feeds, only unmuted videos can trigger it.";
-        default:
-            return nil;
-    }
-}
-
-// Shared (Global Options) rows stay live while either capability is on.
-- (BOOL)anyPiPEnabled {
-    return sPiPEnabled || sPiPNativeEnabled;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == PictureInPictureSectionMiniplayer) {
-        switch ([self miniplayerRowAtIndex:indexPath.row]) {
-            case PictureInPictureMiniplayerRowToggle:
-                return [self switchCellLabel:@"Enable In-App PiP"
-                                 description:@"Video playback continues in miniplayer as you scroll through comments."
-                                          on:sPiPEnabled
-                                     enabled:YES
-                                      action:@selector(miniPlayerChanged:)];
-            case PictureInPictureMiniplayerRowStartPosition:
-                return [self valueCellLabel:@"Default Position"
-                                     detail:[self startPositionText]
-                                    enabled:sPiPEnabled];
-            case PictureInPictureMiniplayerRowStartHidden:
-                // Only present for fixed corners (Last Position remembers its
-                // own hidden state), so no Last-Position greying needed here.
-                return [self switchCellLabel:@"Hidden by Default"
-                                 description:@"Miniplayer starts in hidden state against edge of screen."
-                                          on:sPiPStartHidden
-                                     enabled:sPiPEnabled
-                                      action:@selector(startHiddenChanged:)];
-        }
-    }
-    if (indexPath.section == PictureInPictureSectionControls) {
-        switch ([self controlsRowAtIndex:indexPath.row]) {
-            case PictureInPictureControlsRowSkipButtons:
-                return [self switchCellLabel:@"Show Skip Buttons"
-                                          on:sPiPSkipButtons
-                                     enabled:sPiPEnabled
-                                      action:@selector(skipButtonsChanged:)];
-            case PictureInPictureControlsRowSkipSeconds:
-                return [self valueCellLabel:@"Skip Amount"
-                                     detail:[self skipSecondsText]
-                                    enabled:sPiPEnabled];
-            case PictureInPictureControlsRowProgressBar:
-                return [self switchCellLabel:@"Show Progress Bar"
-                                          on:sPiPProgressBar
-                                     enabled:sPiPEnabled
-                                      action:@selector(progressBarChanged:)];
-        }
-    }
-    if (indexPath.section == PictureInPictureSectionAutoPiP) {
-        // Mirrors Apple's own toggle wording for this behavior
-        // (Settings > General > Picture in Picture: "Start PiP Automatically").
-        return [self switchCellLabel:@"Enable PiP When Leaving App"
-                         description:@"Video playback continues in system PiP window when leaving Apollo."
-                                  on:sPiPNativeEnabled
-                             enabled:YES
-                              action:@selector(nativeChanged:)];
-    }
-    if (indexPath.section == PictureInPictureSectionShared) {
-        if (indexPath.row == PictureInPictureSharedRowActivation) {
-            return [self valueCellLabel:@"Activate For"
-                                 detail:[self activationModeText]
-                                enabled:[self anyPiPEnabled]];
-        }
-        return [self switchCellLabel:@"Loop Videos"
-                                  on:sPiPLoop
-                             enabled:[self anyPiPEnabled]
-                              action:@selector(loopChanged:)];
-    }
-    return [[UITableViewCell alloc] init];
-}
-
-#pragma mark - Table view delegate
-
-- (BOOL)tableView:(UITableView *)tableView shouldHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == PictureInPictureSectionMiniplayer) {
-        return [self miniplayerRowAtIndex:indexPath.row] == PictureInPictureMiniplayerRowStartPosition && sPiPEnabled;
-    }
-    if (indexPath.section == PictureInPictureSectionControls) {
-        return [self controlsRowAtIndex:indexPath.row] == PictureInPictureControlsRowSkipSeconds && sPiPEnabled;
-    }
-    if (indexPath.section == PictureInPictureSectionShared) {
-        return indexPath.row == PictureInPictureSharedRowActivation && [self anyPiPEnabled];
-    }
-    return NO;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
-    if (indexPath.section == PictureInPictureSectionMiniplayer
-        && [self miniplayerRowAtIndex:indexPath.row] == PictureInPictureMiniplayerRowStartPosition && sPiPEnabled) {
-        [self presentStartPositionSheetFromSourceView:cell];
-    } else if (indexPath.section == PictureInPictureSectionControls
-               && [self controlsRowAtIndex:indexPath.row] == PictureInPictureControlsRowSkipSeconds
-               && sPiPEnabled) {
-        [self presentSkipSecondsSheetFromSourceView:cell];
-    } else if (indexPath.section == PictureInPictureSectionShared
-               && indexPath.row == PictureInPictureSharedRowActivation && [self anyPiPEnabled]) {
-        [self presentActivationModeSheetFromSourceView:cell];
-    }
-}
-
 #pragma mark - Actions
 
 - (void)miniPlayerChanged:(UISwitch *)sw {
     sPiPEnabled = sw.on;
     [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyPictureInPictureEnabled];
     [self postChange];
-    // Refresh dependent enabled-states: the other rows of this section that
-    // currently exist (reloading the toggle row itself would interrupt the
-    // switch animation), the Window Controls section, and the Shared section.
-    NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array];
-    NSInteger rowCount = (NSInteger)[self miniplayerRows].count;
-    for (NSInteger row = 1; row < rowCount; row++) {
-        [paths addObject:[NSIndexPath indexPathForRow:row inSection:PictureInPictureSectionMiniplayer]];
+    // Refresh dependent enabled-states: every other in-app row, plus the
+    // Global Options rows. The toggle row itself is not reloaded (that would
+    // interrupt the switch animation); reloadRowWithID: skips hidden rows.
+    for (NSString *rowID in @[ @"returnToPost", @"startPosition", @"startHidden", @"soundConflict", @"unmuteOnOpen",
+                               @"skipButtons", @"skipSeconds",
+                               @"progressBar", @"activation", @"loop" ]) {
+        [self reloadRowWithID:rowID];
     }
-    [self.tableView reloadRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
-    NSMutableIndexSet *sections = [NSMutableIndexSet indexSetWithIndex:PictureInPictureSectionControls];
-    [sections addIndex:PictureInPictureSectionShared];
-    [self.tableView reloadSections:sections withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)returnToPostChanged:(UISwitch *)sw {
+    sPiPReturnToPost = sw.on;
+    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyPictureInPictureReturnToPost];
+    [self postChange];
 }
 
 - (void)startHiddenChanged:(UISwitch *)sw {
@@ -448,21 +458,12 @@ static void PiPSetSheetActionIcon(UIAlertAction *action, NSArray<NSString *> *sy
 }
 
 - (void)skipButtonsChanged:(UISwitch *)sw {
-    BOOL wasOn = sPiPSkipButtons;
     sPiPSkipButtons = sw.on;
     [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyPictureInPictureSkipButtons];
     [self postChange];
-    if (wasOn == sw.on) return;
-    // Skip Amount is hidden (not greyed) while Show Skip Buttons is off —
-    // insert/remove its row. Its display index is constant (the only row
-    // above it is always present), so the same path works for both directions.
-    NSIndexPath *path = [NSIndexPath indexPathForRow:PictureInPictureControlsRowSkipSeconds
-                                           inSection:PictureInPictureSectionControls];
-    if (sw.on) {
-        [self.tableView insertRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationFade];
-    } else {
-        [self.tableView deleteRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationFade];
-    }
+    // Skip Amount is hidden (not greyed) while Show Skip Buttons is off — the
+    // form diffs its visibility and inserts/removes the row.
+    [self visibilityDidChange];
 }
 
 - (void)progressBarChanged:(UISwitch *)sw {
@@ -475,18 +476,16 @@ static void PiPSetSheetActionIcon(UIAlertAction *action, NSArray<NSString *> *sy
     sPiPSkipSeconds = seconds;
     [[NSUserDefaults standardUserDefaults] setInteger:seconds forKey:UDKeyPictureInPictureSkipSeconds];
     [self postChange];
-    NSIndexPath *indexPath = [self indexPathForControlsRow:PictureInPictureControlsRowSkipSeconds];
-    if (indexPath && [[self.tableView indexPathsForVisibleRows] containsObject:indexPath]) {
-        [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
-    }
+    [self reloadRowWithID:@"skipSeconds"];
 }
 
 - (void)nativeChanged:(UISwitch *)sw {
     sPiPNativeEnabled = sw.on;
     [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:UDKeyPictureInPictureNative];
     [self postChange];
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:PictureInPictureSectionShared]
-                  withRowAnimation:UITableViewRowAnimationNone];
+    // Global Options rows are live while either capability is on.
+    [self reloadRowWithID:@"activation"];
+    [self reloadRowWithID:@"loop"];
 }
 
 - (void)loopChanged:(UISwitch *)sw {
@@ -499,38 +498,34 @@ static void PiPSetSheetActionIcon(UIAlertAction *action, NSArray<NSString *> *sy
     sPiPActivationMode = mode;
     [[NSUserDefaults standardUserDefaults] setInteger:mode forKey:UDKeyPictureInPictureActivation];
     [self postChange];
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:PictureInPictureSharedRowActivation
-                                                inSection:PictureInPictureSectionShared];
-    if ([[self.tableView indexPathsForVisibleRows] containsObject:indexPath]) {
-        [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
-    }
+    [self reloadRowWithID:@"activation"];
+}
+
+// The picker index is the enum's raw value; the mapper clamps anything odd so
+// only 0-2 can ever reach the global or the default.
+- (void)setSoundConflict:(NSInteger)picked {
+    sPiPSoundConflict = ApolloPiPSoundConflictFromStored(picked);
+    [[NSUserDefaults standardUserDefaults] setInteger:sPiPSoundConflict forKey:UDKeyPictureInPictureSoundConflict];
+    [self postChange];
+    [self reloadRowWithID:@"soundConflict"];
+}
+
+- (void)setUnmuteOnOpen:(NSInteger)picked {
+    sPiPUnmuteOnOpen = ApolloPiPUnmuteOnOpenFromStored(picked);
+    [[NSUserDefaults standardUserDefaults] setInteger:sPiPUnmuteOnOpen forKey:UDKeyPictureInPictureUnmuteOnOpen];
+    [self postChange];
+    [self reloadRowWithID:@"unmuteOnOpen"];
 }
 
 - (void)setStartPosition:(NSInteger)position {
-    BOOL hadHiddenRow = (sPiPStartPosition != ApolloPiPStartPositionLastPosition);
     sPiPStartPosition = position;
     [[NSUserDefaults standardUserDefaults] setInteger:position forKey:UDKeyPictureInPictureStartPosition];
     [self postChange];
-
-    // Hidden by Default exists only for fixed corners — insert/remove its row
-    // when crossing the Last Position boundary, and refresh the Default
-    // Position detail. Both go in one performBatchUpdates: a standalone reload
-    // run after the row count has already changed trips UIKit's invalid-batch
-    // assertion. Hidden by Default's display index is constant (Toggle and
-    // Default Position always precede it), so the path is fixed.
-    BOOL hasHiddenRow = (position != ApolloPiPStartPositionLastPosition);
-    NSIndexPath *positionPath = [NSIndexPath indexPathForRow:PictureInPictureMiniplayerRowStartPosition
-                                                  inSection:PictureInPictureSectionMiniplayer];
-    NSIndexPath *hiddenPath = [NSIndexPath indexPathForRow:PictureInPictureMiniplayerRowStartHidden
-                                                 inSection:PictureInPictureSectionMiniplayer];
-    [self.tableView performBatchUpdates:^{
-        if (hadHiddenRow && !hasHiddenRow) {
-            [self.tableView deleteRowsAtIndexPaths:@[hiddenPath] withRowAnimation:UITableViewRowAnimationFade];
-        } else if (!hadHiddenRow && hasHiddenRow) {
-            [self.tableView insertRowsAtIndexPaths:@[hiddenPath] withRowAnimation:UITableViewRowAnimationFade];
-        }
-        [self.tableView reloadRowsAtIndexPaths:@[positionPath] withRowAnimation:UITableViewRowAnimationNone];
-    } completion:nil];
+    // Hidden by Default exists only for fixed corners — the form diffs its
+    // visibility and inserts/removes the row when crossing the Last Position
+    // boundary; then refresh the Default Position detail.
+    [self visibilityDidChange];
+    [self reloadRowWithID:@"startPosition"];
 }
 
 @end

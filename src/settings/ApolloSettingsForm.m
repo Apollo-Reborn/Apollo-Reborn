@@ -620,11 +620,13 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
         }
         case ApolloSFRowKindValue:
         case ApolloSFRowKindDisclosure: {
-            // A disclosure row may carry its detail as a subtitle under the
-            // title (wraps, never truncates) rather than as a trailing value;
-            // that variant gets its own reuse pool since the cell style differs.
-            BOOL subtitle = row.kind == ApolloSFRowKindDisclosure && row.detailAsSubtitle;
-            NSString *reuseID = subtitle ? @"ApolloSFDisclosureSubtitle" : @"ApolloSFValue";
+            // A value or disclosure row may carry its detail as a subtitle
+            // under the title (wraps, never truncates) rather than as a
+            // trailing value; that variant gets its own reuse pool since the
+            // cell style differs. Accessory and selection style are reset on
+            // every configure below, so the shared path is reuse-safe.
+            BOOL subtitle = row.detailAsSubtitle;
+            NSString *reuseID = subtitle ? @"ApolloSFDetailSubtitle" : @"ApolloSFValue";
             cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
             if (!cell) cell = [[UITableViewCell alloc] initWithStyle:subtitle ? UITableViewCellStyleSubtitle : UITableViewCellStyleValue1
                                                   reuseIdentifier:reuseID];
