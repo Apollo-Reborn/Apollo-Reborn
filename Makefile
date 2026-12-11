@@ -135,6 +135,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloReportViewController.m \
     $(SRC_DIR)/settings/ApolloSettingsRouter.m \
     $(SRC_DIR)/settings/ApolloSettingsSearch.m \
+    $(SRC_DIR)/settings/ApolloNewSettingsModel.m \
+    $(SRC_DIR)/settings/ApolloNewSettings.m \
     $(SRC_DIR)/ApolloToast.m \
     $(SRC_DIR)/ApolloRedditMediaUpload.m \
     $(SRC_DIR)/ApolloUploadOriginalGIF.m \

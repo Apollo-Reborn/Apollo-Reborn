@@ -2,6 +2,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
+#import "settings/ApolloNewSettings.h"
 #import <objc/runtime.h>
 
 static char kApolloAccentActionCellKey;
@@ -368,8 +369,9 @@ void ApolloSettingsApplyCellTypography(UITableViewCell *cell) {
     ApolloSettingsApplySectionTitleTypography(view, UIFontTextStyleFootnote);
 }
 
-- (void)tableView:(UITableView *)__unused tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)__unused indexPath {
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)__unused indexPath {
     [self apollo_applyThemeToCell:cell];
+    ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsScreenTitle(self));
 }
 
 // Section headers and footers are styled once, as they're displayed (the

@@ -55,6 +55,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloSettingsGeneralTable.h"
+#import "ApolloNewSettings.h"
 #import "ApolloSpelling.h"
 #import "ApolloSettingsTableViewController.h"
 
@@ -677,6 +678,16 @@ static void ApolloGTZeroReturn(NSInvocation *inv) {
 }
 
 - (void)forwardInvocation:(NSInvocation *)inv {
+    [self forwardToForm:inv];
+    // Every cell path above (native, injected, appended) returns through here.
+    if (inv.selector == @selector(tableView:cellForRowAtIndexPath:) && _vc) {
+        __unsafe_unretained UITableViewCell *cell = nil;
+        [inv getReturnValue:&cell];
+        ApolloNewSettingsDecorateCell(_tableView, cell, ApolloNewSettingsScreenTitle(_vc));
+    }
+}
+
+- (void)forwardToForm:(NSInvocation *)inv {
     UIViewController *vc = _vc;
     if (!vc) {
         ApolloGTZeroReturn(inv);

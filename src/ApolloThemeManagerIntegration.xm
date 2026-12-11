@@ -15,6 +15,7 @@
 #import "ApolloCommon.h"
 #import "ApolloDuoRail.h"
 #import "settings/ApolloSettingsForm.h"
+#import "settings/ApolloNewSettings.h"
 #import "settings/ApolloSettingsTableViewController.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -680,6 +681,7 @@ static void Select(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
 }
 
 static void WillDisplay(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
+    ApolloNewSettingsDecorateCell(tv, cell, ApolloNewSettingsScreenTitle((UIViewController *)self));
     if (IsInjectedAppearanceRow(self, tv, ip)) return;
     if (sWillDisplayOrig) sWillDisplayOrig(self, _cmd, tv, cell, ip);
     if (IsThemesRow(ip)) RewriteThemesRowLabel(cell);
