@@ -35,6 +35,8 @@
 #import "ApolloAppIcon.h"
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
+#import "ApolloUpdateChecker.h"
+#import "ApolloUpdatePromptViewController.h"
 #import "ApolloWhatsNew.h"
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloWhatsNewHalloween.h"
@@ -79,7 +81,23 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     NSLayoutConstraint *_headerTopConstraint;
     NSArray<UIView *> *_rowViews;
     UIButton *_continueButton;
+    ApolloUpdateLinkControl *_notesLink;
     UIVisualEffectView *_bottomFadeView;
+
+    // Release Notes: the highlights crossfade to the installed build's full changelog, read
+    // from the same source JSON as the update prompt's notes.
+    UIView *_notesContainer;
+    UILabel *_notesTitle;
+    UITextView *_notesText;
+    UIActivityIndicatorView *_notesSpinner;
+    UIStackView *_notesError;
+    UILabel *_notesErrorLabel;
+    UIButton *_notesGitHubButton;
+    NSURL *_notesReleaseURL;
+    ApolloUpdateReleaseNotes *_notes;
+    BOOL _notesLoaded;   // a fetch finished without failing (_notes may still be nil)
+    BOOL _notesLoading;
+    BOOL _showingNotes;
     UIView *_snowfallView;
 
     BOOL _hasAnimatedIn;
@@ -206,11 +224,17 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     versionLabel.textColor = [UIColor tertiaryLabelColor];
     versionLabel.textAlignment = NSTextAlignmentCenter;
 
-    _headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[iconView, _titleLabel, versionLabel]];
+    // The installed build's full changelog, as on the update prompt.
+    _notesLink = [[ApolloUpdateLinkControl alloc] initWithTitle:@"Release Notes"];
+    _notesLink.accessibilityIdentifier = @"whatsnew.notes";
+    [_notesLink addTarget:self action:@selector(apollo_showNotes) forControlEvents:UIControlEventTouchUpInside];
+
+    _headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[iconView, _titleLabel, versionLabel, _notesLink]];
     _headerStack.axis = UILayoutConstraintAxisVertical;
     _headerStack.alignment = UIStackViewAlignmentCenter;
     _headerStack.spacing = 14;
     [_headerStack setCustomSpacing:6 afterView:_titleLabel];
+    [_headerStack setCustomSpacing:6 afterView:versionLabel];
     _headerStack.translatesAutoresizingMaskIntoConstraints = NO;
     _headerStack.alpha = 0.0;
     _headerStack.transform = CGAffineTransformMakeScale(0.82, 0.82);
@@ -250,6 +274,8 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
 
     _continueButton.alpha = 0.0;
     _continueButton.transform = CGAffineTransformMakeTranslation(0, 10);
+
+    [self apollo_buildNotesView];
 
     if (_snowy) {
         // Behind everything, so the flakes fall between the lines instead of
@@ -441,6 +467,180 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     }
 }
 
+#pragma mark Release notes
+
+// Hidden until Release Notes is tapped. Covers the highlights' scroll area, above the pinned
+// buttons, with a back chevron, the notes text, a spinner and a failure message.
+- (void)apollo_buildNotesView {
+    _notesContainer = [[UIView alloc] init];
+    _notesContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    _notesContainer.alpha = 0.0;
+    _notesContainer.hidden = YES;
+    [self.view insertSubview:_notesContainer aboveSubview:_bottomFadeView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_notesContainer.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [_notesContainer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_notesContainer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_notesContainer.bottomAnchor constraintEqualToAnchor:_continueButton.topAnchor constant:-12],
+    ]];
+
+    UIImageSymbolConfiguration *chevron = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+    UIButton *backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [backButton setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:chevron] forState:UIControlStateNormal];
+    backButton.tintColor = [UIColor labelColor];
+    backButton.accessibilityLabel = @"Back";
+    backButton.accessibilityIdentifier = @"whatsnew.notes.back";
+    [backButton addTarget:self action:@selector(apollo_hideNotes) forControlEvents:UIControlEventTouchUpInside];
+    backButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_notesContainer addSubview:backButton];
+
+    _notesTitle = [[UILabel alloc] init];
+    _notesTitle.text = [NSString stringWithFormat:@"What's New in %@", ApolloWhatsNewCurrentVersion()];
+    _notesTitle.font = [UIFont boldSystemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleTitle3].pointSize];
+    _notesTitle.adjustsFontSizeToFitWidth = YES;
+    _notesTitle.minimumScaleFactor = 0.8;
+    _notesTitle.textAlignment = NSTextAlignmentCenter;
+    _notesTitle.accessibilityTraits = UIAccessibilityTraitHeader;
+    _notesTitle.translatesAutoresizingMaskIntoConstraints = NO;
+    [_notesContainer addSubview:_notesTitle];
+
+    _notesText = [[UITextView alloc] init];
+    _notesText.editable = NO;
+    _notesText.backgroundColor = [UIColor clearColor];
+    _notesText.textContainerInset = UIEdgeInsetsMake(8, 24, 24, 24);
+    _notesText.textContainer.lineFragmentPadding = 0;
+    _notesText.alwaysBounceVertical = YES;
+    _notesText.hidden = YES;
+    _notesText.accessibilityIdentifier = @"whatsnew.notes.text";
+    _notesText.translatesAutoresizingMaskIntoConstraints = NO;
+    [_notesContainer addSubview:_notesText];
+
+    _notesSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _notesSpinner.hidesWhenStopped = YES;
+    _notesSpinner.translatesAutoresizingMaskIntoConstraints = NO;
+    [_notesContainer addSubview:_notesSpinner];
+
+    _notesErrorLabel = [[UILabel alloc] init];
+    _notesErrorLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _notesErrorLabel.textColor = [UIColor secondaryLabelColor];
+    _notesErrorLabel.textAlignment = NSTextAlignmentCenter;
+    _notesErrorLabel.numberOfLines = 0;
+    _notesGitHubButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _notesGitHubButton.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    [_notesGitHubButton setTitle:@"Open on GitHub" forState:UIControlStateNormal];
+    [_notesGitHubButton setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+    [_notesGitHubButton addTarget:self action:@selector(apollo_openGitHubNotes) forControlEvents:UIControlEventTouchUpInside];
+    [_notesGitHubButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    _notesError = [[UIStackView alloc] initWithArrangedSubviews:@[_notesErrorLabel, _notesGitHubButton]];
+    _notesError.axis = UILayoutConstraintAxisVertical;
+    _notesError.alignment = UIStackViewAlignmentCenter;
+    _notesError.spacing = 6;
+    _notesError.hidden = YES;
+    _notesError.accessibilityIdentifier = @"whatsnew.notes.error";
+    _notesError.translatesAutoresizingMaskIntoConstraints = NO;
+    [_notesContainer addSubview:_notesError];
+
+    [NSLayoutConstraint activateConstraints:@[
+        // Below the grabber.
+        [backButton.topAnchor constraintEqualToAnchor:_notesContainer.topAnchor constant:12],
+        [backButton.leadingAnchor constraintEqualToAnchor:_notesContainer.leadingAnchor constant:12],
+        [backButton.widthAnchor constraintEqualToConstant:44],
+        [backButton.heightAnchor constraintEqualToConstant:44],
+        [_notesTitle.centerYAnchor constraintEqualToAnchor:backButton.centerYAnchor],
+        [_notesTitle.centerXAnchor constraintEqualToAnchor:_notesContainer.centerXAnchor],
+        [_notesTitle.leadingAnchor constraintGreaterThanOrEqualToAnchor:backButton.trailingAnchor constant:4],
+        [_notesTitle.trailingAnchor constraintLessThanOrEqualToAnchor:_notesContainer.trailingAnchor constant:-60],
+        [_notesText.topAnchor constraintEqualToAnchor:backButton.bottomAnchor constant:4],
+        [_notesText.leadingAnchor constraintEqualToAnchor:_notesContainer.leadingAnchor],
+        [_notesText.trailingAnchor constraintEqualToAnchor:_notesContainer.trailingAnchor],
+        [_notesText.bottomAnchor constraintEqualToAnchor:_notesContainer.bottomAnchor],
+        [_notesSpinner.centerXAnchor constraintEqualToAnchor:_notesContainer.centerXAnchor],
+        [_notesSpinner.centerYAnchor constraintEqualToAnchor:_notesContainer.centerYAnchor],
+        [_notesError.centerXAnchor constraintEqualToAnchor:_notesContainer.centerXAnchor],
+        [_notesError.centerYAnchor constraintEqualToAnchor:_notesContainer.centerYAnchor],
+        [_notesError.leadingAnchor constraintGreaterThanOrEqualToAnchor:_notesContainer.leadingAnchor constant:32],
+        [_notesError.trailingAnchor constraintLessThanOrEqualToAnchor:_notesContainer.trailingAnchor constant:-32],
+    ]];
+}
+
+// Fetched on the first tap only, so showing What's New makes no request of its own. A failed
+// fetch is retried the next time the notes are opened.
+- (void)apollo_loadNotesIfNeeded {
+    if (_notesLoaded || _notesLoading) { [self apollo_renderNotesState]; return; }
+    _notesLoading = YES;
+    [self apollo_renderNotesState];
+    __weak typeof(self) weakSelf = self;
+    ApolloUpdateFetchInstalledReleaseNotes(^(ApolloUpdateReleaseNotes *notes, BOOL failed, NSURL *releaseURL) {
+        ApolloWhatsNewViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_notesLoading = NO;
+        strongSelf->_notesLoaded = !failed;
+        strongSelf->_notes = notes;
+        strongSelf->_notesReleaseURL = releaseURL;
+        [strongSelf apollo_renderNotesState];
+    });
+}
+
+- (void)apollo_renderNotesState {
+    if (_notesLoading) {
+        _notesText.hidden = YES;
+        _notesError.hidden = YES;
+        [_notesSpinner startAnimating];
+        return;
+    }
+    [_notesSpinner stopAnimating];
+    if (_notes) {
+        // Built once: reopening keeps the text and the reader's place in it.
+        if (_notesText.attributedText.length == 0) {
+            _notesText.attributedText = ApolloUpdateAttributedReleaseNotes(@[_notes]);
+            _notesText.contentOffset = CGPointMake(0, -_notesText.adjustedContentInset.top);
+        }
+        _notesText.hidden = NO;
+        _notesError.hidden = YES;
+        return;
+    }
+    _notesText.hidden = YES;
+    _notesErrorLabel.text = _notesLoaded ? @"No release notes were published for this version."
+                                         : @"Couldn't load the release notes.";
+    _notesGitHubButton.hidden = (_notesReleaseURL == nil);
+    _notesError.hidden = NO;
+}
+
+- (void)apollo_showNotes {
+    if (_showingNotes) return;
+    _showingNotes = YES;
+    ApolloLog(@"[WhatsNew] Release notes opened");
+    _notesContainer.hidden = NO;
+    _scrollView.userInteractionEnabled = NO;
+    [self apollo_loadNotesIfNeeded];
+    NSTimeInterval duration = UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.3;
+    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self->_scrollView.alpha = 0.0;
+        self->_bottomFadeView.alpha = 0.0;
+        self->_notesContainer.alpha = 1.0;
+    } completion:nil];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _notesTitle);
+}
+
+- (void)apollo_hideNotes {
+    if (!_showingNotes) return;
+    _showingNotes = NO;
+    _scrollView.userInteractionEnabled = YES;
+    NSTimeInterval duration = UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.3;
+    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self->_scrollView.alpha = 1.0;
+        self->_bottomFadeView.alpha = 1.0;
+        self->_notesContainer.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        if (!self->_showingNotes) self->_notesContainer.hidden = YES;
+    }];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _titleLabel);
+}
+
+- (void)apollo_openGitHubNotes {
+    if (_notesReleaseURL) ApolloPresentWebURLFromViewController(self, _notesReleaseURL);
+}
+
 - (void)apollo_continueTapped {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
@@ -564,27 +764,42 @@ static void ApolloWhatsNewPresentNow(void) {
     });
 }
 
-// TEMPORARY (dev/debug only) — see the header doc comment.
-void ApolloWhatsNewPresentForDebug(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSDictionary *release = ApolloWhatsNewCatalogGeneratedReleaseForVersion(ApolloWhatsNewCurrentVersion())
-            ?: ApolloWhatsNewCatalogGeneratedReleaseForVersion(@"3.5.0");
+// This version's highlights, else its minor release's (4.2.1 has none of its own, 4.2.0 does).
+// Only when it has a headline and items. Looked up once: the Settings root asks on every
+// row and height of its last card, and the catalog lookup builds the release each call.
+static NSDictionary *ApolloWhatsNewReleaseForInstalledVersion(void) {
+    static NSDictionary *sRelease;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *version = ApolloWhatsNewCurrentVersion();
+        NSDictionary *release = ApolloWhatsNewCatalogGeneratedReleaseForVersion(version);
+        NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
+        if (!release && parts.count >= 2) {
+            release = ApolloWhatsNewCatalogGeneratedReleaseForVersion([NSString stringWithFormat:@"%@.%@.0", parts[0], parts[1]]);
+        }
         NSString *headline = [release[@"headline"] isKindOfClass:[NSString class]] ? release[@"headline"] : nil;
-        NSArray<NSDictionary *> *items = [release[@"items"] isKindOfClass:[NSArray class]] ? release[@"items"] : nil;
-        if (headline.length == 0 || items.count == 0) {
-            ApolloLog(@"[WhatsNew] Debug present: no catalog content found.");
-            return;
-        }
-        // No retries here (unlike the real path) — this is an explicit,
-        // interactive dev action; if the top VC isn't ready, the developer
-        // can just tap again. versionGate is nil: the debug path ignores the
-        // seen-marker by design (the sheet-class check inside still prevents
-        // stacking onto an already-visible What's New sheet).
-        if (!ApolloWhatsNewTopViewControllerReadyToPresent(ApolloWhatsNewTopViewController())) {
-            ApolloLog(@"[WhatsNew] Debug present: no top view controller available.");
-            return;
-        }
-        ApolloWhatsNewAttemptPresentation(headline, items, @[], nil, nil);
+        NSArray *items = [release[@"items"] isKindOfClass:[NSArray class]] ? release[@"items"] : nil;
+        if (headline.length > 0 && items.count > 0) sRelease = release;
+    });
+    return sRelease;
+}
+
+NSString *ApolloWhatsNewVersion(void) {
+    return ApolloWhatsNewCurrentVersion();
+}
+
+BOOL ApolloWhatsNewAvailable(void) {
+    return ApolloWhatsNewReleaseForInstalledVersion() != nil;
+}
+
+void ApolloWhatsNewPresent(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDictionary *release = ApolloWhatsNewReleaseForInstalledVersion();
+        if (!release) return;
+        NSString *headline = release[@"headline"];
+        NSArray<NSDictionary *> *items = release[@"items"];
+        ApolloLog(@"[WhatsNew] Opened from Settings");
+        ApolloWhatsNewAttemptPresentation(headline, items, @[@0.3], nil, nil);
     });
 }
 

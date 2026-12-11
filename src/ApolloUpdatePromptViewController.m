@@ -36,6 +36,64 @@ static UIImage *ApolloUpdateSourceIcon(NSString *name) {
     return raw.CGImage ? [UIImage imageWithCGImage:raw.CGImage scale:3 orientation:UIImageOrientationUp] : nil;
 }
 
+#pragma mark - Release notes text
+
+NSAttributedString *ApolloUpdateAttributedReleaseNotes(NSArray<ApolloUpdateReleaseNotes *> *releases) {
+    UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    UIFont *small = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    UIFont *heading = [UIFont systemFontOfSize:body.pointSize weight:UIFontWeightBold];
+    UIFont *versionFont = [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleTitle2].pointSize weight:UIFontWeightBold];
+    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
+    dateFormatter.dateStyle = NSDateFormatterMediumStyle;
+    dateFormatter.timeStyle = NSDateFormatterNoStyle;
+    BOOL multiple = releases.count > 1;
+
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
+    void (^append)(NSString *, UIFont *, UIColor *, NSParagraphStyle *) = ^(NSString *text, UIFont *font, UIColor *color, NSParagraphStyle *style) {
+        NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithObjectsAndKeys:font, NSFontAttributeName, color, NSForegroundColorAttributeName, nil];
+        if (style) attrs[NSParagraphStyleAttributeName] = style;
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:attrs]];
+    };
+    NSParagraphStyle *(^style)(CGFloat before, CGFloat after, CGFloat indent) = ^NSParagraphStyle *(CGFloat before, CGFloat after, CGFloat indent) {
+        NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+        paragraph.paragraphSpacingBefore = out.length ? before : 0;
+        paragraph.paragraphSpacing = after;
+        paragraph.lineSpacing = 2;
+        if (indent > 0) {
+            paragraph.headIndent = indent;
+            paragraph.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentNatural location:indent options:@{}]];
+            paragraph.defaultTabInterval = indent;
+        }
+        return paragraph;
+    };
+
+    for (ApolloUpdateReleaseNotes *release in releases) {
+        if (multiple) {
+            append([NSString stringWithFormat:@"Version %@\n", release.version], versionFont, [UIColor labelColor], style(28, 0, 0));
+            if (release.date) append([dateFormatter stringFromDate:release.date], small, [UIColor secondaryLabelColor], nil), append(@"\n", small, [UIColor secondaryLabelColor], style(0, 4, 0));
+        }
+        for (ApolloUpdateNoteBlock *block in release.blocks) {
+            switch (block.kind) {
+                case ApolloUpdateNoteKindHeading:
+                    append([block.text stringByAppendingString:@"\n"], heading, [UIColor labelColor], style(18, 6, 0));
+                    break;
+                case ApolloUpdateNoteKindParagraph:
+                    append([block.text stringByAppendingString:@"\n"], body, [UIColor labelColor], style(0, 8, 0));
+                    break;
+                case ApolloUpdateNoteKindBullet: {
+                    NSParagraphStyle *bullet = style(0, 8, 18);
+                    append(@"\u2022\t", body, [UIColor secondaryLabelColor], bullet);
+                    append(block.text, body, [UIColor labelColor], bullet);
+                    if (block.credit.length) append([@" " stringByAppendingString:block.credit], small, [UIColor tertiaryLabelColor], bullet);
+                    append(@"\n", body, [UIColor labelColor], bullet);
+                    break;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 #pragma mark - Chooser row
 
 // A tappable filled card: colored icon tile, title, subtitle, chevron.
@@ -139,10 +197,6 @@ static UIImage *ApolloUpdateSourceIcon(NSString *name) {
 
 // "See what's new >" — body-sized so it reads as part of the copy, with a chevron
 // so it reads as tappable.
-@interface ApolloUpdateLinkControl : UIControl
-- (instancetype)initWithTitle:(NSString *)title;
-@end
-
 @implementation ApolloUpdateLinkControl
 
 - (instancetype)initWithTitle:(NSString *)title {
@@ -610,64 +664,6 @@ static UIImage *ApolloUpdateSourceIcon(NSString *name) {
     ]];
 }
 
-// One block of attributed text for every release in range. A single release skips its own
-// version header (the bar already says it); several get a header and date each.
-- (NSAttributedString *)apollo_attributedNotes:(NSArray<ApolloUpdateReleaseNotes *> *)releases {
-    UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    UIFont *small = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    UIFont *heading = [UIFont systemFontOfSize:body.pointSize weight:UIFontWeightBold];
-    UIFont *versionFont = [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleTitle2].pointSize weight:UIFontWeightBold];
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    dateFormatter.dateStyle = NSDateFormatterMediumStyle;
-    dateFormatter.timeStyle = NSDateFormatterNoStyle;
-    BOOL multiple = releases.count > 1;
-
-    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
-    void (^append)(NSString *, UIFont *, UIColor *, NSParagraphStyle *) = ^(NSString *text, UIFont *font, UIColor *color, NSParagraphStyle *style) {
-        NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithObjectsAndKeys:font, NSFontAttributeName, color, NSForegroundColorAttributeName, nil];
-        if (style) attrs[NSParagraphStyleAttributeName] = style;
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:attrs]];
-    };
-    NSParagraphStyle *(^style)(CGFloat before, CGFloat after, CGFloat indent) = ^NSParagraphStyle *(CGFloat before, CGFloat after, CGFloat indent) {
-        NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
-        paragraph.paragraphSpacingBefore = out.length ? before : 0;
-        paragraph.paragraphSpacing = after;
-        paragraph.lineSpacing = 2;
-        if (indent > 0) {
-            paragraph.headIndent = indent;
-            paragraph.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentNatural location:indent options:@{}]];
-            paragraph.defaultTabInterval = indent;
-        }
-        return paragraph;
-    };
-
-    for (ApolloUpdateReleaseNotes *release in releases) {
-        if (multiple) {
-            append([NSString stringWithFormat:@"Version %@\n", release.version], versionFont, [UIColor labelColor], style(28, 0, 0));
-            if (release.date) append([dateFormatter stringFromDate:release.date], small, [UIColor secondaryLabelColor], nil), append(@"\n", small, [UIColor secondaryLabelColor], style(0, 4, 0));
-        }
-        for (ApolloUpdateNoteBlock *block in release.blocks) {
-            switch (block.kind) {
-                case ApolloUpdateNoteKindHeading:
-                    append([block.text stringByAppendingString:@"\n"], heading, [UIColor labelColor], style(18, 6, 0));
-                    break;
-                case ApolloUpdateNoteKindParagraph:
-                    append([block.text stringByAppendingString:@"\n"], body, [UIColor labelColor], style(0, 8, 0));
-                    break;
-                case ApolloUpdateNoteKindBullet: {
-                    NSParagraphStyle *bullet = style(0, 8, 18);
-                    append(@"\u2022\t", body, [UIColor secondaryLabelColor], bullet);
-                    append(block.text, body, [UIColor labelColor], bullet);
-                    if (block.credit.length) append([@" " stringByAppendingString:block.credit], small, [UIColor tertiaryLabelColor], bullet);
-                    append(@"\n", body, [UIColor labelColor], bullet);
-                    break;
-                }
-            }
-        }
-    }
-    return out;
-}
-
 - (void)apollo_loadNotesIfNeeded {
     if (_notes || _notesLoading) { [self apollo_renderNotesState]; return; }
     _notesLoading = YES;
@@ -693,7 +689,7 @@ static UIImage *ApolloUpdateSourceIcon(NSString *name) {
     if (_notes.count > 0) {
         // Built once: reopening the notes keeps the text (and where the reader was in it).
         if (_notesText.attributedText.length == 0) {
-            _notesText.attributedText = [self apollo_attributedNotes:_notes];
+            _notesText.attributedText = ApolloUpdateAttributedReleaseNotes(_notes);
             _notesText.contentOffset = CGPointMake(0, -_notesText.adjustedContentInset.top);
         }
         _notesText.hidden = NO;

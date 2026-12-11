@@ -25,4 +25,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// "Release Notes >": body-sized text with a chevron. Shared with What's New.
+@interface ApolloUpdateLinkControl : UIControl
+- (instancetype)initWithTitle:(NSString *)title;
+@end
+
+// The notes as one block of attributed text, shared with What's New's Release Notes. A single
+// release skips its own version header (the title above it already says it); several get a
+// header and date each.
+FOUNDATION_EXPORT NSAttributedString *ApolloUpdateAttributedReleaseNotes(NSArray<ApolloUpdateReleaseNotes *> *releases);
+
 NS_ASSUME_NONNULL_END
