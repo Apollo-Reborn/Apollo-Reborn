@@ -18,6 +18,7 @@
 #import "ApolloThemeRuntime.h"
 #import "ipad/ApolloPaneLayout.h"
 #import "ApolloWallpapersViewController.h"
+#import "../ApolloWhatsNew.h"
 #import "ApolloSettingsTableViewController.h"
 
 // MARK: - Settings View Controller (Custom API row injection)
@@ -111,6 +112,17 @@ static void ApolloApplyRootNativeSurface(UITableViewCell *cell, UIColor *surface
     if (!cell || !surface) return;
     cell.backgroundColor = surface;
     cell.contentView.backgroundColor = [UIColor clearColor];
+}
+
+// The final card: What's New (while this version has highlights), Wallpapers, then About,
+// which forwards to Apollo's own About row.
+static NSArray<NSString *> *ApolloRootInfoCardTitles(void) {
+    return ApolloWhatsNewAvailable() ? @[ @"What's New", @"Wallpapers", @"About" ] : @[ @"Wallpapers", @"About" ];
+}
+
+static NSString *ApolloRootInfoCardTitle(NSIndexPath *indexPath) {
+    NSArray<NSString *> *titles = ApolloRootInfoCardTitles();
+    return indexPath.row < (NSInteger)titles.count ? titles[indexPath.row] : nil;
 }
 
 static BOOL ApolloRootCellCopiesNativeSurface(NSIndexPath *indexPath) {
@@ -318,7 +330,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
     ApolloSettingsSearchAttach((UIViewController *)self);
     ApolloRemoveLegacySettingsExportButton((UIViewController *)self);
 
-    // The final group contains Wallpapers and About. Ultra remains available
+    // The final group contains What's New, Wallpapers and About. Ultra remains available
     // inside About; its duplicate root row and purchase-status footer are hidden.
     ApolloLog(@"[Settings] Wallpapers row installed in native About group");
 }
@@ -383,7 +395,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
-    if (section == 2) return 2;
+    if (section == 2) return (NSInteger)ApolloRootInfoCardTitles().count;
     NSInteger count = %orig;
     if (section == 1) {
         objc_setAssociatedObject(self, &kApolloRootHasPixelPalsRowKey, @(count == 8),
@@ -431,21 +443,31 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
     }
 
     if (indexPath.section == 2) {
-        NSArray<NSString *> *titles = @[ @"Wallpapers", @"About" ];
-        NSString *title = titles[indexPath.row];
+        NSString *title = ApolloRootInfoCardTitle(indexPath) ?: @"About";
+        BOOL whatsNew = [title isEqualToString:@"What's New"];
         NSString *reuseID = [@"Cell_ApolloInfoRoot_" stringByAppendingString:title];
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
         if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseID];
+            // What's New shows its version by the chevron, like App Icon's current icon.
+            cell = [[UITableViewCell alloc] initWithStyle:whatsNew ? UITableViewCellStyleValue1 : UITableViewCellStyleDefault
+                                          reuseIdentifier:reuseID];
         }
         cell.textLabel.text = title;
+        if (whatsNew) {
+            cell.detailTextLabel.text = ApolloWhatsNewVersion();
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+        }
         ApolloSettingsApplyCellTypography(cell);
         ApolloRootSettingsPreparePaneText(cell, (UIViewController *)self);
         UIColor *primaryText = ApolloSettingsPrimaryTextColor();
         if (primaryText) cell.textLabel.textColor = primaryText;
-        cell.imageView.image = indexPath.row == 0
-            ? createSettingsIcon(@"photo.on.rectangle.angled", UIColor.systemRedColor, tableView.traitCollection)
-            : ApolloRootSettingsIconForTitle(title, tableView.traitCollection);
+        if (whatsNew) {
+            cell.imageView.image = createSettingsIcon(@"megaphone.fill", UIColor.systemBlueColor, tableView.traitCollection);
+        } else if ([title isEqualToString:@"Wallpapers"]) {
+            cell.imageView.image = createSettingsIcon(@"photo.on.rectangle.angled", UIColor.systemRedColor, tableView.traitCollection);
+        } else {
+            cell.imageView.image = ApolloRootSettingsIconForTitle(title, tableView.traitCollection);
+        }
         cell.accessoryView = nil;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -521,7 +543,14 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         }
     }
 
-    if (indexPath.section == 2 && indexPath.row == 0) {
+    NSString *infoTitle = indexPath.section == 2 ? ApolloRootInfoCardTitle(indexPath) : nil;
+    if ([infoTitle isEqualToString:@"What's New"]) {
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        ApolloWhatsNewPresent();
+        return;
+    }
+
+    if ([infoTitle isEqualToString:@"Wallpapers"]) {
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
         UITableViewCell *sourceCell = [tableView cellForRowAtIndexPath:indexPath];
         [ApolloWallpapersViewController presentDevicePickerFromViewController:(UIViewController *)self
@@ -529,7 +558,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         return;
     }
 
-    if (indexPath.section == 2 && indexPath.row == 1) {
+    if ([infoTitle isEqualToString:@"About"]) {
         NSIndexPath *nativePath = [NSIndexPath indexPathForRow:0 inSection:2];
         %orig(tableView, nativePath);
         return;
@@ -573,8 +602,9 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         if (!IsLiquidGlass()) {
             NSString *title = indexPath.section == 0
                 ? (indexPath.row == 0 ? @"Apollo Reborn" : @"Buy Us a Coffee")
-                : (indexPath.row == 0 ? @"Wallpapers" : @"About");
-            return ApolloSettingsClassicRowHeight(tableView, title, nil, YES, 24.0);
+                : (ApolloRootInfoCardTitle(indexPath) ?: @"About");
+            NSString *detail = [title isEqualToString:@"What's New"] ? ApolloWhatsNewVersion() : nil;
+            return ApolloSettingsClassicRowHeight(tableView, title, detail, YES, 24.0);
         }
         return MAX(52.0, ceil(ApolloSettingsFont(UIFontTextStyleBody, tableView.traitCollection).lineHeight) + 22.0);
     }
