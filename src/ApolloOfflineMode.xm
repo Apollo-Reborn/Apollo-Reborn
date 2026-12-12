@@ -73,7 +73,7 @@ static BOOL sApolloOfflineSimulateNoNetwork = NO;
 - (void)startMonitoring;
 - (void)refreshActiveOwner:(NSString *)reason;
 - (void)accountDidChange;
-- (void)deleteLibraryOfRemovedAccount;
+- (BOOL)deleteLibraryOfRemovedAccount;
 @end
 
 // MARK: - URL protocol
@@ -558,19 +558,21 @@ static NSString *const kApolloOfflineAccountReadKey = @"ApolloOfflineAccountRead
 }
 
 // Signing out of (removing) the account a batch belongs to deletes the batch:
-// nobody else can ever be served it, and it holds that account's inbox.
-- (void)deleteLibraryOfRemovedAccount {
+// nobody else can ever be served it, and it holds that account's inbox. YES
+// when it deleted one.
+- (BOOL)deleteLibraryOfRemovedAccount {
     ApolloOfflineLibrary *library = [ApolloOfflineLibrary sharedLibrary];
     NSString *owner = library.owner;
-    if (_downloading || !library.hasContent || ![owner hasPrefix:@"user:"]) return;
+    if (_downloading || !library.hasContent || ![owner hasPrefix:@"user:"]) return NO;
     NSSet<NSString *> *usernames = nil;
     // Only act on a fully read account list; an unreadable one proves nothing.
-    if (!ApolloResolvePersistedAccountUsernames(&usernames)) return;
+    if (!ApolloResolvePersistedAccountUsernames(&usernames)) return NO;
     for (NSString *username in usernames) {
-        if ([ApolloOfflineOwnerForUsername(username) isEqualToString:owner]) return;
+        if ([ApolloOfflineOwnerForUsername(username) isEqualToString:owner]) return NO;
     }
     ApolloLog(@"[Offline] the account that saved the offline batch was removed; deleting the batch");
     [self deleteLibrary];
+    return YES;
 }
 
 // MARK: Keep Fresh
@@ -878,8 +880,6 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         if (!strongSelf) return;
         strongSelf->_downloading = NO;
         strongSelf->_downloadOwner = nil;
-        // A sign-out during the download skipped this while it ran.
-        [strongSelf deleteLibraryOfRemovedAccount];
         strongSelf->_downloadingAutomatically = NO;
         NSUInteger skipped = strongSelf->_downloader.skippedPostCount;
         NSUInteger avatarAuthors = strongSelf->_downloader.avatarAuthorCount, avatarImages = strongSelf->_downloader.avatarImageCount;
@@ -887,6 +887,13 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         strongSelf->_progressText = @"";
         [strongSelf endDownloadSideEffects];
         [[ApolloOfflineLibrary sharedLibrary] reload];
+        // An account removed during the download was skipped while it ran:
+        // if the batch was its, it goes now, and nothing counts as saved.
+        if ([strongSelf deleteLibraryOfRemovedAccount] && committed) {
+            committed = NO;
+            error = [NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorAccountChanged userInfo:@{
+                NSLocalizedDescriptionKey: @"The account this download was for was removed, so nothing was kept." }];
+        }
         NSString *message;
         if (committed) {
             message = [NSString stringWithFormat:@"Saved %lu posts (%@) for offline reading.", (unsigned long)posts,
