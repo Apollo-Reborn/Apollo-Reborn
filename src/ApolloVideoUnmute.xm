@@ -70,9 +70,9 @@ extern BOOL ApolloPiP_ShouldBlockMuteOfPlayer(AVPlayer *player);
 extern void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer);
 extern void ApolloPiP_NoteInlineVideoAudible(id videoNode, AVPlayer *player);
 extern void ApolloPiP_NoteInlinePlayerMuted(AVPlayer *player);
-// YES while the PiP card is up playing a video with sound (a volume press is
-// then for it, not for an inline video).
-extern BOOL ApolloPiP_CardIsAudible(void);
+// YES while the PiP card is up and playing a video with sound (a volume press
+// is then for it, not for an inline video). Paused or finished: NO.
+extern BOOL ApolloPiP_CardIsPlayingWithSound(void);
 // YES while a fullscreen→PiP button dismissal is in flight: the PiP side owns
 // the post-dismissal mute/session state, so the "Remember/Always from Full
 // Screen" re-unmute below must stand down for that one dismissal.
@@ -1318,7 +1318,8 @@ static void RestoreInlineVideoSilencedForViewer(id viewer, BOOL handedToPiP) {
 //   - the change isn't a button press (Reason != ExplicitVolumeChange), the
 //     app isn't active, or a fullscreen viewer is up (its listener owns it);
 //   - another app is playing audio (secondaryAudioShouldBeSilencedHint, the
-//     viewer's own test) or the PiP card is playing with sound;
+//     viewer's own test) or the PiP card is playing with sound (a paused or
+//     finished card leaves the press to the inline video);
 //   - a screen is presented over it (a sheet or an alert): the press is
 //     about that, not the video behind it;
 //   - a video on screen already has sound: the press is just a volume change.
@@ -1393,7 +1394,7 @@ static void UnmuteInlineVideoForVolumeButton(void) {
         ApolloLog(@"[VideoUnmute] Volume button: another app is playing audio - leaving videos muted");
         return;
     }
-    if (ApolloPiP_CardIsAudible()) {
+    if (ApolloPiP_CardIsPlayingWithSound()) {
         ApolloLog(@"[VideoUnmute] Volume button: the PiP card is playing with sound - leaving videos muted");
         return;
     }

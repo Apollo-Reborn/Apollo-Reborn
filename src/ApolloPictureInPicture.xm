@@ -12,6 +12,7 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "settings/ApolloSettingsRouter.h"
+#import "ApolloVolumeButtonUnmutePolicy.h"
 
 // =============================================================================
 // MARK: - Overview
@@ -2923,12 +2924,19 @@ static BOOL PiPInlineShieldEngaged(AVPlayer *player) {
     return [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
 }
 
-// Consulted by ApolloVideoUnmute.xm's volume-button unmute: the card is up and
-// playing a video with sound, so a volume press is for it.
-BOOL ApolloPiP_CardIsAudible(void) {
+// Consulted by ApolloVideoUnmute.xm's volume-button unmute: YES while the card
+// is up and playing a video with sound, so a volume press is for it. A card
+// the user paused, or one stopped at its end, gives the press to the muted
+// video playing inline (ApolloPiPCardHoldsVolumePress).
+BOOL ApolloPiP_CardIsPlayingWithSound(void) {
     ApolloPiPController *controller = sPiPSharedController;
-    return controller && controller.active && controller.player
-        && !controller.player.muted && !controller.cardIsGifContent;
+    AVPlayer *player = controller.player;
+    return ApolloPiPCardHoldsVolumePress(controller && controller.active,
+                                         player != nil,
+                                         player.muted,
+                                         controller.cardIsGifContent,
+                                         player.rate,
+                                         player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate);
 }
 
 BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
