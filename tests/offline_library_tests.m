@@ -207,8 +207,15 @@ static NSUInteger sCancelAfterComments = 0;
 // a switch to account B after N comment reads, and how many Reddit API reads
 // were sent after that switch.
 static NSString *sActiveTestOwner = nil;
+static NSString *const kIdentityMarker = @"SYNTHETIC-IDENTITY";
 static NSUInteger sSwitchAccountAfterComments = 0;
 static NSUInteger sAPIReadsAfterSwitch = 0;
+// Identity tests: who Reddit says each /api/v1/me read is signed in as (one
+// name per read, in order; the last repeats), and a request path that, when
+// sent, switches Apollo to account B.
+static NSArray<NSString *> *sIdentityAnswers = nil;
+static NSString *sSwitchAccountOnPath = nil;
+static NSUInteger sSwitchAccountOnPathRead = 1; // which read of that path switches
 
 static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, NSDictionary<NSString *, NSData *> *responses,
                              NSMutableArray<NSString *> *requested) {
@@ -229,6 +236,19 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
         }
         @synchronized (requested) { [requested addObject:lookup]; }
         NSData *body = responses[lookup];
+        @synchronized (requested) {
+            if ([lookup isEqualToString:@"/api/v1/me"] && sIdentityAnswers.count > 0) {
+                NSUInteger reads = 0;
+                for (NSString *r in requested) if ([r isEqualToString:@"/api/v1/me"]) reads++;
+                NSString *name = sIdentityAnswers[MIN(reads, sIdentityAnswers.count) - 1];
+                body = JSON(@{ @"name": name, @"marker": kIdentityMarker });
+            }
+            if (sSwitchAccountOnPath && [lookup isEqualToString:sSwitchAccountOnPath]) {
+                NSUInteger reads = 0;
+                for (NSString *r in requested) if ([r isEqualToString:lookup]) reads++;
+                if (reads == sSwitchAccountOnPathRead) sActiveTestOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+            }
+        }
         BOOL api = [request.URL.host isEqualToString:@"oauth.reddit.com"];
         BOOL comments = [lookup hasPrefix:@"/comments/"];
         NSMutableDictionary *headers = [@{ @"Content-Type": [lookup hasPrefix:@"/"] ? @"application/json" : @"image/jpeg" } mutableCopy];
@@ -916,6 +936,134 @@ static BOOL ServesAnything(ApolloOfflineLibrary *library) {
            library.hasContentForActiveOwner;
 }
 
+// Videos, files and saved pages, under the same rule (a batch with one of each).
+static void TestLibraryGatesMediaAndPages(void) {
+    NSURL *dir = TempDirectory();
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
+    NSURL *scratch = [writer scratchFileURLWithExtension:@"mp4"];
+    [Bytes(500) writeToURL:scratch atomically:YES];
+    CHECK([writer storeVideoFile:scratch forKey:ApolloOfflineVideoKey(@"vid123") pathExtension:@"mp4" duration:10], "video stored");
+    NSURL *article = [NSURL URLWithString:@"https://example.com/private-story"];
+    CHECK([writer storePageArchive:Bytes(300) forURL:article], "page stored");
+    NSURL *cardPage = [NSURL URLWithString:@"https://example.org/card-only"];
+    CHECK([writer storeLinkCard:[@"<html>card</html>" dataUsingEncoding:NSUTF8StringEncoding] forURL:cardPage], "card stored");
+    [writer noteFeedTitle:@"Home" posts:1];
+    CHECK([writer commit:nil], "commit");
+    NSURL *player = [NSURL URLWithString:@"https://v.redd.it/vid123/HLSPlaylist.m3u8"];
+    NSString *videoKey = ApolloOfflineVideoKey(@"vid123");
+    ApolloOfflineLibrary *asA = OpenLibrary(dir);
+    CHECK([asA videoFileURLForURL:player] && [asA fileURLForKey:videoKey], "A plays its video");
+    CHECK([asA hasPageForURL:article] && [asA pageArchiveForURL:article] && [asA hasPageForURL:cardPage] &&
+          [asA pageDocumentForURL:cardPage contentType:NULL], "A opens its pages");
+    for (NSString *other in @[ ApolloOfflineOwnerForUsername(@"TestAccountB"), ApolloOfflineSignedOutOwner ]) {
+        ApolloOfflineLibrary *library = OpenLibraryAs(dir, other);
+        CHECK(![library videoFileURLForURL:player] && ![library fileURLForKey:videoKey], "no video for another account");
+        CHECK(![library hasPageForURL:article] && ![library pageArchiveForURL:article] &&
+              ![library pageDocumentForURL:article contentType:NULL] && ![library hasPageForURL:cardPage] &&
+              ![library pageDocumentForURL:cardPage contentType:NULL], "no pages for another account");
+    }
+    ApolloOfflineLibrary *unknown = OpenLibraryAs(dir, nil);
+    CHECK(![unknown videoFileURLForURL:player] && ![unknown hasPageForURL:article], "nothing while unknown");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// The credential check: Reddit itself has to say the reads are signed in as
+// the batch's owner, before the first read and again before saving.
+static void TestDownloaderVerifiesIdentity(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    ApolloOfflineDownloadOptions *options = AccountOptions();
+    options.identityPath = @"/api/v1/me";
+    options.accountPaths = @[ @"/message/inbox" ];
+
+    sIdentityAnswers = @[ @"TestAccountA" ];
+    RunResult result = RunDownload(dir, options, AccountAResponses(), requested);
+    CHECK(result.committed, "Reddit answering as A saves A's batch");
+    NSUInteger identityReads = 0;
+    for (NSString *r in requested) if ([r isEqualToString:@"/api/v1/me"]) identityReads++;
+    CHECK(requested.count > 0 && [requested.firstObject isEqualToString:@"/api/v1/me"], "identity is read first");
+    CHECK([requested.lastObject isEqualToString:@"/api/v1/me"], "and again last, before saving");
+    CHECK(identityReads == 2, "exactly two identity reads: %lu", (unsigned long)identityReads);
+
+    // The credential on the wire is B's (a stale or foreign token): nothing is
+    // read, nothing is saved, A's batch stays.
+    sIdentityAnswers = @[ @"TestAccountB" ];
+    NSMutableArray *requestedB = [NSMutableArray array];
+    result = RunDownload(dir, options, AccountAResponses(), requestedB);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "B's credential is refused: %ld", (long)result.errorCode);
+    CHECK(requestedB.count == 1, "nothing read after Reddit named B: %s", [requestedB description].UTF8String);
+    CHECK(OpenLibrary(dir).hasContentForActiveOwner, "A's batch kept");
+
+    // The credential changes hands mid-run (A at the start, B at the end).
+    sIdentityAnswers = @[ @"TestAccountA", @"TestAccountB" ];
+    result = RunDownload(dir, options, AccountAResponses(), requestedB);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "a credential that changes mid-run is discarded");
+
+    // The web session's identity read (/api/me: Reddit's t2 wrapper) works too.
+    sIdentityAnswers = nil;
+    NSMutableDictionary *wrapped = AccountAResponses();
+    wrapped[@"/api/me"] = JSON(@{ @"kind": @"t2", @"data": @{ @"name": @"testaccounta" } });
+    options.identityPath = @"/api/me";
+    CHECK(RunDownload(dir, options, wrapped, requestedB).committed, "t2 wrapper, any case");
+    // www.reddit.com's /api/v1/me.json answers with no name: never taken as a yes.
+    wrapped[@"/api/me"] = JSON(@{ @"features": @{ @"some_flag": @YES } });
+    RunResult nameless = RunDownload(dir, options, wrapped, requestedB);
+    CHECK(!nameless.committed && nameless.errorCode == ApolloOfflineErrorIdentityUnconfirmed, "a reply with no name isn't a match");
+    options.identityPath = @"/api/v1/me";
+
+    // No answer: nothing is saved and nothing else is read.
+    NSMutableDictionary *noIdentity = AccountAResponses();
+    [noIdentity removeObjectForKey:@"/api/v1/me"];
+    NSMutableArray *requestedNone = [NSMutableArray array];
+    result = RunDownload(dir, options, noIdentity, requestedNone);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorIdentityUnconfirmed && requestedNone.count == 1,
+          "unconfirmed identity saves nothing (%ld, %lu reads)", (long)result.errorCode, (unsigned long)requestedNone.count);
+    sIdentityAnswers = nil;
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// A switch while the inbox itself is being paged through.
+static void TestDownloaderSwitchDuringAccountReads(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    NSMutableDictionary *responses = AccountAResponses();
+    responses[@"/message/inbox"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": @"t1_x", @"children": @[
+        @{ @"kind": @"t4", @"data": @{ @"id": @"m1", @"body": kInboxMarker } } ] } });
+    responses[@"/message/inbox?after=t1_x"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": @"t1_y", @"children": @[] } });
+    responses[@"/message/inbox?after=t1_y"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": [NSNull null], @"children": @[] } });
+    ApolloOfflineDownloadOptions *options = AccountOptions();
+    NSString *owner = options.owner;
+    sActiveTestOwner = owner;
+    options.ownerIsActive = ^BOOL {
+        @synchronized (requested) { return [sActiveTestOwner isEqualToString:owner]; }
+    };
+    sSwitchAccountOnPath = @"/message/inbox?after=t1_x";
+    RunResult result = RunDownload(dir, options, responses, requested);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "switch mid-inbox discards the batch");
+    CHECK(![requested containsObject:@"/message/inbox?after=t1_y"], "no inbox page read after the switch");
+    CHECK(!OpenLibrary(dir).hasContent, "nothing saved");
+    sSwitchAccountOnPath = nil;
+    sActiveTestOwner = nil;
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+static void TestRemoveUnownedBatch(void) {
+    NSURL *dir = TempDirectory();
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
+    CHECK(![library removeUnownedBatch], "nothing to remove");
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
+    [writer storeData:Bytes(5) contentType:nil forKey:@"k"];
+    [writer noteFeedTitle:@"Home" posts:1];
+    [writer commit:nil];
+    [library reload];
+    CHECK(![library removeUnownedBatch] && library.hasContent, "an owned batch stays");
+    [JSON(@{ @"version": @1, @"posts": @1, @"entries": @{ @"k": @{ @"file": @"e1" } } })
+        writeToURL:[dir URLByAppendingPathComponent:@"index.json"] atomically:YES];
+    CHECK([library removeUnownedBatch], "a pre-isolation batch is removed");
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:dir.path], "its files are gone");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
 static void TestOwnerStamps(void) {
     NSString *a = ApolloOfflineOwnerForUsername(@"TestAccountA");
     CHECK([a hasPrefix:@"user:"] && a.length == 5 + 64, "owner is a hash: %s", a.UTF8String);
@@ -942,6 +1090,10 @@ static void TestLibraryServesOnlyItsAccount(void) {
     NSString *inboxText = inbox ? [[NSString alloc] initWithData:inbox encoding:NSUTF8StringEncoding] : @"";
     CHECK([inboxText containsString:kInboxMarker], "account A still reads its own inbox offline");
     CHECK(ServesAnything(asA), "account A is served");
+    NSURL *users = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids?ids=t2_secretfriend"];
+    NSURL *profile = [NSURL URLWithString:@"https://www.reddit.com/user/secretfriend/about.json"];
+    CHECK([asA hasUserDataForURL:users] && [asA userDataResponseForURL:users] &&
+          [asA hasProfileForURL:profile] && [asA profileResponseForURL:profile], "A has its profile records");
     CHECK([asA.owner isEqualToString:TestOwner()], "batch is stamped with A");
 
     NSString *index = [NSString stringWithContentsOfURL:[dir URLByAppendingPathComponent:@"index.json"] encoding:NSUTF8StringEncoding error:nil];
@@ -1031,19 +1183,25 @@ static void TestDownloaderAccountSwitchMidDownload(void) {
     CHECK(asA.postCount == 1 && ServesAnything(asA), "A's earlier batch is kept for A");
     CHECK(!ServesAnything(OpenLibraryAs(dir, sActiveTestOwner)), "and still hidden from B");
 
-    // A switch right before commit (after every read finished) also discards.
+    // A switch right before commit: every read is done and the closing
+    // identity read is the one in flight when Apollo switches to B.
     sSwitchAccountAfterComments = 0;
     sTestDelay = 0;
-    options.accountPaths = @[];
-    __block NSUInteger checks = 0;
-    options.ownerIsActive = ^BOOL { checks++; return YES; };
-    NSURL *countDir = TempDirectory();
-    CHECK(RunDownload(countDir, options, ResponsesForTwoPages(), requested2).committed, "counting run");
-    [NSFileManager.defaultManager removeItemAtURL:countDir.URLByDeletingLastPathComponent error:nil];
-    NSUInteger lastCheck = checks;
-    checks = 0;
-    options.ownerIsActive = ^BOOL { return ++checks < lastCheck; };
-    result = RunDownload(dir, options, ResponsesForTwoPages(), requested2);
+    sActiveTestOwner = TestOwner();
+    options.identityPath = @"/api/v1/me";
+    options.accountPaths = @[ @"/message/inbox" ];
+    sIdentityAnswers = @[ @"TestAccountA" ];
+    NSMutableArray *late = [NSMutableArray array];
+    options.ownerIsActive = ^BOOL {
+        @synchronized (late) { return [sActiveTestOwner isEqualToString:owner]; }
+    };
+    sSwitchAccountOnPath = @"/api/v1/me";
+    sSwitchAccountOnPathRead = 2;
+    result = RunDownload(dir, options, AccountAResponses(), late);
+    sSwitchAccountOnPath = nil;
+    sSwitchAccountOnPathRead = 1;
+    sIdentityAnswers = nil;
+    CHECK([late.lastObject isEqualToString:@"/api/v1/me"] && [late containsObject:@"/message/inbox"], "every read ran first");
     CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "late switch discards too");
     CHECK(OpenLibrary(dir).postCount == 1, "old batch still in place");
     sActiveTestOwner = nil;
@@ -1188,6 +1346,10 @@ int main(void) {
         TestLibraryServesOnlyItsAccount();
         TestUnownedBatches();
         TestDownloaderAccountSwitchMidDownload();
+        TestLibraryGatesMediaAndPages();
+        TestDownloaderVerifiesIdentity();
+        TestDownloaderSwitchDuringAccountReads();
+        TestRemoveUnownedBatch();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

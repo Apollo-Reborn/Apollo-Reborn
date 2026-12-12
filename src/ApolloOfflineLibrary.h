@@ -275,6 +275,10 @@ BOOL ApolloOfflineOwnerMatches(NSString * _Nullable libraryOwner, NSString * _Nu
 - (void)reload;
 // Deletes the library from disk.
 - (BOOL)removeAll:(NSError **)error;
+// Deletes a batch on disk that no account can ever be served: one saved
+// before account isolation (an older index version) or without an owner
+// stamp. YES when one was deleted. Called at launch.
+- (BOOL)removeUnownedBatch;
 
 @end
 

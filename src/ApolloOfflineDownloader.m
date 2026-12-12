@@ -161,7 +161,7 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
         self->_avatarAuthors = 0;
         self->_avatarImages = 0;
         self->_feedIndex = 0;
-        [self startFeed];
+        [self verifyIdentityThen:^{ [self startFeed]; }];
     });
 }
 
@@ -265,6 +265,48 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
     return YES;
 }
 
+// MARK: - Identity
+
+// The username a /api/v1/me (or /api/me, { "kind": "t2", "data": ... }) reply names.
+static NSString *ApolloOfflineIdentityName(NSData *data) {
+    id root = data.length > 0 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSDictionary *dict = ApolloOfflineDictValue(root);
+    id name = dict[@"name"];
+    if (![name isKindOfClass:[NSString class]]) name = ApolloOfflineDictValue(dict[@"data"])[@"name"];
+    return [name isKindOfClass:[NSString class]] && [name length] > 0 ? name : nil;
+}
+
+// Asks Reddit who the reads are signed in as and goes on only if it's the
+// batch's owner. Run before the first read and again before committing, so a
+// batch can't hold another account's data even if the credential on the wire
+// isn't the one the app thinks is active.
+- (void)verifyIdentityThen:(dispatch_block_t)then {
+    NSString *path = _options.identityPath;
+    if (path.length == 0) {
+        then();
+        return;
+    }
+    [self fetchAPI:path query:@[] completion:^(__unused NSURLRequest *request, NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if ([self stopIfCancelled]) return;
+        NSString *name = ApolloOfflineIsSuccess(response, data, error) ? ApolloOfflineIdentityName(data) : nil;
+        if (!name) {
+            if (error) self->_lastError = error;
+            NSMutableDictionary *info = [@{ NSLocalizedDescriptionKey:
+                @"Couldn't confirm which account Reddit is signed in as, so nothing was saved. Try again in a moment." } mutableCopy];
+            if (error) info[NSUnderlyingErrorKey] = error;
+            [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorIdentityUnconfirmed userInfo:info]];
+            return;
+        }
+        if (!ApolloOfflineOwnerMatches(ApolloOfflineOwnerForUsername(name), self->_options.owner)) {
+            self->_accountChanged = YES;
+            self->_cancelled = YES;
+            [self finishWithCommit:NO error:[self accountChangedError]];
+            return;
+        }
+        then();
+    }];
+}
+
 // MARK: - Transport
 
 static double ApolloOfflineHeaderNumber(NSHTTPURLResponse *response, NSString *name) {
@@ -347,7 +389,7 @@ static double ApolloOfflineHeaderNumber(NSHTTPURLResponse *response, NSString *n
             if (_lastError) info[NSUnderlyingErrorKey] = _lastError;
             [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorNothingDownloaded userInfo:info]];
         } else {
-            [self finishWithCommit:YES error:nil];
+            [self verifyIdentityThen:^{ [self finishWithCommit:YES error:nil]; }];
         }
         return;
     }

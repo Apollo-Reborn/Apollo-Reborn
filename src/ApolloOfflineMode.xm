@@ -46,6 +46,7 @@
 #import "ApolloPostReadState.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloOfflinePages.h"
+#import "ApolloWebJSON.h"
 
 NSNotificationName const ApolloOfflineModeDidChangeNotification = @"ApolloOfflineModeDidChangeNotification";
 
@@ -70,6 +71,7 @@ static BOOL sApolloOfflineSimulateNoNetwork = NO;
 - (void)networkChangedWithFlags:(SCNetworkReachabilityFlags)flags;
 - (void)startMonitoring;
 - (void)refreshActiveOwner:(NSString *)reason;
+- (void)accountDidChange;
 - (void)deleteLibraryOfRemovedAccount;
 @end
 
@@ -304,19 +306,59 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
 
 // MARK: - Account isolation
 
-// The owner stamp of the account Apollo has active right now (main thread):
-// AccountManager's live selection first, since it changes before the defaults
-// mirror is written, then the persisted selection (launch, before Apollo's
-// account loads). nil while neither can tell, and then nothing is served.
-static NSString *ApolloOfflineActiveOwner(void) {
-    NSString *username = nil;
-    ApolloPersistedAccountIdentityStatus status = ApolloResolveLiveActiveAccountIdentity(&username);
-    if (status == ApolloPersistedAccountIdentityUnknown) status = ApolloResolvePersistedActiveAccountIdentity(&username);
-    switch (status) {
-        case ApolloPersistedAccountIdentitySignedIn: return ApolloOfflineOwnerForUsername(username);
-        case ApolloPersistedAccountIdentitySignedOut: return ApolloOfflineSignedOutOwner;
-        default: return nil;
+// YES once AccountManager's live selection has named a signed-in account this
+// launch. Before that, a nil live selection can just mean Apollo hasn't loaded
+// its accounts from the keychain yet (see ApolloPerAccountFavorites.m).
+static BOOL sApolloOfflineLiveAccountSeen = NO;
+
+// The owner stamp of the account Apollo has active right now, and its
+// lowercased username (nil when signed out). Main thread only. nil while it
+// can't be told for sure, and then nothing is served.
+//   • AccountManager's live selection wins: it changes before the defaults
+//     mirror is written, so it's right during a quick switch.
+//   • A live "signed out" is believed only when the persisted mirror agrees,
+//     since that's also what Apollo shows before its accounts load. At launch
+//     (no live account seen yet) the persisted account is used instead, so an
+//     offline cold launch reads its own batch; later, the disagreement means a
+//     sign-out or switch is still being written, and the answer is "unknown".
+//   • An unreadable live selection falls back to the persisted one only at
+//     launch, for the same reason.
+static NSString *ApolloOfflineResolveActiveAccount(NSString **outUsername) {
+    if (outUsername) *outUsername = nil;
+    NSString *live = nil, *persisted = nil;
+    ApolloPersistedAccountIdentityStatus liveStatus = ApolloResolveLiveActiveAccountIdentity(&live);
+    if (liveStatus == ApolloPersistedAccountIdentitySignedIn) {
+        sApolloOfflineLiveAccountSeen = YES;
+        if (outUsername) *outUsername = live;
+        return ApolloOfflineOwnerForUsername(live);
     }
+    ApolloPersistedAccountIdentityStatus persistedStatus = ApolloResolvePersistedActiveAccountIdentity(&persisted);
+    if (persistedStatus == ApolloPersistedAccountIdentitySignedOut &&
+        (liveStatus == ApolloPersistedAccountIdentitySignedOut || !sApolloOfflineLiveAccountSeen)) {
+        return ApolloOfflineSignedOutOwner;
+    }
+    if (persistedStatus == ApolloPersistedAccountIdentitySignedIn && !sApolloOfflineLiveAccountSeen) {
+        if (outUsername) *outUsername = persisted;
+        return ApolloOfflineOwnerForUsername(persisted);
+    }
+    return nil;
+}
+
+// The active account's own OAuth access token, read from its RDKClient's
+// credential, or nil (no client, or a web-session account, whose credential
+// carries a stand-in token the transport recognises). Never the last bearer
+// seen on the wire (ApolloActiveAccountRedditBearerToken), which can belong to
+// any signed-in account.
+static NSString *ApolloOfflineOwnBearer(id client) {
+    if (!client || ![client respondsToSelector:@selector(authorizationCredential)]) return nil;
+    id credential = ((id (*)(id, SEL))objc_msgSend)(client, @selector(authorizationCredential));
+    if (!credential || ![credential respondsToSelector:@selector(accessToken)]) return nil;
+    id accessToken = ((id (*)(id, SEL))objc_msgSend)(credential, @selector(accessToken));
+    if (!accessToken || ![accessToken respondsToSelector:@selector(accessToken)]) return nil;
+    id token = ((id (*)(id, SEL))objc_msgSend)(accessToken, @selector(accessToken));
+    if (![token isKindOfClass:[NSString class]] || [token length] == 0) return nil;
+    if (ApolloWebJSONWebSessionUsernameForBearer(token).length > 0) return nil;
+    return [token copy];
 }
 
 // MARK: - Controller
@@ -331,6 +373,7 @@ static NSString *ApolloOfflineActiveOwner(void) {
     CFAbsoluteTime _lastAutoAttempt;
     BOOL _restoreIdleTimer;
     NSString *_downloadOwner; // the account the running download is for
+    NSUInteger _ownerRetry;   // re-checks while the active account is unknown
 }
 
 + (instancetype)sharedController {
@@ -383,6 +426,10 @@ static NSString *ApolloOfflineActiveOwner(void) {
 #if APOLLO_SIM_BUILD
     if (sApolloOfflineSimulateNoNetwork) _networkAvailable = NO;
 #endif
+    // A batch from before account isolation can't be served to anyone.
+    if ([[ApolloOfflineLibrary sharedLibrary] removeUnownedBatch]) {
+        ApolloLog(@"[Offline] deleted an offline batch saved before account isolation");
+    }
     [self refreshActiveOwner:@"launch"];
 
     // Account isolation: Apollo posts these on a switch, an added account and
@@ -391,7 +438,7 @@ static NSString *ApolloOfflineActiveOwner(void) {
                                        @"com.christianselig.RedditAccountChanged" ]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(__unused NSNotification *note) {
-            [[ApolloOfflineModeController sharedController] refreshActiveOwner:@"account changed"];
+            [[ApolloOfflineModeController sharedController] accountDidChange];
         }];
     }
 
@@ -456,22 +503,45 @@ static NSString *ApolloOfflineActiveOwner(void) {
 // before committing), and the batch is served again only to its own account.
 - (void)refreshActiveOwner:(NSString *)reason {
     ApolloOfflineLibrary *library = [ApolloOfflineLibrary sharedLibrary];
-    NSString *owner = ApolloOfflineActiveOwner();
+    NSString *owner = ApolloOfflineResolveActiveAccount(NULL);
     NSString *previous = library.activeOwner;
     if (owner != previous && ![owner isEqualToString:previous]) {
         library.activeOwner = owner;
-        ApolloLog(@"[Offline] active account %@ (%@); saved batch %@", owner ? @"known" : @"unknown", reason,
+        ApolloLog(@"[Offline] active account %@ (%@); saved batch %@",
+                  !owner ? @"unknown" : [owner isEqualToString:ApolloOfflineSignedOutOwner] ? @"signed out" : @"known", reason,
                   !library.hasContent ? @"none" : library.hasContentForActiveOwner ? @"belongs to it" : @"is another account's");
     }
-    if (_downloading && !ApolloOfflineOwnerMatches(_downloadOwner, owner)) {
+    // A definite other account ends a download for this one (the downloader
+    // also re-checks before each read, after each reply and before saving). A
+    // moment of "unknown" doesn't: nothing is served meanwhile, and the
+    // identity check before saving still has the last word.
+    if (_downloading && owner && !ApolloOfflineOwnerMatches(_downloadOwner, owner)) {
         ApolloLog(@"[Offline] account changed during a download; discarding it");
         [self cancelDownload];
     }
     [self recompute];
-    // Apollo writes its account list a moment after the change notification;
-    // look for a removed account once it has.
+    if (owner) {
+        _ownerRetry = 0;
+    } else if (_ownerRetry < 4) {
+        static const NSTimeInterval delays[] = { 0.5, 2, 5, 15 };
+        NSTimeInterval delay = delays[_ownerRetry++];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            ApolloOfflineModeController *strongSelf = weakSelf;
+            if (strongSelf && ![ApolloOfflineLibrary sharedLibrary].activeOwner) [strongSelf refreshActiveOwner:@"retry"];
+        });
+    }
+}
+
+// Apollo posts these on a switch, an added account and a sign-out, then writes
+// its account list a moment later: look again once it has, and delete a batch
+// whose account is gone.
+- (void)accountDidChange {
+    _ownerRetry = 0;
+    [self refreshActiveOwner:@"account changed"];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf refreshActiveOwner:@"account list written"];
         [weakSelf deleteLibraryOfRemovedAccount];
     });
 }
@@ -564,8 +634,10 @@ static NSString *ApolloOfflineActiveOwner(void) {
 - (NSArray<ApolloOfflineFeedSource *> *)plannedSources {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSMutableArray<ApolloOfflineFeedSource *> *sources = [NSMutableArray array];
-    // Saved first: it's the user's own archive, and usually small.
-    NSString *username = ApolloActiveAccountUsername();
+    // Saved first: it's the user's own archive, and usually small. The name
+    // comes from the same lookup as the batch's owner stamp.
+    NSString *username = nil;
+    ApolloOfflineResolveActiveAccount(&username);
     if ([defaults boolForKey:UDKeyOfflineIncludeSaved] && username.length > 0) {
         ApolloOfflineFeedSource *saved = [ApolloOfflineFeedSource sourceWithPath:[NSString stringWithFormat:@"/user/%@/saved", username]
                                                                            title:@"Saved"];
@@ -640,19 +712,35 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
     }
     // The batch belongs to the account that starts it, and only ever to it.
     ApolloOfflineLibrary *sharedLibrary = [ApolloOfflineLibrary sharedLibrary];
-    NSString *owner = ApolloOfflineActiveOwner();
+    NSString *owner = ApolloOfflineResolveActiveAccount(NULL);
     if (!owner) {
         if (completion) completion(NO, @"Couldn't tell which account is signed in. Try again in a moment.");
         return;
     }
     sharedLibrary.activeOwner = owner;
+    BOOL signedIn = ![owner isEqualToString:ApolloOfflineSignedOutOwner];
+    // The credential every read carries, fixed now: the active account's own
+    // OAuth token on oauth.reddit.com, or (web-session accounts, and whenever
+    // Web JSON has a session, the same rule ApolloActiveAccountRedditBearerToken
+    // follows) bearer-less to www.reddit.com, which the request chokepoint
+    // signs with the active account's web session at send time. Signed out:
+    // no credential, public feeds only.
+    NSString *pinnedBearer = (signedIn && !ApolloWebJSONHasUsableSession()) ? ApolloOfflineOwnBearer(ApolloActiveAccountClient()) : nil;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     ApolloOfflineDownloadOptions *options = [ApolloOfflineDownloadOptions new];
     options.sources = sources;
     options.owner = owner;
     // Read on the download queue: the library's active owner is updated on
     // the main queue as soon as Apollo reports an account change.
-    options.ownerIsActive = ^BOOL { return ApolloOfflineOwnerMatches(owner, sharedLibrary.activeOwner); };
+    // A moment of "unknown" (nil) isn't a switch; a definite other account is.
+    options.ownerIsActive = ^BOOL {
+        NSString *active = sharedLibrary.activeOwner;
+        return !active || ApolloOfflineOwnerMatches(owner, active);
+    };
+    // Reddit has to say it's this account before anything is read and again
+    // before the batch is saved. Over the web session, www.reddit.com's
+    // /api/v1/me.json carries no name (only `features`); /api/me.json does.
+    options.identityPath = !signedIn ? nil : pinnedBearer ? @"/api/v1/me" : @"/api/me";
     options.byteBudget = self.budgetBytes;
     options.includeComments = [defaults boolForKey:UDKeyOfflineIncludeComments];
     options.includeImages = [defaults boolForKey:UDKeyOfflineIncludeImages];
@@ -670,7 +758,8 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
             [accountPaths addObject:[NSString stringWithFormat:@"/r/%@/about", parts[2]]];
         }
     }
-    options.accountPaths = accountPaths;
+    // Signed out there's no account to read, and nothing private may be saved.
+    options.accountPaths = signedIn ? accountPaths : @[];
     CGFloat screenPixels = UIScreen.mainScreen.nativeBounds.size.width;
     options.maxImageWidth = (NSInteger)MIN(1440, MAX(640, screenPixels));
     if ([defaults boolForKey:UDKeyOfflineSkipRead]) {
@@ -692,10 +781,8 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         }] resume];
     };
     ApolloOfflineRequestBuilder builder = ^NSURLRequest *(NSString *path, NSArray<NSURLQueryItem *> *query) {
-        // Same auth rule as the other tweak-authored reads: the active
-        // account's bearer on oauth.reddit.com, else bearer-less to
-        // www.reddit.com, where the chokepoint signs it with the web session.
-        NSString *bearer = ApolloActiveAccountRedditBearerToken();
+        // The credential pinned above, never re-read from global state.
+        NSString *bearer = pinnedBearer;
         NSString *base = bearer.length > 0 ? @"https://oauth.reddit.com" : @"https://www.reddit.com";
         NSString *suffix = bearer.length > 0 ? @"" : @".json";
         NSURLComponents *components = [NSURLComponents componentsWithString:[NSString stringWithFormat:@"%@%@%@", base, path, suffix]];
@@ -729,11 +816,12 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         [weakSelf cancelDownload];
     }];
     ApolloLog(@"[Offline] download start%@ on %@: %@, budget %llu MB, comments=%d images=%d videos=%d pages=%d, "
-              "%lu posts at once, %lu read posts to skip",
+              "%lu posts at once, %lu read posts to skip, auth: %@",
               automatic ? @" (Keep Fresh)" : @"", _onWiFi ? @"Wi-Fi" : @"cellular",
               [[sources valueForKey:@"title"] componentsJoinedByString:@", "], options.byteBudget / (1000 * 1000),
               options.includeComments, options.includeImages, options.includeVideos, options.includePages,
-              (unsigned long)options.postConcurrency, (unsigned long)options.skipPostIDs.count);
+              (unsigned long)options.postConcurrency, (unsigned long)options.skipPostIDs.count,
+              !signedIn ? @"signed out" : pinnedBearer ? @"account's own OAuth token" : @"web session");
     CFAbsoluteTime startedAt = CFAbsoluteTimeGetCurrent();
     [self recompute];
 

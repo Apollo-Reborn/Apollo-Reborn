@@ -91,6 +91,12 @@ typedef NSURLRequest * _Nonnull (^ApolloOfflineRequestBuilder)(NSString *path, N
 // says NO the run stops and the whole batch is discarded, so a switch or a
 // sign-out mid-download can never mix two accounts' data in one batch.
 @property (nonatomic, copy, nullable) BOOL (^ownerIsActive)(void);
+// A Reddit read that answers with the signed-in account ("/api/v1/me"). When
+// set, it's read before anything else and again right before committing, and
+// the batch is only saved if Reddit answered as `owner` both times: the
+// credential the reads actually carried belongs to the account the batch is
+// stamped with. Leave nil for a signed-out batch (no account reads).
+@property (nonatomic, copy, nullable) NSString *identityPath;
 @end
 
 // Combines a video-only file and an optional audio-only file into one mp4 at
@@ -112,6 +118,7 @@ typedef NS_ENUM(NSInteger, ApolloOfflineErrorCode) {
     ApolloOfflineErrorNothingDownloaded = 2,
     ApolloOfflineErrorStorage = 3,
     ApolloOfflineErrorAccountChanged = 4,
+    ApolloOfflineErrorIdentityUnconfirmed = 5,
 };
 
 @interface ApolloOfflineDownloader : NSObject
