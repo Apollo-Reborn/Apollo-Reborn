@@ -39,6 +39,7 @@
 #import "ApolloUpdatePromptViewController.h"
 #import "ApolloWhatsNew.h"
 #import "settings/ApolloSetupAssistant.h"
+#import "ApolloWhatsNewChristmas.h"
 #import "ApolloWhatsNewHalloween.h"
 #import "ApolloWhatsNewSnow.h"
 #import "ApolloWhatsNewCatalog.gen.h"
@@ -99,10 +100,12 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     BOOL _notesLoading;
     BOOL _showingNotes;
     UIView *_snowfallView;
+    UIView *_lightsView;
 
     BOOL _hasAnimatedIn;
     BOOL _halloween;
     BOOL _snowy;
+    BOOL _christmas;
 }
 
 - (instancetype)initWithHeadline:(NSString *)headline items:(NSArray<NSDictionary *> *)items {
@@ -123,9 +126,16 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     _halloween = ApolloWhatsNewHalloweenWantedForVersion(ApolloWhatsNewCurrentVersion());
     // 4.2.0 only: a snowy look (ApolloWhatsNewSnow.m) with Ye Snow Guardian in
     // the header, snow falling behind the text and snow on the icon and button.
-    _snowy = ApolloWhatsNewSnowWantedForVersion(ApolloWhatsNewCurrentVersion());
+    // 4.2.1 only: a Christmas look (ApolloWhatsNewChristmas.m) on top of the
+    // same snow, with Santapollo in the header, a Christmas-red accent, red
+    // and green row icons, a string of lights across the top and Santa's
+    // sleigh flying through.
+    _christmas = ApolloWhatsNewChristmasWantedForVersion(ApolloWhatsNewCurrentVersion());
+    _snowy = ApolloWhatsNewSnowWantedForVersion(ApolloWhatsNewCurrentVersion()) || _christmas;
 
-    UIColor *accent = (_halloween ? ApolloWhatsNewHalloweenAccent() : nil) ?: ApolloThemeAccentColor() ?: self.view.tintColor;
+    UIColor *accent = (_halloween ? ApolloWhatsNewHalloweenAccent() : nil)
+        ?: (_christmas ? ApolloWhatsNewChristmasAccent() : nil)
+        ?: ApolloThemeAccentColor() ?: self.view.tintColor;
     _accent = accent;
 
     _continueButton = [self apollo_makeContinueButtonWithAccent:accent];
@@ -198,6 +208,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     ]];
 
     UIImage *headerIcon = (_halloween ? ApolloWhatsNewHalloweenIcon() : nil)
+        ?: (_christmas ? ApolloWhatsNewChristmasIcon() : nil)
         ?: (_snowy ? ApolloWhatsNewSnowIcon() : nil)
         ?: ApolloCurrentAppIcon();
     UIImageView *iconView = [[UIImageView alloc] initWithImage:headerIcon];
@@ -257,7 +268,9 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     rowsStack.translatesAutoresizingMaskIntoConstraints = NO;
     NSMutableArray<UIView *> *rowViews = [NSMutableArray arrayWithCapacity:_items.count];
     for (NSDictionary *item in _items) {
-        UIView *row = [self apollo_makeRowForItem:item accent:accent];
+        // Christmas: the row icons go red, green, red, green.
+        UIColor *rowAccent = (_christmas && rowViews.count % 2 == 1) ? ApolloWhatsNewChristmasGreen() : accent;
+        UIView *row = [self apollo_makeRowForItem:item accent:rowAccent];
         row.alpha = 0.0;
         row.transform = CGAffineTransformMakeTranslation(0, 16);
         [rowsStack addArrangedSubview:row];
@@ -288,6 +301,20 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
         // which would hide the button's mound of snow.
         [self.view bringSubviewToFront:_continueButton];
     }
+
+    if (_christmas) {
+        // A string of lights across the top, over the scrolling text but under
+        // the release notes, which have their own header up there.
+        _lightsView = ApolloWhatsNewMakeChristmasLightsView();
+        _lightsView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view insertSubview:_lightsView belowSubview:_notesContainer];
+        [NSLayoutConstraint activateConstraints:@[
+            [_lightsView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+            [_lightsView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [_lightsView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [_lightsView.heightAnchor constraintEqualToConstant:ApolloWhatsNewChristmasLightsHeight()],
+        ]];
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -307,6 +334,8 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     [self apollo_animateEntrance];
     [self apollo_playBatsIfNeeded];
     if (_snowfallView) ApolloWhatsNewStartSnowfall(_snowfallView);
+    // Santa's sleigh sets off once the rows have landed.
+    if (_christmas) ApolloWhatsNewPlaySleigh(self.view, 1.1);
 }
 
 // 3.9.0 and 4.0.1 only (ApolloWhatsNewHalloween.m): a small flock of bats bursts
@@ -617,6 +646,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self->_scrollView.alpha = 0.0;
         self->_bottomFadeView.alpha = 0.0;
+        self->_lightsView.alpha = 0.0;
         self->_notesContainer.alpha = 1.0;
     } completion:nil];
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _notesTitle);
@@ -630,6 +660,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self->_scrollView.alpha = 1.0;
         self->_bottomFadeView.alpha = 1.0;
+        self->_lightsView.alpha = 1.0;
         self->_notesContainer.alpha = 0.0;
     } completion:^(BOOL finished) {
         if (!self->_showingNotes) self->_notesContainer.hidden = YES;
