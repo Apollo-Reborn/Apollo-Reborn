@@ -80,6 +80,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNew.xm \
     $(SRC_DIR)/ApolloWhatsNewHalloween.m \
     $(SRC_DIR)/ApolloWhatsNewSnow.m \
+    $(SRC_DIR)/ApolloSnow.m \
+    $(SRC_DIR)/ApolloHolidaySnow.xm \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloCommon.m \

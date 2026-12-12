@@ -39,6 +39,7 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
+#import "ApolloHolidaySnow.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -2401,6 +2402,19 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Unread Badges"
                                             footer:footer
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
+}
+
+// Interface → Special: seasonal extras, off by default.
+- (ApolloSettingsSection *)buildInterfaceSpecialSection {
+    ApolloSettingsRow *snowfall =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
+                                     title:@"Snowfall"
+                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Special"
+        footer:nil
+        rows:@[ snowfall ]];
 }
 
 // Interface → Menus: the ••• menus' item order and visibility live on their own
@@ -6251,7 +6265,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceSpecialSection] ];
 }
 @end
 
