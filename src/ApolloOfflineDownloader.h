@@ -82,6 +82,15 @@ typedef NSURLRequest * _Nonnull (^ApolloOfflineRequestBuilder)(NSString *path, N
 // posts. A page that's entirely read is replaced by the next one under the
 // same key, so the feed doesn't end early.
 @property (nonatomic, copy) NSSet<NSString *> *skipPostIDs;
+// The account this batch is for (ApolloOfflineOwnerForUsername, or
+// ApolloOfflineSignedOutOwner). Required: the batch is stamped with it and only
+// ever served to that account.
+@property (nonatomic, copy, nullable) NSString *owner;
+// Asked (on the download queue) before every Reddit read, after every reply and
+// before committing: YES while `owner` is still the active account. Once it
+// says NO the run stops and the whole batch is discarded, so a switch or a
+// sign-out mid-download can never mix two accounts' data in one batch.
+@property (nonatomic, copy, nullable) BOOL (^ownerIsActive)(void);
 @end
 
 // Combines a video-only file and an optional audio-only file into one mp4 at
@@ -102,6 +111,7 @@ typedef NS_ENUM(NSInteger, ApolloOfflineErrorCode) {
     ApolloOfflineErrorCancelled = 1,
     ApolloOfflineErrorNothingDownloaded = 2,
     ApolloOfflineErrorStorage = 3,
+    ApolloOfflineErrorAccountChanged = 4,
 };
 
 @interface ApolloOfflineDownloader : NSObject

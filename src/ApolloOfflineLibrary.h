@@ -189,6 +189,22 @@ NSArray<NSString *> *ApolloOfflineAuthorFullNames(NSDictionary *post, NSData * _
 NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double reset, double reserveFraction,
                                        NSTimeInterval minSpacing, NSTimeInterval fallback);
 
+// MARK: Account isolation
+//
+// A batch holds private account data (inbox, messages, Saved, the Home feed),
+// so each one is stamped with the account that downloaded it and only answers
+// while that same account is active. The stamp is "user:" + SHA-256 of the
+// lowercased username (the index never stores the name itself), or
+// ApolloOfflineSignedOutOwner for a download made while signed out (public
+// feeds only). A batch from another account, or with no stamp at all, stays on
+// disk but answers nothing.
+extern NSString *const ApolloOfflineSignedOutOwner;
+// The owner stamp for a signed-in username (case-insensitive), or nil for an
+// empty name.
+NSString * _Nullable ApolloOfflineOwnerForUsername(NSString * _Nullable username);
+// YES only when both are known and the same account.
+BOOL ApolloOfflineOwnerMatches(NSString * _Nullable libraryOwner, NSString * _Nullable activeOwner);
+
 #ifdef __cplusplus
 }
 #endif
@@ -205,7 +221,16 @@ NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double res
 - (instancetype)init NS_UNAVAILABLE;
 
 @property (nonatomic, readonly) NSURL *directory;
+// A batch is on disk (whoever it belongs to).
 @property (nonatomic, readonly) BOOL hasContent;
+// The account stamp of the batch on disk (nil for none or an unstamped one).
+@property (nonatomic, readonly, nullable) NSString *owner;
+// The account Apollo has active right now, set by ApolloOfflineMode.xm on
+// launch and on every account change (nil while it can't tell). Every lookup
+// below answers nothing unless this matches `owner`.
+@property (atomic, copy, nullable) NSString *activeOwner;
+// hasContent, and the batch belongs to the active account.
+@property (nonatomic, readonly) BOOL hasContentForActiveOwner;
 @property (nonatomic, readonly) NSUInteger postCount;
 @property (nonatomic, readonly) unsigned long long totalBytes;
 @property (nonatomic, readonly, nullable) NSDate *downloadedAt;
@@ -263,6 +288,9 @@ NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double res
 
 @property (nonatomic, readonly) unsigned long long bytesWritten;
 @property (nonatomic, readonly) NSUInteger postCount;
+// The account this batch is for (see ApolloOfflineOwnerForUsername). Commit
+// refuses a batch without one.
+@property (nonatomic, copy, nullable) NSString *owner;
 
 - (BOOL)hasKey:(NSString *)key;
 - (BOOL)storeData:(NSData *)data contentType:(nullable NSString *)contentType forKey:(NSString *)key;

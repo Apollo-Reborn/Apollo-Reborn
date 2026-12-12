@@ -12,6 +12,28 @@ static NSString *Key(NSString *url) {
     return ApolloOfflineKeyForURL([NSURL URLWithString:url]);
 }
 
+// Every batch belongs to an account; these tests run as account A unless they
+// say otherwise.
+static NSString *TestOwner(void) {
+    return ApolloOfflineOwnerForUsername(@"TestAccountA");
+}
+
+static ApolloOfflineLibrary *OpenLibraryAs(NSURL *dir, NSString *activeOwner) {
+    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    library.activeOwner = activeOwner;
+    return library;
+}
+
+static ApolloOfflineLibrary *OpenLibrary(NSURL *dir) {
+    return OpenLibraryAs(dir, TestOwner());
+}
+
+static ApolloOfflineLibraryWriter *OwnedWriter(NSURL *dir) {
+    ApolloOfflineLibraryWriter *writer = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    writer.owner = TestOwner();
+    return writer;
+}
+
 static void TestFeedKeys(void) {
     CHECK([ApolloOfflineFeedKeyForPath(@"") isEqualToString:@"home"], "empty path");
     CHECK([ApolloOfflineFeedKeyForPath(@"/") isEqualToString:@"home"], "root");
@@ -131,7 +153,7 @@ static NSURL *TempDirectory(void) {
 
 static void TestWriterAndLibrary(void) {
     NSURL *dir = TempDirectory();
-    ApolloOfflineLibraryWriter *writer = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
     CHECK([writer storeData:[@"one" dataUsingEncoding:NSUTF8StringEncoding] contentType:@"text/plain" forKey:@"k1"], "store");
     CHECK([writer storeData:[@"twotwo" dataUsingEncoding:NSUTF8StringEncoding] contentType:@"text/plain" forKey:@"k1"], "replace");
     CHECK(writer.bytesWritten == 6, "replace doesn't double count: %llu", writer.bytesWritten);
@@ -139,19 +161,19 @@ static void TestWriterAndLibrary(void) {
     [writer noteFeedTitle:@"r/empty" posts:0];
     CHECK([writer commit:nil], "commit");
 
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSString *type = nil;
     NSData *data = [library dataForKey:@"k1" contentType:&type];
     CHECK([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] isEqualToString:@"twotwo"] && [type isEqualToString:@"text/plain"], "read back");
     CHECK(library.postCount == 3 && [library.feedTitles isEqualToArray:@[ @"Home" ]] && library.downloadedAt, "index metadata");
 
     // A second batch replaces the first atomically; a discarded one changes nothing.
-    ApolloOfflineLibraryWriter *second = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    ApolloOfflineLibraryWriter *second = OwnedWriter(dir);
     [second storeData:[@"x" dataUsingEncoding:NSUTF8StringEncoding] contentType:nil forKey:@"k2"];
     [second discard];
     [library reload];
     CHECK([library hasEntryForKey:@"k1"] && ![library hasEntryForKey:@"k2"], "discard keeps old batch");
-    ApolloOfflineLibraryWriter *third = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    ApolloOfflineLibraryWriter *third = OwnedWriter(dir);
     [third storeData:[@"x" dataUsingEncoding:NSUTF8StringEncoding] contentType:nil forKey:@"k2"];
     [third noteFeedTitle:@"Home" posts:1];
     CHECK([third commit:nil], "second commit");
@@ -167,6 +189,7 @@ typedef struct {
     BOOL done;
     BOOL committed;
     NSUInteger posts;
+    NSInteger errorCode;
 } RunResult;
 
 // Set by a test to give the downloader a (fake) remuxer.
@@ -180,6 +203,12 @@ static NSInteger sCommentsInFlight = 0, sMaxCommentsInFlight = 0;
 static NSDictionary<NSString *, NSString *> *sFirstAPIHeaders = nil;
 static NSMutableArray<NSDate *> *sAPITimes = nil;
 static NSUInteger sCancelAfterComments = 0;
+// Account-switch tests: the owner Apollo has active (read by ownerIsActive),
+// a switch to account B after N comment reads, and how many Reddit API reads
+// were sent after that switch.
+static NSString *sActiveTestOwner = nil;
+static NSUInteger sSwitchAccountAfterComments = 0;
+static NSUInteger sAPIReadsAfterSwitch = 0;
 
 static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, NSDictionary<NSString *, NSData *> *responses,
                              NSMutableArray<NSString *> *requested) {
@@ -204,6 +233,7 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
         BOOL comments = [lookup hasPrefix:@"/comments/"];
         NSMutableDictionary *headers = [@{ @"Content-Type": [lookup hasPrefix:@"/"] ? @"application/json" : @"image/jpeg" } mutableCopy];
         @synchronized (requested) {
+            if (api && sSwitchAccountAfterComments > 0 && commentReads >= sSwitchAccountAfterComments) sAPIReadsAfterSwitch++;
             if (api && sAPITimes) [sAPITimes addObject:[NSDate date]];
             if (api && sFirstAPIHeaders && !sentHeaders) {
                 sentHeaders = YES;
@@ -214,6 +244,9 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
                 sMaxCommentsInFlight = MAX(sMaxCommentsInFlight, sCommentsInFlight);
                 commentReads++;
                 if (sCancelAfterComments > 0 && commentReads == sCancelAfterComments) [weakDownloader cancel];
+                if (sSwitchAccountAfterComments > 0 && commentReads == sSwitchAccountAfterComments) {
+                    sActiveTestOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+                }
             }
         }
         NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:body ? 200 : 404 HTTPVersion:@"HTTP/1.1"
@@ -232,11 +265,12 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
     weakDownloader = downloader;
     downloader.videoMuxer = sTestMuxer;
     downloader.pageSaver = sTestPageSaver;
-    __block RunResult result = { NO, NO, 0 };
-    [downloader startWithOptions:options progress:nil completion:^(BOOL committed, NSUInteger posts, __unused unsigned long long bytes, __unused NSError *error) {
+    __block RunResult result = { NO, NO, 0, 0 };
+    [downloader startWithOptions:options progress:nil completion:^(BOOL committed, NSUInteger posts, __unused unsigned long long bytes, NSError *error) {
         result.done = YES;
         result.committed = committed;
         result.posts = posts;
+        result.errorCode = error.code;
     }];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
     while (!result.done && deadline.timeIntervalSinceNow > 0) {
@@ -261,6 +295,7 @@ static NSDictionary *ResponsesForTwoPages(void) {
 static ApolloOfflineDownloadOptions *Options(unsigned long long budget) {
     ApolloOfflineDownloadOptions *options = [ApolloOfflineDownloadOptions new];
     options.sources = @[ [ApolloOfflineFeedSource sourceWithPath:@"/best" title:@"Home"] ];
+    options.owner = TestOwner();
     options.byteBudget = budget;
     options.apiSpacing = 0;
     return options;
@@ -272,7 +307,7 @@ static void TestDownloaderWholeFeed(void) {
     RunResult result = RunDownload(dir, Options(100ull * 1024 * 1024), ResponsesForTwoPages(), requested);
     CHECK(result.committed && result.posts == 6, "all six posts: committed=%d posts=%lu", result.committed, (unsigned long)result.posts);
 
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     // Apollo's own requests (other host, sort and params) resolve to what was saved.
     CHECK([library hasEntryForKey:Key(@"https://oauth.reddit.com/hot?limit=25&raw_json=1")], "page one");
     CHECK([library hasEntryForKey:Key(@"https://www.reddit.com/new.json?after=t3_a3")], "page two via after");
@@ -306,7 +341,7 @@ static void TestDownloaderBudget(void) {
     RunResult result = RunDownload(dir, Options(2500), ResponsesForTwoPages(), requested);
     CHECK(result.committed && result.posts == 3, "budget stops after crossing: posts=%lu", (unsigned long)result.posts);
     CHECK(![requested containsObject:@"/best?after=t3_a3"], "no second page fetched");
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSDictionary *page = [NSJSONSerialization JSONObjectWithData:[library dataForKey:@"feed:home|" contentType:nil] options:0 error:nil];
     CHECK([page[@"data"][@"children"] count] == result.posts && page[@"data"][@"after"] == [NSNull null], "page cut to saved posts");
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
@@ -318,7 +353,7 @@ static void TestDownloaderFailureKeepsOldLibrary(void) {
     RunDownload(dir, Options(100ull * 1024 * 1024), ResponsesForTwoPages(), requested);
     RunResult failed = RunDownload(dir, Options(100ull * 1024 * 1024), @{}, requested);
     CHECK(!failed.committed, "nothing downloaded isn't committed");
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     CHECK(library.postCount == 6, "old library survives a failed refresh: %lu", (unsigned long)library.postCount);
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 }
@@ -367,8 +402,8 @@ static void TestDownloaderRunsPostsTogether(void) {
     CHECK(togetherTime < serialTime * 0.6, "faster: %.2f s vs %.2f s one at a time", togetherTime, serialTime);
     printf("posts side by side: %.2f s, one at a time: %.2f s\n", togetherTime, serialTime);
 
-    ApolloOfflineLibrary *a = [[ApolloOfflineLibrary alloc] initWithDirectory:serialDir];
-    ApolloOfflineLibrary *b = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *a = OpenLibrary(serialDir);
+    ApolloOfflineLibrary *b = OpenLibrary(dir);
     NSArray *idsA = [a.savedPostIDs sortedArrayUsingSelector:@selector(compare:)], *idsB = [b.savedPostIDs sortedArrayUsingSelector:@selector(compare:)];
     CHECK([idsA isEqualToArray:idsB], "same posts either way");
     for (NSString *key in @[ @"feed:home|", @"feed:home|t3_a3" ]) {
@@ -394,7 +429,7 @@ static void TestDownloaderCancelWithPostsInFlight(void) {
     RunResult cancelled = RunDownload(dir, Options(100ull * 1024 * 1024), ResponsesForTwoPages(), requested);
     CHECK(!cancelled.committed, "cancelled run isn't committed");
     CHECK(-start.timeIntervalSinceNow < 1.5, "cancel stops promptly (%.2f s)", -start.timeIntervalSinceNow);
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     CHECK(library.postCount == 6, "old library kept after a cancel: %lu", (unsigned long)library.postCount);
     ResetConcurrencyProbes();
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
@@ -447,7 +482,7 @@ static void TestUserDataHelpers(void) {
 
     // Saved records answer any mix of ids; unknown ids are left out.
     NSURL *dir = TempDirectory();
-    ApolloOfflineLibraryWriter *writer = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
     [writer storeData:JSON(@{ @"t2_aa": @{ @"name": @"alice", @"profile_img": @"https://styles.redditmedia.com/a.png" },
                              @"t2_bb": @{ @"name": @"bob", @"profile_img": @"https://www.redditstatic.com/avatars/b.png" } })
           contentType:@"application/json" forKey:@"users:0"];
@@ -456,7 +491,7 @@ static void TestUserDataHelpers(void) {
     [writer storeData:[NSMutableData dataWithLength:10] contentType:@"text/plain" forKey:@"comments:x"];
     [writer noteFeedTitle:@"Home" posts:1];
     CHECK([writer commit:nil], "committed");
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSURL *ask = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids.json?ids=t2_cc,t2_zz,t2_aa&raw_json=1"];
     CHECK([library hasUserDataForURL:ask], "has some of them");
     NSDictionary *answer = [NSJSONSerialization JSONObjectWithData:[library userDataResponseForURL:ask] options:0 error:nil];
@@ -511,7 +546,7 @@ static void TestDownloaderAvatars(void) {
     for (NSString *r in requested) if ([r isEqualToString:@"/api/user_data_by_account_ids"]) lookups++;
     CHECK(lookups == 1, "one lookup for every author: %lu", (unsigned long)lookups);
 
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSURL *ask = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids.json?ids=t2_c1,t2_op2&raw_json=1"];
     NSDictionary *answer = [NSJSONSerialization JSONObjectWithData:[library userDataResponseForURL:ask] ?: [NSData data] options:0 error:nil];
     CHECK(answer.count == 2, "offline answer for two authors: %s", answer.description.UTF8String);
@@ -529,7 +564,7 @@ static void TestDownloaderAvatars(void) {
     options.avatarAuthorsPerPost = 5;
     options.maxAvatarBytes = 0;
     RunDownload(dir3, options, responses, requested);
-    library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir3];
+    library = OpenLibrary(dir3);
     NSURL *everyone = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids?ids=t2_op1,t2_op2,t2_c1,t2_c2,t2_c3"];
     answer = [NSJSONSerialization JSONObjectWithData:[library userDataResponseForURL:everyone] ?: [NSData data] options:0 error:nil];
     CHECK(answer.count == 5, "all five authors looked up past the allowance: %lu", (unsigned long)answer.count);
@@ -600,7 +635,7 @@ static void TestDownloaderSkipsReadPosts(void) {
     RunResult result = RunDownload(dir, options, ResponsesForTwoPages(), requested);
     CHECK(result.committed && result.posts == 2, "two unread posts: %lu", (unsigned long)result.posts);
     CHECK(![requested containsObject:@"/comments/a1"] && ![requested containsObject:@"/comments/b2"], "read posts not downloaded");
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSDictionary *first = [NSJSONSerialization JSONObjectWithData:[library dataForKey:Key(@"https://oauth.reddit.com/hot") contentType:nil] options:0 error:nil];
     CHECK([[first[@"data"][@"children"] valueForKeyPath:@"data.id"] isEqualToArray:(@[ @"b1", @"b3" ])], "page one shows the next unread posts");
     CHECK(first[@"data"][@"after"] == [NSNull null], "and ends the feed");
@@ -711,7 +746,7 @@ static void TestDownloaderVideo(void) {
     RunResult result = RunDownload(dir, Options(100ull * 1000 * 1000), VideoResponses(), requested);
     CHECK(result.committed && result.posts == 2, "both posts: %lu", (unsigned long)result.posts);
     CHECK(muxCalls == 1 && sawAudio, "one remux with audio (%lu)", (unsigned long)muxCalls);
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     NSURL *file = [library fileURLForKey:@"video:vid111"];
     NSDictionary *attributes = file ? [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil] : nil;
     CHECK([file.pathExtension isEqualToString:@"mp4"] && attributes.fileSize == 5700, "saved mp4 with sound: %s %llu",
@@ -727,7 +762,7 @@ static void TestDownloaderVideo(void) {
     options.includeVideos = NO;
     muxCalls = 0;
     result = RunDownload(dir, options, VideoResponses(), requested);
-    library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    library = OpenLibrary(dir);
     CHECK(result.posts == 2 && muxCalls == 0 && ![library hasEntryForKey:@"video:vid111"], "videos off");
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 
@@ -735,7 +770,7 @@ static void TestDownloaderVideo(void) {
     dir = TempDirectory();
     [requested removeAllObjects];
     result = RunDownload(dir, Options(20000), VideoResponses(), requested);
-    library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    library = OpenLibrary(dir);
     CHECK(result.posts >= 1 && ![library hasEntryForKey:@"video:vid111"] && ![requested containsObject:@"v.redd.it/vid111/CMAF_720.mp4"],
           "over the limit: skipped before downloading");
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
@@ -756,7 +791,7 @@ static void TestSavedSourceKeepsReadPosts(void) {
     options.skipPostIDs = [NSSet setWithArray:@[ @"a1", @"a2" ]];
     RunResult result = RunDownload(dir, options, responses, requested);
     CHECK(result.committed && result.posts == 6, "saved keeps read posts: %lu", (unsigned long)result.posts);
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     CHECK([library hasEntryForKey:Key(@"https://oauth.reddit.com/user/bob/saved?raw_json=1")], "Apollo's Saved list resolves");
     CHECK([library.feedTitles isEqualToArray:@[ @"Saved" ]], "titled Saved");
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
@@ -830,12 +865,189 @@ static void TestDownloaderAccountReads(void) {
     NSMutableArray *requested = [NSMutableArray array];
     RunResult result = RunDownload(dir, options, responses, requested);
     CHECK(result.committed && result.posts == 6, "feed still saved");
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
     CHECK([library hasEntryForKey:Key(@"https://www.reddit.com/message/inbox.json?limit=25")], "inbox page one");
     CHECK([library hasEntryForKey:Key(@"https://www.reddit.com/message/inbox.json?after=t1_x")], "inbox page two");
     CHECK([library hasEntryForKey:Key(@"https://oauth.reddit.com/r/Pics/about")], "subreddit about");
     CHECK([library hasEntryForKey:Key(@"https://styles.redditmedia.com/t5_1/styles/communityIcon_x.png?width=64")], "subreddit icon");
     CHECK(![library hasEntryForKey:Key(@"https://oauth.reddit.com/prefs/blocked")], "a failed read is just skipped");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// MARK: - Account isolation (review on PR #1745)
+
+// The inbox, profile records, a page and a video of a batch account A
+// downloaded, each carrying a synthetic marker so a leak is unmistakable.
+static NSString *const kInboxMarker = @"SYNTHETIC-INBOX-MARKER-ACCOUNT-A";
+
+static NSMutableDictionary *AccountAResponses(void) {
+    NSMutableDictionary *responses = [ResponsesForTwoPages() mutableCopy];
+    responses[@"/message/inbox"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": [NSNull null], @"children": @[
+        @{ @"kind": @"t4", @"data": @{ @"id": @"m1", @"body": kInboxMarker } } ] } });
+    responses[@"/api/v1/me"] = JSON(@{ @"name": @"TestAccountA", @"marker": kInboxMarker });
+    NSMutableDictionary *post = [PostData(@"a1") mutableCopy];
+    post[@"author_fullname"] = @"t2_secretfriend";
+    responses[@"/best"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": [NSNull null], @"dist": @1, @"children": @[
+        @{ @"kind": @"t3", @"data": post } ] } });
+    responses[@"/api/user_data_by_account_ids"] = JSON(@{ @"t2_secretfriend": @{ @"name": @"secretfriend",
+        @"profile_img": @"https://www.redditstatic.com/avatars/defaults/v2/avatar_default_1.png" } });
+    responses[@"www.redditstatic.com/avatars/defaults/v2/avatar_default_1.png"] = Bytes(200);
+    return responses;
+}
+
+static ApolloOfflineDownloadOptions *AccountOptions(void) {
+    ApolloOfflineDownloadOptions *options = Options(100ull * 1024 * 1024);
+    options.accountPaths = @[ @"/api/v1/me", @"/message/inbox" ];
+    return options;
+}
+
+// What any lookup a person could reach offline returns for `library`.
+static BOOL ServesAnything(ApolloOfflineLibrary *library) {
+    NSURL *oauthInbox = [NSURL URLWithString:@"https://oauth.reddit.com/message/inbox?limit=25&raw_json=1"];
+    NSURL *webInbox = [NSURL URLWithString:@"https://www.reddit.com/message/inbox.json?limit=25"];
+    NSURL *users = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids?ids=t2_secretfriend"];
+    NSURL *profile = [NSURL URLWithString:@"https://www.reddit.com/user/secretfriend/about.json"];
+    return [library hasEntryForKey:ApolloOfflineKeyForURL(oauthInbox)] ||
+           [library dataForKey:ApolloOfflineKeyForURL(webInbox) contentType:NULL] != nil ||
+           [library hasEntryForKey:Key(@"https://oauth.reddit.com/best")] ||
+           [library hasEntryForKey:Key(@"https://oauth.reddit.com/api/v1/me")] ||
+           [library hasUserDataForURL:users] || [library userDataResponseForURL:users] != nil ||
+           [library hasProfileForURL:profile] || [library profileResponseForURL:profile] != nil ||
+           library.hasContentForActiveOwner;
+}
+
+static void TestOwnerStamps(void) {
+    NSString *a = ApolloOfflineOwnerForUsername(@"TestAccountA");
+    CHECK([a hasPrefix:@"user:"] && a.length == 5 + 64, "owner is a hash: %s", a.UTF8String);
+    CHECK([a isEqualToString:ApolloOfflineOwnerForUsername(@" testaccounta ")], "owner ignores case and spaces");
+    CHECK(![a containsString:@"testaccounta"], "owner never stores the username");
+    CHECK(![a isEqualToString:ApolloOfflineOwnerForUsername(@"TestAccountB")], "accounts differ");
+    CHECK(ApolloOfflineOwnerForUsername(@"") == nil && ApolloOfflineOwnerForUsername(nil) == nil, "no name, no owner");
+    CHECK(ApolloOfflineOwnerMatches(a, a) && !ApolloOfflineOwnerMatches(a, nil) && !ApolloOfflineOwnerMatches(nil, nil) &&
+          !ApolloOfflineOwnerMatches(a, ApolloOfflineSignedOutOwner), "matching");
+}
+
+// The reviewer's repro: account A's OAuth inbox must not answer a lookup
+// (OAuth or web-session URL) for any other account, for a signed-out app, or
+// while Apollo can't tell who is signed in.
+static void TestLibraryServesOnlyItsAccount(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    RunResult result = RunDownload(dir, AccountOptions(), AccountAResponses(), requested);
+    CHECK(result.committed, "account A batch saved");
+
+    ApolloOfflineLibrary *asA = OpenLibrary(dir);
+    NSURL *webInbox = [NSURL URLWithString:@"https://www.reddit.com/message/inbox.json?limit=25"];
+    NSData *inbox = [asA dataForKey:ApolloOfflineKeyForURL(webInbox) contentType:NULL];
+    NSString *inboxText = inbox ? [[NSString alloc] initWithData:inbox encoding:NSUTF8StringEncoding] : @"";
+    CHECK([inboxText containsString:kInboxMarker], "account A still reads its own inbox offline");
+    CHECK(ServesAnything(asA), "account A is served");
+    CHECK([asA.owner isEqualToString:TestOwner()], "batch is stamped with A");
+
+    NSString *index = [NSString stringWithContentsOfURL:[dir URLByAppendingPathComponent:@"index.json"] encoding:NSUTF8StringEncoding error:nil];
+    CHECK(index.length > 0 && ![index.lowercaseString containsString:@"testaccounta"], "index has no username");
+
+    // Switch from A to B.
+    ApolloOfflineLibrary *asB = OpenLibraryAs(dir, ApolloOfflineOwnerForUsername(@"TestAccountB"));
+    CHECK(asB.hasContent && !ServesAnything(asB), "account B gets nothing from A's batch");
+    // Signed out.
+    CHECK(!ServesAnything(OpenLibraryAs(dir, ApolloOfflineSignedOutOwner)), "signed out gets nothing");
+    // Identity not known yet (launch, unreadable account archive).
+    CHECK(!ServesAnything(OpenLibraryAs(dir, nil)), "unknown account gets nothing");
+    // The same library object follows the active account both ways.
+    asA.activeOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+    CHECK(!ServesAnything(asA), "switching the live library to B hides A's batch");
+    asA.activeOwner = TestOwner();
+    CHECK(ServesAnything(asA), "switching back to A serves it again");
+
+    // B downloads its own batch: it replaces A's and A can't read it.
+    NSMutableDictionary *responsesB = AccountAResponses();
+    responsesB[@"/message/inbox"] = JSON(@{ @"kind": @"Listing", @"data": @{ @"after": [NSNull null], @"children": @[] } });
+    ApolloOfflineDownloadOptions *optionsB = AccountOptions();
+    optionsB.owner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+    CHECK(RunDownload(dir, optionsB, responsesB, requested).committed, "account B batch saved");
+    [asA reload];
+    CHECK(!ServesAnything(asA), "A can't read B's batch");
+    [asB reload];
+    CHECK(ServesAnything(asB), "B reads its own batch");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+static void TestUnownedBatches(void) {
+    NSURL *dir = TempDirectory();
+    // A writer with no account can't replace anything.
+    ApolloOfflineLibraryWriter *unowned = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:dir error:nil];
+    [unowned storeData:Bytes(10) contentType:nil forKey:@"k"];
+    [unowned noteFeedTitle:@"Home" posts:1];
+    CHECK(![unowned commit:nil], "unowned batch isn't committed");
+    CHECK(!OpenLibrary(dir).hasContent, "nothing on disk");
+    // Nor can a download start without one.
+    ApolloOfflineDownloadOptions *options = Options(100ull * 1024 * 1024);
+    options.owner = nil;
+    NSMutableArray *requested = [NSMutableArray array];
+    RunResult result = RunDownload(dir, options, ResponsesForTwoPages(), requested);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged && requested.count == 0,
+          "no account, no download (%lu requests)", (unsigned long)requested.count);
+    // A batch from before account isolation (index version 1, no owner) reads as empty.
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    [Bytes(5) writeToURL:[dir URLByAppendingPathComponent:@"e1"] atomically:YES];
+    [JSON(@{ @"version": @1, @"posts": @1, @"entries": @{ @"api:/message/inbox|": @{ @"file": @"e1", @"type": @"application/json" } } })
+        writeToURL:[dir URLByAppendingPathComponent:@"index.json"] atomically:YES];
+    ApolloOfflineLibrary *old = OpenLibrary(dir);
+    CHECK(!old.hasContent && ![old hasEntryForKey:@"api:/message/inbox|"], "old unowned batch is never served");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// Switching accounts mid-download: nothing more is sent, nothing is
+// committed, and the batch already on disk is kept for its own account.
+static void TestDownloaderAccountSwitchMidDownload(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    ResetConcurrencyProbes();
+    CHECK(RunDownload(dir, AccountOptions(), AccountAResponses(), requested).committed, "first batch");
+
+    sActiveTestOwner = TestOwner();
+    sSwitchAccountAfterComments = 2;
+    sAPIReadsAfterSwitch = 0;
+    sTestDelay = 0.05;
+    ApolloOfflineDownloadOptions *options = AccountOptions();
+    options.postConcurrency = 1;
+    NSString *owner = options.owner;
+    options.ownerIsActive = ^BOOL {
+        @synchronized (requested) { return [sActiveTestOwner isEqualToString:owner]; }
+    };
+    NSMutableArray *requested2 = [NSMutableArray array];
+    RunResult result = RunDownload(dir, options, ResponsesForTwoPages(), requested2);
+    CHECK(!result.committed, "a batch that spans a switch is discarded");
+    CHECK(result.errorCode == ApolloOfflineErrorAccountChanged, "reports the account change: %ld", (long)result.errorCode);
+    // The read that triggered the switch was already sent; nothing after it.
+    CHECK(sAPIReadsAfterSwitch <= 1, "no Reddit reads after the switch: %lu", (unsigned long)sAPIReadsAfterSwitch);
+    BOOL inboxAfterSwitch = NO;
+    for (NSString *r in requested2) if ([r hasPrefix:@"/message/"] || [r hasPrefix:@"/api/v1/me"]) inboxAfterSwitch = YES;
+    CHECK(!inboxAfterSwitch, "account reads never ran for the new account");
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:[dir.path stringByAppendingString:@".staging"]], "staging removed");
+
+    ApolloOfflineLibrary *asA = OpenLibrary(dir);
+    CHECK(asA.postCount == 1 && ServesAnything(asA), "A's earlier batch is kept for A");
+    CHECK(!ServesAnything(OpenLibraryAs(dir, sActiveTestOwner)), "and still hidden from B");
+
+    // A switch right before commit (after every read finished) also discards.
+    sSwitchAccountAfterComments = 0;
+    sTestDelay = 0;
+    options.accountPaths = @[];
+    __block NSUInteger checks = 0;
+    options.ownerIsActive = ^BOOL { checks++; return YES; };
+    NSURL *countDir = TempDirectory();
+    CHECK(RunDownload(countDir, options, ResponsesForTwoPages(), requested2).committed, "counting run");
+    [NSFileManager.defaultManager removeItemAtURL:countDir.URLByDeletingLastPathComponent error:nil];
+    NSUInteger lastCheck = checks;
+    checks = 0;
+    options.ownerIsActive = ^BOOL { return ++checks < lastCheck; };
+    result = RunDownload(dir, options, ResponsesForTwoPages(), requested2);
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "late switch discards too");
+    CHECK(OpenLibrary(dir).postCount == 1, "old batch still in place");
+    sActiveTestOwner = nil;
+    ResetConcurrencyProbes();
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 }
 
@@ -876,7 +1088,7 @@ static void TestDownloaderHostedAndPages(void) {
     NSMutableArray *requested = [NSMutableArray array];
     RunResult result = RunDownload(dir, Options(100ull * 1000 * 1000), responses, requested);
     CHECK(result.committed && result.posts == 4, "four posts: %lu", (unsigned long)result.posts);
-    ApolloOfflineLibrary *library = [[ApolloOfflineLibrary alloc] initWithDirectory:dir];
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
 
     // What Apollo's player will ask for resolves to the saved files.
     NSURL *(^video)(NSString *) = ^NSURL *(NSString *u) { return [library videoFileURLForURL:[NSURL URLWithString:u]]; };
@@ -918,7 +1130,7 @@ static void TestDownloaderHostedAndPages(void) {
     RunDownload(dir2, options, responses, requested);
     CHECK(pagesAsked.count == 0, "pages off");
     // ...but the link card still gets a stand-in page and the site icon.
-    ApolloOfflineLibrary *noPages = [[ApolloOfflineLibrary alloc] initWithDirectory:dir2];
+    ApolloOfflineLibrary *noPages = OpenLibrary(dir2);
     NSURL *article = [NSURL URLWithString:@"https://www.example.com/news/story-1"];
     NSString *cardType = nil;
     NSString *card = [[NSString alloc] initWithData:[noPages pageDocumentForURL:article contentType:&cardType] encoding:NSUTF8StringEncoding];
@@ -936,7 +1148,7 @@ static void TestDownloaderHostedAndPages(void) {
         done([NSPropertyListSerialization dataWithPropertyList:plist format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil]);
     };
     RunDownload(dir3, Options(100ull * 1000 * 1000), responses, requested);
-    CHECK([[ApolloOfflineLibrary alloc] initWithDirectory:dir3].pageCount == 0, "empty page rejected");
+    CHECK(OpenLibrary(dir3).pageCount == 0, "empty page rejected");
     [NSFileManager.defaultManager removeItemAtURL:dir3.URLByDeletingLastPathComponent error:nil];
     sTestPageSaver = nil;
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
@@ -972,6 +1184,10 @@ int main(void) {
         TestDownloaderHostedAndPages();
         TestWebArchiveHelpers();
         TestDownloaderAccountReads();
+        TestOwnerStamps();
+        TestLibraryServesOnlyItsAccount();
+        TestUnownedBatches();
+        TestDownloaderAccountSwitchMidDownload();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

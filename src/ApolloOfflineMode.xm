@@ -69,6 +69,8 @@ static BOOL sApolloOfflineSimulateNoNetwork = NO;
 - (void)recompute;
 - (void)networkChangedWithFlags:(SCNetworkReachabilityFlags)flags;
 - (void)startMonitoring;
+- (void)refreshActiveOwner:(NSString *)reason;
+- (void)deleteLibraryOfRemovedAccount;
 @end
 
 // MARK: - URL protocol
@@ -300,6 +302,23 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
     return ids;
 }
 
+// MARK: - Account isolation
+
+// The owner stamp of the account Apollo has active right now (main thread):
+// AccountManager's live selection first, since it changes before the defaults
+// mirror is written, then the persisted selection (launch, before Apollo's
+// account loads). nil while neither can tell, and then nothing is served.
+static NSString *ApolloOfflineActiveOwner(void) {
+    NSString *username = nil;
+    ApolloPersistedAccountIdentityStatus status = ApolloResolveLiveActiveAccountIdentity(&username);
+    if (status == ApolloPersistedAccountIdentityUnknown) status = ApolloResolvePersistedActiveAccountIdentity(&username);
+    switch (status) {
+        case ApolloPersistedAccountIdentitySignedIn: return ApolloOfflineOwnerForUsername(username);
+        case ApolloPersistedAccountIdentitySignedOut: return ApolloOfflineSignedOutOwner;
+        default: return nil;
+    }
+}
+
 // MARK: - Controller
 
 @implementation ApolloOfflineModeController {
@@ -311,6 +330,7 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
     BOOL _lowDataMode;
     CFAbsoluteTime _lastAutoAttempt;
     BOOL _restoreIdleTimer;
+    NSString *_downloadOwner; // the account the running download is for
 }
 
 + (instancetype)sharedController {
@@ -363,7 +383,17 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
 #if APOLLO_SIM_BUILD
     if (sApolloOfflineSimulateNoNetwork) _networkAvailable = NO;
 #endif
-    [self recompute];
+    [self refreshActiveOwner:@"launch"];
+
+    // Account isolation: Apollo posts these on a switch, an added account and
+    // a sign-out (see ApolloSessionRestoration.xm, ApolloSearchRecents.m).
+    for (NSNotificationName name in @[ @"com.christianselig.RedditCurrentAccountChanged",
+                                       @"com.christianselig.RedditAccountChanged" ]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(__unused NSNotification *note) {
+            [[ApolloOfflineModeController sharedController] refreshActiveOwner:@"account changed"];
+        }];
+    }
 
     // Keep Fresh checks: on launch, whenever Apollo comes back to the front,
     // when the connection or Low Power Mode changes, when posts get read (so a
@@ -372,7 +402,10 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     __weak typeof(self) weakSelf = self;
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
-                    usingBlock:^(__unused NSNotification *note) { [weakSelf considerKeepFresh:@"app active"]; }];
+                    usingBlock:^(__unused NSNotification *note) {
+        [weakSelf refreshActiveOwner:@"app active"];
+        [weakSelf considerKeepFresh:@"app active"];
+    }];
     [center addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(__unused NSNotification *note) {
         [weakSelf stopKeepFreshIfNotAllowed:@"power state"];
@@ -416,6 +449,49 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
     [self considerKeepFresh:@"low data mode"];
 }
 
+// MARK: Account isolation
+
+// Points the library at the active account. A download for another account
+// stops and is discarded (the downloader also checks before every read and
+// before committing), and the batch is served again only to its own account.
+- (void)refreshActiveOwner:(NSString *)reason {
+    ApolloOfflineLibrary *library = [ApolloOfflineLibrary sharedLibrary];
+    NSString *owner = ApolloOfflineActiveOwner();
+    NSString *previous = library.activeOwner;
+    if (owner != previous && ![owner isEqualToString:previous]) {
+        library.activeOwner = owner;
+        ApolloLog(@"[Offline] active account %@ (%@); saved batch %@", owner ? @"known" : @"unknown", reason,
+                  !library.hasContent ? @"none" : library.hasContentForActiveOwner ? @"belongs to it" : @"is another account's");
+    }
+    if (_downloading && !ApolloOfflineOwnerMatches(_downloadOwner, owner)) {
+        ApolloLog(@"[Offline] account changed during a download; discarding it");
+        [self cancelDownload];
+    }
+    [self recompute];
+    // Apollo writes its account list a moment after the change notification;
+    // look for a removed account once it has.
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf deleteLibraryOfRemovedAccount];
+    });
+}
+
+// Signing out of (removing) the account a batch belongs to deletes the batch:
+// nobody else can ever be served it, and it holds that account's inbox.
+- (void)deleteLibraryOfRemovedAccount {
+    ApolloOfflineLibrary *library = [ApolloOfflineLibrary sharedLibrary];
+    NSString *owner = library.owner;
+    if (_downloading || !library.hasContent || ![owner hasPrefix:@"user:"]) return;
+    NSSet<NSString *> *usernames = nil;
+    // Only act on a fully read account list; an unreadable one proves nothing.
+    if (!ApolloResolvePersistedAccountUsernames(&usernames)) return;
+    for (NSString *username in usernames) {
+        if ([ApolloOfflineOwnerForUsername(username) isEqualToString:owner]) return;
+    }
+    ApolloLog(@"[Offline] the account that saved the offline batch was removed; deleting the batch");
+    [self deleteLibrary];
+}
+
 // MARK: Keep Fresh
 
 - (void)considerKeepFresh:(NSString *)reason {
@@ -434,7 +510,8 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
     }
     ApolloOfflineAutoRefreshState state = {
         .enabled = [defaults boolForKey:UDKeyOfflineAutoRefresh],
-        .hasLibrary = library.hasContent,
+        // Only after this account's own manual download.
+        .hasLibrary = library.hasContentForActiveOwner,
         .libraryAge = library.downloadedAt ? -library.downloadedAt.timeIntervalSinceNow : DBL_MAX,
         .readFraction = readFraction,
         .networkAvailable = _networkAvailable,
@@ -465,7 +542,7 @@ static NSSet<NSString *> *ApolloOfflineReadPostIDs(void) {
 
 - (void)recompute {
     BOOL serve = ApolloOfflineShouldServe(self.useMode, _networkAvailable,
-                                          [ApolloOfflineLibrary sharedLibrary].hasContent, _downloading);
+                                          [ApolloOfflineLibrary sharedLibrary].hasContentForActiveOwner, _downloading);
     BOOL was = atomic_exchange(&sApolloOfflineServing, serve);
     _serving = serve;
     if (was != serve) {
@@ -561,9 +638,21 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         if (completion) completion(NO, @"Choose at least one feed to download.");
         return;
     }
+    // The batch belongs to the account that starts it, and only ever to it.
+    ApolloOfflineLibrary *sharedLibrary = [ApolloOfflineLibrary sharedLibrary];
+    NSString *owner = ApolloOfflineActiveOwner();
+    if (!owner) {
+        if (completion) completion(NO, @"Couldn't tell which account is signed in. Try again in a moment.");
+        return;
+    }
+    sharedLibrary.activeOwner = owner;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     ApolloOfflineDownloadOptions *options = [ApolloOfflineDownloadOptions new];
     options.sources = sources;
+    options.owner = owner;
+    // Read on the download queue: the library's active owner is updated on
+    // the main queue as soon as Apollo reports an account change.
+    options.ownerIsActive = ^BOOL { return ApolloOfflineOwnerMatches(owner, sharedLibrary.activeOwner); };
     options.byteBudget = self.budgetBytes;
     options.includeComments = [defaults boolForKey:UDKeyOfflineIncludeComments];
     options.includeImages = [defaults boolForKey:UDKeyOfflineIncludeImages];
@@ -625,6 +714,7 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         ApolloOfflineSaveWebPage(url, done);
     };
     _downloading = YES;
+    _downloadOwner = owner;
     _downloadingAutomatically = automatic;
     _progressBytes = 0;
     _progressText = @"Starting…";
@@ -658,6 +748,7 @@ static NSURLSession *ApolloOfflineDownloadSession(void) {
         ApolloOfflineModeController *strongSelf = weakSelf;
         if (!strongSelf) return;
         strongSelf->_downloading = NO;
+        strongSelf->_downloadOwner = nil;
         strongSelf->_downloadingAutomatically = NO;
         NSUInteger skipped = strongSelf->_downloader.skippedPostCount;
         NSUInteger avatarAuthors = strongSelf->_downloader.avatarAuthorCount, avatarImages = strongSelf->_downloader.avatarImageCount;
@@ -731,6 +822,7 @@ static NSString *ApolloOfflineDurationText(NSTimeInterval seconds) {
 - (NSString *)librarySummary {
     ApolloOfflineLibrary *library = [ApolloOfflineLibrary sharedLibrary];
     if (!library.hasContent) return @"Not downloaded";
+    if (!library.hasContentForActiveOwner) return @"Saved by another account. Download Now replaces it with one for this account.";
     NSString *size = [NSByteCountFormatter stringFromByteCount:(long long)library.totalBytes countStyle:NSByteCountFormatterCountStyleFile];
     NSString *when = @"";
     if (library.downloadedAt) {
