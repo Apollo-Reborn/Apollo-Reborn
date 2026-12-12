@@ -15,6 +15,7 @@
 #import "../ApolloSubredditCustomIconCache.h"
 #import "../ApolloUserProfileCache.h"
 #import "../ApolloUnreadBadges.h"
+#import "../ApolloHolidayTabIcons.h"
 
 static char kNavigationPresentation;
 static char kSidebarDestinations;
@@ -77,6 +78,22 @@ UITabBarItem *ApolloPaneSidebarSourceItem(id presentation) {
         }
     }
     return nil;
+}
+
+// The rows copy their item's image when they're built; Holiday Tab Icons
+// replaces it afterwards.
+void ApolloPaneSidebarSetTabImage(UITabBarItem *item, UIImage *image) {
+    if (@available(iOS 18.0, *)) {
+        UITab *tab = [sSidebarBadgeTabs objectForKey:item];
+        if (!tab || tab.image == image) return;
+        tab.image = image;
+        // Posts is a group; its Posts row shows the same icon.
+        if ([tab isKindOfClass:UITabGroup.class]) {
+            for (UITab *child in ((UITabGroup *)tab).children) {
+                if ([child.identifier isEqualToString:@"ApolloPane.posts"]) child.image = image;
+            }
+        }
+    }
 }
 
 // Keep native iPad tab placement: hiding the sidebar must not turn a regular
@@ -660,6 +677,7 @@ static void ApolloPaneInstallSidebarDestinations(UITabBarController *tabs) {
         NSUInteger selectedIndex = [controllers indexOfObjectIdenticalTo:selected];
         tabs.selectedTab = selectedIndex == 0 ? state.posts : roots[MIN(selectedIndex, roots.count - 1)];
         ApolloLog(@"[PaneSidebar] installed native Posts and Subreddits destinations");
+        ApolloHolidayTabIconsApplyToTabBarController(tabs);
     }
 }
 

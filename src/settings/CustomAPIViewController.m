@@ -40,6 +40,7 @@
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
 #import "ApolloHolidaySnow.h"
+#import "ApolloHolidayTabIcons.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -2416,10 +2417,15 @@ typedef NS_ENUM(NSInteger, Tag) {
                                      title:@"Snow on Tab Bar"
                                       isOn:^BOOL { return sHolidaySnowCapEnabled; }
                                   onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
+    ApolloSettingsRow *tabIcons =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidayTabIcons"
+                                     title:@"Holiday Tab Icons"
+                                      isOn:^BOOL { return sHolidayTabIconsEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidayTabIconsSetEnabled(sender.isOn); }];
     return [ApolloSettingsSection
         sectionWithTitle:@"Special"
         footer:nil
-        rows:@[ snowfall, cap ]];
+        rows:@[ snowfall, cap, tabIcons ]];
 }
 
 // Interface → Menus: the ••• menus' item order and visibility live on their own

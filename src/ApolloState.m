@@ -18,6 +18,7 @@ BOOL sBlockAnnouncements = NO;
 BOOL sAutomaticBackupsEnabled = NO;
 BOOL sHolidaySnowfallEnabled = NO;
 BOOL sHolidaySnowCapEnabled = NO;
+BOOL sHolidayTabIconsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
 BOOL sShowDeletedComments = NO;

@@ -4306,6 +4306,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyAutomaticBackupsEnabled: @NO,
                                     UDKeyHolidaySnowfallEnabled: @NO,
                                     UDKeyHolidaySnowCapEnabled: @NO,
+                                    UDKeyHolidayTabIconsEnabled: @NO,
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
@@ -4491,6 +4492,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sAutomaticBackupsEnabled = [standardDefaults boolForKey:UDKeyAutomaticBackupsEnabled];
     sHolidaySnowfallEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowfallEnabled];
     sHolidaySnowCapEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowCapEnabled];
+    sHolidayTabIconsEnabled = [standardDefaults boolForKey:UDKeyHolidayTabIconsEnabled];
     sAutomaticBackupIntervalDays = [standardDefaults integerForKey:UDKeyAutomaticBackupIntervalDays];
     if (![@[@1, @3, @7] containsObject:@(sAutomaticBackupIntervalDays)]) {
         sAutomaticBackupIntervalDays = 3;
