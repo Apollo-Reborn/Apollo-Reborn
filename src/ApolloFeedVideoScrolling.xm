@@ -184,16 +184,29 @@ static const NSTimeInterval kApolloFeedVideoPrewarmSlowLog = 0.5;
 // get a fresh asset, and a result built for any other asset is dropped (logged
 // when late), never attached. The first build and its retry are for the same
 // asset, so whichever of the two finishes first attaches.
+//
+// The first build and its retry share one round, which lists the attempt
+// numbers still out (main thread only), so an empty result can tell whether
+// the other build is still out. It holds numbers, not builds: a build owns its
+// round, and a round that owned its builds would keep every finished build
+// and its asset alive.
+@interface ApolloFeedVideoPrewarmRound : NSObject
+@property (nonatomic, strong, readonly) NSMutableIndexSet *outstandingAttempts;
+@end
+@implementation ApolloFeedVideoPrewarmRound
+- (instancetype)init {
+    if ((self = [super init])) _outstandingAttempts = [NSMutableIndexSet indexSet];
+    return self;
+}
+@end
+
 @interface ApolloFeedVideoPrewarmBuild : NSObject
 @property (nonatomic, strong) AVAsset *asset;
 @property (nonatomic, copy) NSArray *keys;
 @property (nonatomic, assign) NSUInteger attempt;     // 1 = first build, 2 = retry after a stall
 @property (nonatomic, assign) CFTimeInterval startTime;
 @property (nonatomic, assign) NSUInteger stallChecks; // timer checks since the retry stalled too
-// The builds for this asset that haven't come back yet (main thread only).
-// The first build and its retry share one set, so an empty result can tell
-// whether the other build is still out.
-@property (nonatomic, strong) NSMutableSet<ApolloFeedVideoPrewarmBuild *> *outstanding;
+@property (nonatomic, strong) ApolloFeedVideoPrewarmRound *round; // shared with the retry
 @end
 @implementation ApolloFeedVideoPrewarmBuild
 @end
@@ -262,8 +275,8 @@ static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArr
     build.keys = keys;
     build.attempt = stalled ? stalled.attempt + 1 : 1;
     build.startTime = CACurrentMediaTime();
-    build.outstanding = stalled.outstanding ?: [NSMutableSet set];
-    [build.outstanding addObject:build];
+    build.round = stalled.round ?: [ApolloFeedVideoPrewarmRound new];
+    [build.round.outstandingAttempts addIndex:build.attempt];
     objc_setAssociatedObject(node, kApolloFeedVideoPrewarmAssetKey, build, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloFeedVideoPrewarmArmTimeout(node, build);
 
@@ -303,14 +316,14 @@ static void ApolloFeedVideoPrewarmStart(ASVideoNode *node, AVAsset *asset, NSArr
                 return;
             }
             if (!player) {
-                if (![current.outstanding containsObject:build]) {
+                if (current.round != build.round || ![build.round.outstandingAttempts containsIndex:build.attempt]) {
                     // An empty result from an earlier round of builds for this
                     // same asset; the node's current builds decide.
                     os_log_debug(ApolloFixLog(), "[ApolloFix] [FeedVideoScrolling] empty pre-warm result from an earlier round dropped node=%p", strongNode);
                     return;
                 }
-                [current.outstanding removeObject:build];
-                if (current.outstanding.count) {
+                [build.round.outstandingAttempts removeIndex:build.attempt];
+                if (build.round.outstandingAttempts.count) {
                     // Came back empty after a stall, and the other build for
                     // this asset is still in flight, maybe holding the node
                     // lock or stuck in AVFoundation. Texture's path would wait
