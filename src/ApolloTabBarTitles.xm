@@ -166,11 +166,12 @@ static void ApolloTabBarPreserveAccessibilityName(UITabBarItem *item, NSString *
                              @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
-    if (!item) return;
+// Returns YES when it put an item's hidden title back.
+static BOOL ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
+    if (!item) return NO;
 
     if (!ApolloTabBarIconOnlyEnabled()) {
-        if (!ApolloTabBarTitleStateWasCaptured(item)) return;
+        if (!ApolloTabBarTitleStateWasCaptured(item)) return NO;
 
         NSString *storedTitle = ApolloTabBarStoredTitle(item);
         NSValue *storedInsets = objc_getAssociatedObject(item, &kApolloTabBarOriginalImageInsetsKey);
@@ -195,7 +196,7 @@ static void ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
         objc_setAssociatedObject(item, &kApolloTabBarOriginalImageInsetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(item, &kApolloTabBarOriginalAccessibilityLabelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(item, &kApolloTabBarGeneratedAccessibilityLabelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
+        return YES;
     }
 
     ApolloTabBarCaptureTitleStateIfNeeded(item);
@@ -209,11 +210,55 @@ static void ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
         item.imageInsets = ApolloTabBarIconOnlyInsets(storedInsets.UIEdgeInsetsValue);
     }
     sApolloTabBarTitlesMutating = NO;
+    return NO;
+}
+
+static BOOL ApolloTabBarLayerHasFilterNamed(CALayer *layer, NSString *name) {
+    for (id filter in layer.filters) {
+        if ([[filter valueForKey:@"name"] isEqual:name]) return YES;
+    }
+    return NO;
+}
+
+// When the open Duo's side rail turns back into the bottom bar, UIKit brings
+// each tab's label in (alpha 0 -> 1, blur -> 0) only if its item has a title
+// at that moment, and never looks again. With Icon-Only on the titles are
+// empty then, so after Icon-Only is turned off the labels stay hidden until
+// the next rotation. A label holder is otherwise always at alpha 1 with no
+// blur, empty title or not, so put back any that the rail left hidden. Only a
+// bar known to be expanded: a minimized or morphing one hides its labels on
+// purpose.
+static NSUInteger ApolloTabBarRevealFadedTitles(UITabBar *tabBar) {
+    BOOL known = NO;
+    if (ApolloTabBarVisualMorphTarget(tabBar, &known) != 0 || !known) return 0;
+    NSUInteger revealed = 0;
+    NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:tabBar];
+    while (pending.count) {
+        UIView *view = pending.lastObject;
+        [pending removeLastObject];
+        if (view.alpha < 0.01 && strstr(object_getClassName(view), "TitleWrapperView")) {
+            view.alpha = 1.0;
+            if (ApolloTabBarLayerHasFilterNamed(view.layer, @"gaussianBlur")) {
+                [view.layer setValue:@0 forKeyPath:@"filters.gaussianBlur.inputRadius"];
+            }
+            revealed++;
+            continue;
+        }
+        [pending addObjectsFromArray:view.subviews];
+    }
+    return revealed;
 }
 
 static void ApolloTabBarApplyIconOnlyToBar(UITabBar *tabBar) {
+    BOOL restoredTitles = NO;
     for (UITabBarItem *item in tabBar.items) {
-        ApolloTabBarApplyIconOnlyToItem(item);
+        if (ApolloTabBarApplyIconOnlyToItem(item)) restoredTitles = YES;
+    }
+    if (!restoredTitles) return;
+    NSUInteger revealed = ApolloTabBarRevealFadedTitles(tabBar);
+    if (revealed > 0) {
+        ApolloLog(@"[TabBarTitles] Showed %lu label(s) UIKit left hidden after the side rail",
+                  (unsigned long)revealed);
     }
 }
 
