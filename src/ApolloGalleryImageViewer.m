@@ -317,7 +317,7 @@ static void ApolloGalleryViewerActivateAudioSession(BOOL muted) {
     // cost no AVPlayer, no buffering, no decoder session. The player appears
     // the moment its page becomes current (this method) and disappears with
     // cell reuse.
-    if (!self.player && self.videoURL) [self prepareVideo:self.videoURL];
+    [self preparePlayer];
     if (!self.player) return;
     // Playback needs the session on a category that isn't silenced by the
     // ringer switch; Apollo parks it on Ambient, which mutes everything.
@@ -325,6 +325,11 @@ static void ApolloGalleryViewerActivateAudioSession(BOOL muted) {
     ApolloGalleryViewerActivateAudioSession(muted);
     self.player.muted = muted;
     [self.player play];
+}
+
+// The current page's player, built but not started.
+- (void)preparePlayer {
+    if (!self.player && self.videoURL) [self prepareVideo:self.videoURL];
 }
 
 - (BOOL)apollo_videosMuted {
@@ -682,6 +687,9 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
 @property (nonatomic) CGSize lastLaidOutPageSize;
 @property (nonatomic, strong, nullable) NSMutableDictionary<NSNumber *, UIImage *> *placeholderImages;
 @property (nonatomic) BOOL initialPlaybackTimeUsed;
+// The full-screen viewer this one opened was closing with its video paused,
+// so this one comes back paused too.
+@property (nonatomic) BOOL fullScreenLeftVideoPaused;
 @end
 
 @implementation ApolloGalleryImageViewer
@@ -1688,9 +1696,14 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
     [self apollo_loadMoreIfNeeded];
 }
 
+- (void)apollo_syncPlayback {
+    [self apollo_syncPlaybackPlayingCurrent:YES];
+}
+
 // Exactly one page plays at a time: every other visible cell (the neighbours a
 // paging collection view keeps alive) gets paused, so audio can't stack up.
-- (void)apollo_syncPlayback {
+// `plays` NO readies the current page's video without starting it.
+- (void)apollo_syncPlaybackPlayingCurrent:(BOOL)plays {
     ApolloGalleryItem *currentItem = [self apollo_currentItem];
     // Join a lookup that is already running too: the grid starts one for an
     // on-screen tile with nothing else to play, and the tap that opened this
@@ -1726,10 +1739,12 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
             // its completion skipped this page. Pick up what it produced.
             if (!viewerCell.videoURL && currentItem.playsAsVideo && !currentItem.needsHostedVideoResolution &&
                 currentItem.videoURL) {
-                [viewerCell replaceVideoURL:currentItem.videoURL andPlay:YES];
-            } else {
+                [viewerCell replaceVideoURL:currentItem.videoURL andPlay:plays];
+            } else if (plays) {
                 [viewerCell playIfPossible];
             }
+            // The transport binds below and needs a player even when paused.
+            if (!plays) [viewerCell preparePlayer];
         } else {
             [viewerCell pausePlayback];
         }
@@ -2405,7 +2420,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 // Embedded: the same pages in a viewer of their own over the whole screen,
 // from the page on screen and its video's place, with the same mute and menu.
 // Closing it brings this viewer to the page it ended on, and its video on from
-// where that one was.
+// where that one was, playing or paused as that one was.
 - (void)apollo_fullScreenTapped {
     if (!self.embedded || self.presentedViewController || self.mediaMenuSession) return;
     ApolloGalleryImageViewer *full = [[ApolloGalleryImageViewer alloc] initWithFeed:self.feed initialIndex:self.currentIndex];
@@ -2422,12 +2437,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     UIImage *shown = [self apollo_currentCell].imageView.image;
     if (shown) [full setPlaceholderImage:shown forItemAtIndex:self.currentIndex];
     full.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    self.fullScreenLeftVideoPaused = NO;
     [self pausePlayback];
     ApolloLog(@"[Gallery] embedded viewer opening page %ld full screen", (long)self.currentIndex);
     [self presentViewController:full animated:YES completion:nil];
 }
 
 - (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index ready:(dispatch_block_t)ready {
+    // Read before the full-screen viewer stops its video on the way out.
+    AVPlayer *fullScreenPlayer = [viewer apollo_currentCell].player;
+    self.fullScreenLeftVideoPaused = fullScreenPlayer && fullScreenPlayer.rate == 0.0f;
     if (index < 0 || index >= (NSInteger)self.feed.items.count) {
         ready();
         return;
@@ -2470,9 +2489,10 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     // The screen around this viewer may have taken it away meanwhile (a fold,
     // a rotation, Back): then its video stays paused.
     BOOL onScreen = self.viewIfLoaded.window != nil;
-    if (onScreen) [self apollo_syncPlayback];
+    BOOL plays = !self.fullScreenLeftVideoPaused;
+    if (onScreen) [self apollo_syncPlaybackPlayingCurrent:plays];
     ApolloLog(@"[Gallery] embedded viewer back from full screen on page %ld (%@)", (long)self.currentIndex,
-              onScreen ? @"resumed" : @"off screen, stays paused");
+              !onScreen ? @"off screen, stays paused" : plays ? @"resumed" : @"paused, as full screen was");
 }
 
 // Original bytes when we still have them (a GIF stays animated), otherwise a
