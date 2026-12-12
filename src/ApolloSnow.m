@@ -296,8 +296,9 @@ static const CGFloat kApolloSnowCapHeadroom = 3.0;
     CGFloat _hang;           // how far the cap reaches below the target's top edge
     uint32_t _seed;
     CGSize _builtForSize;
-    // Mound and drip counts, kept at the most a width has needed: a resize then
-    // stretches the same shape rather than redrawing a different one.
+    // The most mounds and drips a width has needed. The path keeps that many
+    // segments, so a resize morphs it (Core Animation only morphs paths with
+    // matching segments); a narrower width flattens the ones it doesn't use.
     NSInteger _mounds;
     NSInteger _drips;
     CAGradientLayer *_fill;
@@ -415,10 +416,11 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
                  controlPoint:CGPointMake(leftEnd.x - 1.5, top - _rise * 0.55)];
 
     // Mounds along the top, of uneven widths and heights so it reads as a
-    // drift rather than a scalloped trim.
+    // drift rather than a scalloped trim. As many as this width needs, so a cap
+    // that shrank looks just like one made at this size.
     CGFloat spanStart = x0 + shoulder, spanEnd = x1 - shoulder;
-    _mounds = MIN(64, MAX(_mounds, MAX(2, (NSInteger)lround((spanEnd - spanStart) / 64.0))));
-    NSInteger mounds = _mounds;
+    NSInteger mounds = MIN(64, MAX(2, (NSInteger)lround((spanEnd - spanStart) / 64.0)));
+    _mounds = MAX(_mounds, mounds);
     CGFloat weights[64], total = 0;
     for (NSInteger i = 0; i < mounds; i++) {
         weights[i] = 0.65 + 0.7 * ApolloSnowCapRandom(&state);
@@ -434,6 +436,9 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
         [path addQuadCurveToPoint:CGPointMake(startX + width, endY) controlPoint:CGPointMake(peakX, peakY)];
         startX += width;
     }
+    // The mounds a wider size had, flat at the end of the top edge.
+    CGPoint topEnd = path.currentPoint;
+    for (NSInteger i = mounds; i < _mounds; i++) [path addQuadCurveToPoint:topEnd controlPoint:topEnd];
 
     // Right end, over the corner and down.
     [path addQuadCurveToPoint:rightEnd controlPoint:CGPointMake(rightEnd.x + 1.5, top - _rise * 0.55)];
@@ -443,9 +448,16 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
 
     // The lower edge back to the left, with a few drips down the face.
     CGFloat dripLeft = x0 + R, dripRight = x1 - R;
-    _drips = MAX(_drips, MAX(1, (NSInteger)((dripRight - dripLeft) / 70.0)));
-    NSInteger drips = _drips;
+    NSInteger drips = MAX(1, (NSInteger)((dripRight - dripLeft) / 70.0));
+    _drips = MAX(_drips, drips);
     CGFloat cursor = x1 - R * 0.45;
+    // The drips a wider size had, flat where the lower edge starts.
+    for (NSInteger i = drips; i < _drips; i++) {
+        CGPoint flat = path.currentPoint;
+        [path addQuadCurveToPoint:flat controlPoint:flat];
+        [path addCurveToPoint:flat controlPoint1:flat controlPoint2:flat];
+        [path addCurveToPoint:flat controlPoint1:flat controlPoint2:flat];
+    }
     for (NSInteger i = drips - 1; i >= 0; i--) {
         CGFloat slot = (dripRight - dripLeft) / drips;
         CGFloat cx = dripLeft + slot * (i + 0.3 + 0.4 * ApolloSnowCapRandom(&state));
@@ -581,11 +593,14 @@ UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t s
 void ApolloSnowPlaceCap(UIView *capView, UIView *target) {
     if (![capView isKindOfClass:ApolloSnowCapView.class] || !capView.superview) return;
     ApolloSnowCapView *cap = (ApolloSnowCapView *)capView;
-    [cap apollo_setTarget:target];
     CGRect frame = [target convertRect:target.bounds toView:cap.superview];
     CGFloat rise = [cap apollo_rise], inset = [cap apollo_inset];
-    cap.frame = CGRectMake(CGRectGetMinX(frame) - inset, CGRectGetMinY(frame) - (rise + kApolloSnowCapHeadroom),
-                           CGRectGetWidth(frame) + 2 * inset, rise + kApolloSnowCapHeadroom + [cap apollo_hang]);
+    CGRect capFrame = CGRectMake(CGRectGetMinX(frame) - inset, CGRectGetMinY(frame) - (rise + kApolloSnowCapHeadroom),
+                                 CGRectGetWidth(frame) + 2 * inset, rise + kApolloSnowCapHeadroom + [cap apollo_hang]);
+    // Already there: a slide in flight carries on.
+    if ([cap apollo_target] == target && CGRectEqualToRect(cap.frame, capFrame)) return;
+    [cap apollo_setTarget:target];
+    cap.frame = capFrame;
     // Rebuild the path now, inside any animation block, so it reshapes with the frame.
     [cap layoutIfNeeded];
 }

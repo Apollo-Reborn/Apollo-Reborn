@@ -2411,10 +2411,15 @@ typedef NS_ENUM(NSInteger, Tag) {
                                      title:@"Snowfall"
                                       isOn:^BOOL { return sHolidaySnowfallEnabled; }
                                   onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    ApolloSettingsRow *cap =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
+                                     title:@"Snow on Tab Bar"
+                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
     return [ApolloSettingsSection
         sectionWithTitle:@"Special"
         footer:nil
-        rows:@[ snowfall ]];
+        rows:@[ snowfall, cap ]];
 }
 
 // Interface → Menus: the ••• menus' item order and visibility live on their own

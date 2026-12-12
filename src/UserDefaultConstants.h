@@ -400,9 +400,10 @@ static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
 // changing it requires relaunch and never mutates the active appearance.
 static NSString *const UDKeyLiquidGlassEnabled = @"LiquidGlassEnabled";
-// Interface > Special: light snowfall over the whole app. Default OFF. See
-// ApolloHolidaySnow.xm.
+// Interface > Special: light snowfall over the whole app, and a snow cap on the
+// tab bar. Separate toggles, both default OFF. See ApolloHolidaySnow.xm.
 static NSString *const UDKeyHolidaySnowfallEnabled = @"HolidaySnowfallEnabled";
+static NSString *const UDKeyHolidaySnowCapEnabled = @"HolidaySnowCapEnabled";
 // Liquid Glass only. When ON, tab-bar swipe navigates back/forward instead of
 // dragging to switch tabs (an either/or; needs a relaunch to apply). Opt-in;
 // default OFF via registerDefaults. See ApolloLiquidGlass.xm.

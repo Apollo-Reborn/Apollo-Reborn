@@ -37,7 +37,7 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
 // A cap that isn't tied to a target: add it to a view, then place it with
 // ApolloSnowPlaceCap, which fits it over a target (in any view under the same
 // window) by frame. Placing it again inside an animation block slides and
-// reshapes it onto the new target.
+// reshapes it onto the new target; placing it where it already is does nothing.
 UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t seed);
 void ApolloSnowPlaceCap(UIView *cap, UIView *target);
 // The view a cap sits on.
