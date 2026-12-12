@@ -291,6 +291,10 @@ static NSString *ApolloHoustonAccountForRequest(NSURLRequest *request, BOOL log)
 static void ApolloHoustonNoteWrite(NSURLRequest *request);
 static void ApolloHoustonNoteUnclaimed(NSURLRequest *request);
 
+void ApolloHoustonExcludeRequest(NSMutableURLRequest *request) {
+    if (request) [NSURLProtocol setProperty:@YES forKey:kApolloHoustonBypassKey inRequest:request];
+}
+
 NSURLRequest *ApolloHoustonClaimRequest(NSURLRequest *request) {
     ApolloHoustonNoteWrite(request);
     NSString *username = ApolloHoustonAccountForRequest(request, YES);

@@ -117,6 +117,8 @@ typedef NS_ENUM(NSInteger, ApolloOfflineErrorCode) {
     ApolloOfflineErrorCancelled = 1,
     ApolloOfflineErrorNothingDownloaded = 2,
     ApolloOfflineErrorStorage = 3,
+    // Also what a fetcher reports for a Reddit reply it can see was signed
+    // by an account other than the batch's owner: the run is discarded.
     ApolloOfflineErrorAccountChanged = 4,
     ApolloOfflineErrorIdentityUnconfirmed = 5,
 };

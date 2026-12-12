@@ -291,8 +291,12 @@ static NSString *ApolloOfflineIdentityName(NSData *data) {
         NSString *name = ApolloOfflineIsSuccess(response, data, error) ? ApolloOfflineIdentityName(data) : nil;
         if (!name) {
             if (error) self->_lastError = error;
-            NSMutableDictionary *info = [@{ NSLocalizedDescriptionKey:
-                @"Couldn't confirm which account Reddit is signed in as, so nothing was saved. Try again in a moment." } mutableCopy];
+            // A 401 is a sign-in Reddit no longer takes (an expired token):
+            // Apollo refreshes it on its own next request.
+            NSString *message = response.statusCode == 401
+                ? @"Reddit didn't accept this account's sign-in, so nothing was saved. Open your Home feed once, then try again."
+                : @"Couldn't confirm which account Reddit is signed in as, so nothing was saved. Try again in a moment.";
+            NSMutableDictionary *info = [@{ NSLocalizedDescriptionKey: message } mutableCopy];
             if (error) info[NSUnderlyingErrorKey] = error;
             [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorIdentityUnconfirmed userInfo:info]];
             return;
@@ -329,6 +333,12 @@ static double ApolloOfflineHeaderNumber(NSHTTPURLResponse *response, NSString *n
         NSURLRequest *request = self->_requestBuilder(path, query);
         self->_fetcher(request, ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             dispatch_async(self->_queue, ^{
+                // The fetcher found the reply was signed by another account
+                // (or none): it ends the run like a switch does.
+                if ([error.domain isEqualToString:ApolloOfflineErrorDomain] && error.code == ApolloOfflineErrorAccountChanged) {
+                    self->_accountChanged = YES;
+                    self->_cancelled = YES;
+                }
                 // A reply that lands after an account switch may belong to the
                 // new account: drop it (the run is already discarded).
                 if ([self ownerChanged]) {

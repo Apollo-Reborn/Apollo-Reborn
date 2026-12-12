@@ -205,6 +205,38 @@ NSString * _Nullable ApolloOfflineOwnerForUsername(NSString * _Nullable username
 // YES only when both are known and the same account.
 BOOL ApolloOfflineOwnerMatches(NSString * _Nullable libraryOwner, NSString * _Nullable activeOwner);
 
+// What a source says about the active account.
+typedef NS_ENUM(NSInteger, ApolloOfflineAccountState) {
+    ApolloOfflineAccountUnknown = 0,
+    ApolloOfflineAccountSignedOut,
+    ApolloOfflineAccountSignedIn,
+};
+
+// The owner stamp of the active account (and its username in `username`, nil
+// signed out), from AccountManager's live selection and the persisted mirror;
+// nil when it can't be told for sure. `liveAccountSeen`: the live selection has
+// named a signed-in account since launch.
+//   • A signed-in live selection wins: it changes before the mirror is written.
+//   • A live "signed out" is believed only when the mirror agrees, since it's
+//     also what AccountManager shows before it loads its accounts. Before any
+//     live account was seen the mirror's account is used instead; after, the
+//     disagreement is a sign-out or switch still being written: unknown.
+//   • An unreadable live selection falls back to a signed-in mirror only at
+//     launch (later the mirror may be stale); a signed-out mirror is believed.
+NSString * _Nullable ApolloOfflineResolveOwner(ApolloOfflineAccountState live, NSString * _Nullable liveName,
+                                               ApolloOfflineAccountState persisted, NSString * _Nullable persistedName,
+                                               BOOL liveAccountSeen, NSString * _Nullable * _Nullable username);
+
+// Whether a sent Reddit request was signed with the batch's pinned credential,
+// from what the transport finally sent: its host, Authorization and Cookie
+// headers, and the web-session account its URL's marker names (nil for none).
+//   • OAuth (`pinnedBearer`, no `webSessionUser`): that bearer on oauth.reddit.com, no web session.
+//   • Web session (`webSessionUser`): signed with that account's cookie.
+//   • Signed out (neither): no bearer, no cookie, no web session.
+BOOL ApolloOfflineReplySignedByPin(NSString * _Nullable pinnedBearer, NSString * _Nullable webSessionUser,
+                                   NSString * _Nullable sentHost, NSString * _Nullable sentAuthorization,
+                                   NSString * _Nullable sentCookie, NSString * _Nullable sentSessionAccount);
+
 #ifdef __cplusplus
 }
 #endif

@@ -123,7 +123,7 @@ static NSString *const kApolloWebJSONRouteMarkerSeparator = @";route=";
 
 // nil if `url` carries no account marker (e.g. it's a probe, or an unrelated
 // request that never went through ApolloWebJSONRewriteRequest).
-static NSString *ApolloWebJSONAccountFromURL(NSURL *url) {
+NSString *ApolloWebJSONAccountFromURL(NSURL *url) {
     NSString *fragment = url.fragment;
     if (![fragment hasPrefix:kApolloWebJSONAccountMarkerPrefix]) return nil;
     NSString *encoded = [fragment substringFromIndex:kApolloWebJSONAccountMarkerPrefix.length];

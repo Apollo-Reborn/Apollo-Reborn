@@ -702,6 +702,40 @@ NSString *ApolloOfflineOwnerForUsername(NSString *username) {
     return owner;
 }
 
+NSString *ApolloOfflineResolveOwner(ApolloOfflineAccountState live, NSString *liveName,
+                                   ApolloOfflineAccountState persisted, NSString *persistedName,
+                                   BOOL liveAccountSeen, NSString **username) {
+    if (username) *username = nil;
+    if (live == ApolloOfflineAccountSignedIn && liveName.length > 0) {
+        if (username) *username = liveName;
+        return ApolloOfflineOwnerForUsername(liveName);
+    }
+    if (live == ApolloOfflineAccountSignedIn) live = ApolloOfflineAccountUnknown; // no name: can't tell who
+    if (persisted == ApolloOfflineAccountSignedOut) {
+        // Live signed-out and the mirror agree; or live can't be read and the
+        // mirror is confirmed empty.
+        return ApolloOfflineSignedOutOwner;
+    }
+    if (persisted == ApolloOfflineAccountSignedIn && persistedName.length > 0 && !liveAccountSeen) {
+        if (username) *username = persistedName;
+        return ApolloOfflineOwnerForUsername(persistedName);
+    }
+    return nil;
+}
+
+BOOL ApolloOfflineReplySignedByPin(NSString *pinnedBearer, NSString *webSessionUser, NSString *sentHost,
+                                   NSString *sentAuthorization, NSString *sentCookie, NSString *sentSessionAccount) {
+    if (webSessionUser.length > 0) {
+        return sentSessionAccount.length > 0 && [sentSessionAccount caseInsensitiveCompare:webSessionUser] == NSOrderedSame;
+    }
+    if (sentSessionAccount.length > 0) return NO; // a web session signed it
+    if (pinnedBearer.length > 0) {
+        return [sentHost.lowercaseString isEqualToString:@"oauth.reddit.com"] &&
+               [sentAuthorization isEqualToString:[@"Bearer " stringByAppendingString:pinnedBearer]];
+    }
+    return sentAuthorization.length == 0 && sentCookie.length == 0;
+}
+
 BOOL ApolloOfflineOwnerMatches(NSString *libraryOwner, NSString *activeOwner) {
     return libraryOwner.length > 0 && activeOwner.length > 0 && [libraryOwner isEqualToString:activeOwner];
 }

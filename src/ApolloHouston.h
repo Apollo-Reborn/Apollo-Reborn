@@ -33,6 +33,11 @@ extern "C" {
 // stored before the write.
 NSURLRequest *_Nullable ApolloHoustonClaimRequest(NSURLRequest *request);
 
+// Marks a request Houston must leave alone, so it goes out (and is signed)
+// through the usual route. For reads that have to come from one specific
+// account's own credential, such as Offline Mode's downloads.
+void ApolloHoustonExcludeRequest(NSMutableURLRequest *request);
+
 // Whether this build has Houston compiled in.
 BOOL ApolloHoustonAvailable(void);
 

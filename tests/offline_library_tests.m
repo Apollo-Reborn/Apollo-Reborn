@@ -216,6 +216,10 @@ static NSUInteger sAPIReadsAfterSwitch = 0;
 static NSArray<NSString *> *sIdentityAnswers = nil;
 static NSString *sSwitchAccountOnPath = nil;
 static NSUInteger sSwitchAccountOnPathRead = 1; // which read of that path switches
+// A path whose reply the fake fetcher reports as signed by another account,
+// and one whose request signs the user out.
+static NSString *sForeignSignedPath = nil;
+static NSString *sSignOutOnPath = nil;
 
 static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, NSDictionary<NSString *, NSData *> *responses,
                              NSMutableArray<NSString *> *requested) {
@@ -248,6 +252,7 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
                 for (NSString *r in requested) if ([r isEqualToString:lookup]) reads++;
                 if (reads == sSwitchAccountOnPathRead) sActiveTestOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
             }
+            if (sSignOutOnPath && [lookup isEqualToString:sSignOutOnPath]) sActiveTestOwner = ApolloOfflineSignedOutOwner;
         }
         BOOL api = [request.URL.host isEqualToString:@"oauth.reddit.com"];
         BOOL comments = [lookup hasPrefix:@"/comments/"];
@@ -273,6 +278,10 @@ static RunResult RunDownload(NSURL *dir, ApolloOfflineDownloadOptions *options, 
             headerFields:headers];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sTestDelay * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0), ^{
             if (comments) @synchronized (requested) { sCommentsInFlight--; }
+            if (sForeignSignedPath && [lookup isEqualToString:sForeignSignedPath]) {
+                completion(nil, nil, [NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorAccountChanged userInfo:nil]);
+                return;
+            }
             completion(body, response, nil);
         });
     };
@@ -1047,6 +1056,107 @@ static void TestDownloaderSwitchDuringAccountReads(void) {
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 }
 
+// The active-account policy, as a truth table (ApolloOfflineMode.xm feeds it
+// AccountManager's live selection and the persisted mirror).
+static void TestResolveActiveAccount(void) {
+    const ApolloOfflineAccountState U = ApolloOfflineAccountUnknown, O = ApolloOfflineAccountSignedOut, I = ApolloOfflineAccountSignedIn;
+    NSString *a = ApolloOfflineOwnerForUsername(@"TestAccountA"), *b = ApolloOfflineOwnerForUsername(@"TestAccountB");
+    NSString *out = ApolloOfflineSignedOutOwner;
+    struct { ApolloOfflineAccountState live; NSString *liveName; ApolloOfflineAccountState persisted; NSString *persistedName;
+             BOOL seen; NSString *owner; NSString *name; const char *why; } rows[] = {
+        { I, @"TestAccountA", I, @"TestAccountB", NO,  a,   @"TestAccountA", "live signed-in wins over the mirror" },
+        { I, @"TestAccountA", O, nil,             YES, a,   @"TestAccountA", "live signed-in wins after launch too" },
+        { O, nil, O, nil,                         NO,  out, nil,             "signed out when both agree" },
+        { O, nil, O, nil,                         YES, out, nil,             "and later" },
+        { O, nil, I, @"TestAccountA",             NO,  a,   @"TestAccountA", "launch: accounts not loaded yet, use the mirror" },
+        { O, nil, I, @"TestAccountA",             YES, nil, nil,             "later: a sign-out still being written is unknown" },
+        { O, nil, U, nil,                         NO,  nil, nil,             "live signed-out without the mirror is unknown" },
+        { U, nil, I, @"TestAccountB",             NO,  b,   @"TestAccountB", "launch: unreadable live, use the mirror" },
+        { U, nil, I, @"TestAccountB",             YES, nil, nil,             "later: the mirror may be stale" },
+        { U, nil, O, nil,                         NO,  out, nil,             "launch: mirror says signed out" },
+        { U, nil, O, nil,                         YES, out, nil,             "a confirmed-empty mirror with unreadable live" },
+        { U, nil, U, nil,                         NO,  nil, nil,             "nothing known" },
+        { I, @"", I, @"TestAccountA",             NO,  a,   @"TestAccountA", "a nameless live account isn't trusted" },
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        NSString *name = @"unset";
+        NSString *owner = ApolloOfflineResolveOwner(rows[i].live, rows[i].liveName, rows[i].persisted, rows[i].persistedName,
+                                                    rows[i].seen, &name);
+        BOOL ownerOK = rows[i].owner ? [owner isEqualToString:rows[i].owner] : owner == nil;
+        BOOL nameOK = rows[i].name ? [name isEqualToString:rows[i].name] : name == nil;
+        CHECK(ownerOK && nameOK, "resolver row %zu: %s (got %s / %s)", i, rows[i].why, owner.UTF8String ?: "nil", name.UTF8String ?: "nil");
+    }
+}
+
+// Who signed a sent request, against the credential the batch pinned.
+static void TestSignerCheck(void) {
+    NSString *token = @"real-oauth-token";
+    // OAuth: the pinned bearer on oauth.reddit.com, untouched by the web rewrite.
+    CHECK(ApolloOfflineReplySignedByPin(token, nil, @"oauth.reddit.com", @"Bearer real-oauth-token", nil, nil), "OAuth: own bearer");
+    CHECK(!ApolloOfflineReplySignedByPin(token, nil, @"oauth.reddit.com", @"Bearer someone-else", nil, nil), "OAuth: another bearer");
+    CHECK(!ApolloOfflineReplySignedByPin(token, nil, @"www.reddit.com", nil, @"reddit_session=x", @"testaccountb"), "OAuth: rewritten to a cookie");
+    CHECK(!ApolloOfflineReplySignedByPin(token, nil, @"oauth.reddit.com", nil, nil, nil), "OAuth: bearer stripped");
+    // Web session: the rewrite signed it with the pinned account's cookie.
+    CHECK(ApolloOfflineReplySignedByPin(@"synthetic", @"TestAccountA", @"www.reddit.com", nil, @"reddit_session=x", @"testaccounta"), "web: own cookie");
+    CHECK(!ApolloOfflineReplySignedByPin(@"synthetic", @"TestAccountA", @"www.reddit.com", nil, @"reddit_session=y", @"testaccountb"), "web: B's cookie");
+    CHECK(!ApolloOfflineReplySignedByPin(@"synthetic", @"TestAccountA", @"oauth.reddit.com", @"Bearer synthetic", nil, nil), "web: never rewritten");
+    // Signed out: nothing at all.
+    CHECK(ApolloOfflineReplySignedByPin(nil, nil, @"www.reddit.com", nil, nil, nil), "signed out: no credential");
+    CHECK(!ApolloOfflineReplySignedByPin(nil, nil, @"www.reddit.com", nil, @"reddit_session=x", @"testaccountb"), "signed out: a cookie got on");
+    CHECK(!ApolloOfflineReplySignedByPin(nil, nil, @"www.reddit.com", @"Bearer t", nil, nil), "signed out: a bearer got on");
+    CHECK(!ApolloOfflineReplySignedByPin(nil, nil, @"www.reddit.com", nil, @"", @"testaccountb"), "signed out: a marker means a session signed it");
+}
+
+// The fetcher reporting a reply signed by someone else ends the run.
+static void TestDownloaderDiscardsForeignSignedReply(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    ApolloOfflineDownloadOptions *options = AccountOptions();
+    options.accountPaths = @[ @"/message/inbox" ];
+    sForeignSignedPath = @"/message/inbox";
+    RunResult result = RunDownload(dir, options, AccountAResponses(), requested);
+    sForeignSignedPath = nil;
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "a reply signed as B discards the batch");
+    CHECK(!OpenLibrary(dir).hasContent, "nothing saved");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// Signing out mid-download discards the batch, and a signed-out batch never
+// reads account paths or carries a credential.
+static void TestDownloaderSignOut(void) {
+    NSURL *dir = TempDirectory();
+    NSMutableArray *requested = [NSMutableArray array];
+    ApolloOfflineDownloadOptions *options = AccountOptions();
+    NSString *owner = options.owner;
+    sActiveTestOwner = owner;
+    options.ownerIsActive = ^BOOL {
+        @synchronized (requested) { return !sActiveTestOwner || [sActiveTestOwner isEqualToString:owner]; }
+    };
+    sSignOutOnPath = @"/message/inbox";
+    RunResult result = RunDownload(dir, options, AccountAResponses(), requested);
+    sSignOutOnPath = nil;
+    CHECK(!result.committed && result.errorCode == ApolloOfflineErrorAccountChanged, "sign-out mid-download discards");
+    CHECK(!OpenLibrary(dir).hasContent, "nothing saved after the sign-out");
+
+    // A signed-out batch: public feeds only.
+    NSMutableArray *requestedOut = [NSMutableArray array];
+    ApolloOfflineDownloadOptions *outOptions = Options(100ull * 1024 * 1024);
+    outOptions.owner = ApolloOfflineSignedOutOwner;
+    sActiveTestOwner = ApolloOfflineSignedOutOwner;
+    outOptions.ownerIsActive = ^BOOL {
+        @synchronized (requestedOut) { return [sActiveTestOwner isEqualToString:ApolloOfflineSignedOutOwner]; }
+    };
+    result = RunDownload(dir, outOptions, AccountAResponses(), requestedOut);
+    CHECK(result.committed, "signed-out batch saved");
+    BOOL accountRead = NO;
+    for (NSString *r in requestedOut) if ([r hasPrefix:@"/message/"] || [r hasPrefix:@"/api/v1/me"] || [r hasPrefix:@"/api/me"]) accountRead = YES;
+    CHECK(!accountRead, "no account reads signed out: %s", [requestedOut description].UTF8String);
+    CHECK(OpenLibraryAs(dir, ApolloOfflineSignedOutOwner).hasContentForActiveOwner, "served signed out");
+    CHECK(!OpenLibrary(dir).hasContentForActiveOwner, "not served to account A");
+    sActiveTestOwner = nil;
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
 static void TestRemoveUnownedBatch(void) {
     NSURL *dir = TempDirectory();
     ApolloOfflineLibrary *library = OpenLibrary(dir);
@@ -1350,6 +1460,10 @@ int main(void) {
         TestDownloaderVerifiesIdentity();
         TestDownloaderSwitchDuringAccountReads();
         TestRemoveUnownedBatch();
+        TestResolveActiveAccount();
+        TestSignerCheck();
+        TestDownloaderDiscardsForeignSignedReply();
+        TestDownloaderSignOut();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

@@ -122,6 +122,12 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response);
 // web-session account's, not Apollo's own OAuth credential.
 BOOL ApolloWebJSONRequestIsInternal(NSURL *url);
 
+// The web-session account whose cookie ApolloWebJSONRewriteRequest signed a
+// request with, read from the account marker in the rewritten URL's fragment,
+// or nil for a request it didn't sign. Read a sent task's originalRequest:
+// the transport swaps in the rewritten request at resume.
+NSString *ApolloWebJSONAccountFromURL(NSURL *url);
+
 // The website client's OAuth bearer for `username` (or the active web-session
 // account when nil/empty): the session's token_v2 while it's fresh and not
 // refused, else one minted for the same client (ApolloRedditTokenClientWeb),
