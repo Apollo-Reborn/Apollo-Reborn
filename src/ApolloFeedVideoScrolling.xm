@@ -522,11 +522,18 @@ static void ApolloFeedVideoPreloadVideoSizes(AVAsset *asset) {
 // slow feed video can stall scrolling and hold up the videos after it. Seen 84
 // times in one 5-minute feed session on an iPhone 15 Pro.
 //
-// When a video track's size isn't loaded, load it asynchronously first and
-// replay the delegate call on the main thread once it is. Only a node's newest
-// call is replayed, and only while the node still shows the same item. Calls
-// whose size is already loaded run untouched.
+// Apollo reads the size only when the player becomes ready to play (it records
+// it as the node's videoSize there and re-lays out the cell when the video's
+// shape differs from the preview's), so only that call is held: when a video
+// track's size isn't loaded, load it asynchronously first and replay the call
+// on the main thread once it is. Only a node's newest ready-to-play call is
+// replayed, and only while the node still shows the same item. Every other
+// state change runs untouched and doesn't count as newer, because Texture
+// sends Playing right after ready-to-play for a visible autoplaying video, and
+// that must not cancel the held call. Calls whose size is already loaded also
+// run untouched.
 
+static const NSInteger kApolloVideoNodeStateReadyToPlay = 2; // ASVideoNodePlayerStateReadyToPlay
 static const void *kApolloRichMediaSizeGenerationKey = &kApolloRichMediaSizeGenerationKey;
 static BOOL sApolloRichMediaSizeReplaying = NO; // main thread only
 
@@ -553,7 +560,7 @@ static NSUInteger ApolloRichMediaBumpSizeGeneration(id node) {
 %hook RichMediaNode
 
 - (void)videoNode:(ASVideoNode *)videoNode willChangePlayerState:(NSInteger)fromState toState:(NSInteger)toState {
-    if (sApolloRichMediaSizeReplaying || !videoNode) { %orig; return; }
+    if (sApolloRichMediaSizeReplaying || !videoNode || toState != kApolloVideoNodeStateReadyToPlay) { %orig; return; }
     NSUInteger generation = ApolloRichMediaBumpSizeGeneration(self);
     AVPlayerItem *item = [videoNode currentItem];
     NSArray<AVAssetTrack *> *pending = item ? ApolloRichMediaUnloadedVideoTracks(item) : nil;
