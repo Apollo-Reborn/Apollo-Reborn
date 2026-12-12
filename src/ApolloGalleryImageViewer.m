@@ -2019,7 +2019,6 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
     if (self.isDismissing || self.mediaMenuSession) return;
     self.isDismissing = YES;
     self.view.userInteractionEnabled = NO;
-    [self apollo_notifyWillDismiss];
     void (^finish)(BOOL) = ^(BOOL finished) {
         [self dismissViewControllerAnimated:NO completion:^{
             // Route Open Post first so playback cannot restart behind it.
@@ -2031,6 +2030,7 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
         }];
     };
     if (direction != 0.0 && !UIAccessibilityIsReduceMotionEnabled()) {
+        [self apollo_notifyWillDismiss];
         CGFloat offscreen = direction * (self.view.bounds.size.height + 80.0);
         [UIView animateKeyframesWithDuration:0.22 delay:0.0 options:0 animations:^{
             [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:1.0 animations:^{
@@ -2042,15 +2042,36 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
         } completion:finish];
     } else {
         // Done has no drag direction; a short fade also honors Reduce Motion.
-        [UIView animateWithDuration:0.16 animations:^{ self.view.alpha = 0.0; } completion:finish];
+        // The fade shows what's underneath from its first frame, so it waits
+        // until that is ready, 0.15s at most.
+        __block BOOL fading = NO;
+        CFTimeInterval asked = CACurrentMediaTime();
+        dispatch_block_t fade = ^{
+            if (fading) return;
+            fading = YES;
+            ApolloLog(@"[Gallery] closing fade starts after %.0f ms", (CACurrentMediaTime() - asked) * 1000.0);
+            [UIView animateWithDuration:0.16 animations:^{ self.view.alpha = 0.0; } completion:finish];
+        };
+        [self apollo_notifyWillDismissThen:fade];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), fade);
     }
 }
 
 - (void)apollo_notifyWillDismiss {
+    [self apollo_notifyWillDismissThen:nil];
+}
+
+// `ready` runs on the main queue once the delegate shows what closing reveals.
+- (void)apollo_notifyWillDismissThen:(nullable dispatch_block_t)ready {
     id<ApolloGalleryImageViewerDelegate> delegate = self.galleryDelegate;
+    if ([delegate respondsToSelector:@selector(galleryViewer:willDismissAtIndex:ready:)]) {
+        [delegate galleryViewer:self willDismissAtIndex:self.currentIndex ready:ready ?: ^{}];
+        return;
+    }
     if ([delegate respondsToSelector:@selector(galleryViewer:willDismissAtIndex:)]) {
         [delegate galleryViewer:self willDismissAtIndex:self.currentIndex];
     }
+    if (ready) ready();
 }
 
 - (void)apollo_donePressed {
@@ -2406,12 +2427,35 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [self presentViewController:full animated:YES completion:nil];
 }
 
-- (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index {
-    if (index == self.currentIndex || index < 0 || index >= (NSInteger)self.feed.items.count) return;
-    self.currentIndex = index;
-    CGFloat width = MAX(self.collectionView.bounds.size.width, 1.0);
-    [self.collectionView setContentOffset:CGPointMake(width * index, 0.0) animated:NO];
-    [self apollo_updateChromeContent];
+- (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index ready:(dispatch_block_t)ready {
+    if (index < 0 || index >= (NSInteger)self.feed.items.count) {
+        ready();
+        return;
+    }
+    if (index != self.currentIndex) {
+        self.currentIndex = index;
+        CGFloat width = MAX(self.collectionView.bounds.size.width, 1.0);
+        [self.collectionView setContentOffset:CGPointMake(width * index, 0.0) animated:NO];
+        [self apollo_updateChromeContent];
+        [self.collectionView layoutIfNeeded];
+    }
+    // The full-screen viewer fades out once this paused video has seeked to
+    // where that one is, so the fade never shows the frame this one paused on.
+    CMTime time = viewer.currentPlaybackTime;
+    AVPlayer *player = [self apollo_currentCell].player;
+    if (!CMTIME_IS_VALID(time) || !player) {
+        ready();
+        return;
+    }
+    // A seek with a completion handler throws until the item is ready to play.
+    if (player.currentItem.status != AVPlayerItemStatusReadyToPlay) {
+        [player seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        ready();
+        return;
+    }
+    [player seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+        dispatch_async(dispatch_get_main_queue(), ready);
+    }];
 }
 
 - (void)galleryViewerDidDismiss:(ApolloGalleryImageViewer *)viewer {

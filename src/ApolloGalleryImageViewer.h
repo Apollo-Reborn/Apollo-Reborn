@@ -26,6 +26,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Closing on `index` — the grid scrolls that tile into view so the user lands
 // back where they left off.
 - (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index;
+// The same, for a delegate that needs a moment to show the right thing (a
+// paused video seeking): it calls `ready` once it does, and Done's fade waits
+// for that, 0.15s at most. Implement one or the other.
+- (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index ready:(dispatch_block_t)ready;
 // The dismissal has completed; the retained grid can resume playback.
 - (void)galleryViewerDidDismiss:(ApolloGalleryImageViewer *)viewer;
 @end
