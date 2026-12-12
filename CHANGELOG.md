@@ -4,6 +4,57 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v4.2.1] - 2026-12-??
+
+### Features
+
+- Ship **two IPAs**, **Apollo Reborn** and **Apollo Reborn No Extensions**, in place of six: they're the former GLASS builds under new names and install on the same iOS versions as before (#1878: @IllIIllIllIllII)
+  - Every source you already use, including Standard, No Extensions and GLASS Icons, now installs the matching build and updates it in place
+  - Updating from the Standard build on iOS 26 or 27 turns Liquid Glass on; switch back to the classic look under Settings → Apollo Reborn → Interface → Appearance. Below iOS 26 nothing changes, and the iPhone Duo always uses Liquid Glass
+- Add **Holiday extras** under Settings → Apollo Reborn → Interface → Special, all off by default: **Snowfall** across the app, **Snow on Tab Bar**, and **Holiday Tab Icons** (a gift for Posts, a stocking for Inbox, a snowman for the profile, a candy-cane magnifier for Search and a wreath for Settings) (#1896: @IllIIllIllIllII)
+  - Feed Shortcuts gets a **Holiday** Icon Style: a gingerbread house for Home, a shooting star for Popular, stacked presents for All and a checked list for Moderator
+  - Taps go straight through the snow, and it pauses for fullscreen media, Low Power Mode and Reduce Motion
+- Add eight **Christmas app icons**: 8-Bit Noel, Frostbite and Silent Night in Helios, and Fossil Noel, Sleigh Ride, Polar Lights, North Pole and Special Delivery in Apollo Classics, with new covers for both packs (#1893: @IllIIllIllIllII)
+  - All eight join the Christmas Daily Spotlight, which now has 15 icons
+- Add a **What's New** row to Settings, above Wallpapers, that reopens this version's highlights any time, and a **Release Notes** link on the sheet that shows the version's full changelog (#1875: @IllIIllIllIllII)
+- Offer to turn on **Polls** the first time you tap an open poll with Polls off, so you vote right in Apollo instead of in the in-app browser, which isn't signed in to Reddit and showed "Page not found" for polls in private subreddits (#1863: @IllIIllIllIllII)
+  - **Open in Browser** keeps the old flow and stops asking. You aren't asked if you've already set Polls yourself, when signed out, or on a poll that's ended or that you've voted in
+- Bring **Profile Picture Tab Icon** and **Icon-Only Tab Bar** to the iPad on Liquid Glass, with the tabs at the top or the bottom, and hide the top tabs along with the header when **Hide Header on Scroll** is on (#1870: @IllIIllIllIllII)
+  - The bottom tabs are now the same bar as on iPhone, so Hide Style (Fade, Down and Minimize on iPad), badges and Swipe Tab Bar to Navigate work as they do there; a Left or Right Hide Style from an iPhone backup becomes Minimize
+  - The selected top tab takes your theme's accent instead of system blue
+- Add a **Post & Comments** landscape layout for the open **iPhone Duo** under Settings → Apollo Reborn → Features → iPhone Duo → Posts: a post opens full width, and with Split View on, its picture, gallery, video, link page, text or poll shows in a column beside its comments that you can drag to resize (#1877: @IllIIllIllIllII)
+  - Feed & Comments stays the default and works as before
+  - Link Posts picks Load Automatically or Tap to Load, and Apollo's Always Use Reader Mode opens link pages in Reader there too
+
+### Fixes
+
+- Fix a **crash** when you tap a comment just as the list changes, and one on the next keystroke after picking a u/ or r/ suggestion in the **composer** (#1849: @icpryde)
+- Show each subreddit's own posts with **Use GraphQL (Beta)** on, instead of a second subreddit showing the first one's posts under its name, and draw GIFs in comments instead of "[Unknown Image]" (#1842: @icpryde)
+  - Pictures in a comment no longer get an extra "Image" link under them
+- Show the Reddit sign-in sheet when **Sign In with Reddit** on Setup's Reddit API Key page uses a Web app API key (an http or https redirect URI), instead of nothing happening (#1884: @nickclyde)
+- Open the same **hold menu** on a feed video or GIF as inside its post (Copy Link, Save Video or Save GIF, Share), and copy or share the post's v.redd.it link instead of a silent playback file (#1879: @IllIIllIllIllII)
+  - A GIF from another site that's been removed is copied, shared and saved from Reddit's own copy
+  - In **Gallery View**, holding a picture right after closing its menu opens the menu again, instead of nothing for a second or two
+- Leave the posts your **Filters & Blocks** hide out of **Gallery View**, instead of filtered subreddits, keywords and Post Filters coming back in its grid (#1881: @icpryde)
+- Zoom **Gallery View** out when your first finger lands near the left edge, instead of the pinch starting a swipe back to the feed (#1852: @IllIIllIllIllII)
+- Highlight a held post or comment in the color for Apollo's own light or dark mode with a **custom theme**, instead of the other mode's color when Apollo's mode doesn't match the iPhone's (#1865: @IllIIllIllIllII)
+- Check **For You** in Home's classic Sort by… menu while it's your Home feed, instead of Best (#1850: @IllIIllIllIllII)
+- Say someone's **Posts** may be hidden by them when their profile shows none, as Comments already does, instead of "No submitted posts", which read like a failed load (#1864: @icpryde)
+- Keep a subreddit's header hidden while you type in its **search** with Compact or Immersive headers on Liquid Glass, instead of it coming back whenever a search matches no posts (#1880: @icpryde)
+- Keep the optional text on one-photo posts when **Media Upload Host** is **Image Chest**, instead of posting just the photo (#1886: @IllIIllIllIllII)
+- Play **GIFs and videos** in posts and the feed again with **iPad Layout** on, instead of a GIF at the top of a post staying on its blurred preview and feed videos never starting (#1848: @icpryde)
+- Keep the **system Picture in Picture** window playing when you swipe home from a fullscreen video with Autoplay GIFs/Videos on, instead of it closing a second or two later (#1859: @cachrisman)
+- Keep feed **GIFs and videos** loading while one of them is slow or stuck, instead of the others sitting on their still frame behind it, and stop the feed briefly stalling while a video's size loads (#1728: @Thetromboneman1)
+- Keep the tabs when you turn on **iPad Layout** with Tab Bar Position set to Bottom: iPad Layout shows them at the top, and Bottom comes back when you turn iPad Layout off (#1868: @IllIIllIllIllII)
+- Keep the page title and buttons below the tabs with **iPad Layout** in portrait, instead of behind them (#1867: @IllIIllIllIllII)
+- Show a **search button** on the iPad's Search tab when the tabs are at the top, which swaps the tabs for the search field, instead of the field sitting under the tabs or taking a row of its own (#1869: @IllIIllIllIllII)
+- Fill the landscape screen with **Gallery View** on the open **iPhone Duo**: the Feed Sidebar slides away while it's open, and Gallery's Back, filter and sort buttons move to the top bar instead of covering the grid (#1851: @IllIIllIllIllII)
+- Lay out **Community Highlights** in the Focused feed's column on the unfolded **iPhone Duo**, instead of the carousel spanning the whole width beside narrower posts (#1876: @IllIIllIllIllII)
+- Open a **Community Highlights** card's post on top of the subreddit on the open **iPhone Duo** in landscape, so Back returns to the subreddit, instead of the post replacing it (#1855: @IllIIllIllIllII)
+- Move a profile's **•••** and Accounts buttons below the status icons on the open **iPhone Duo** in landscape, so a Live Activity no longer covers ••• and stops it working (#1853: @IllIIllIllIllII)
+- Shorten a thread's title with "…" when a Live Activity pushes the buttons toward it on the unfolded **iPhone Duo**, instead of the title running under them, and keep the title still while a thread opens on Liquid Glass (#1882: @IllIIllIllIllII)
+- Show each section's own note in Interface settings on the **iPhone Duo** after switching tabs or rotating, instead of the Tab Bar note drawn over Menus (#1873: @IllIIllIllIllII)
+
 ## [v4.2.0] - 2026-12-04
 
 ### Features
@@ -1364,6 +1415,7 @@ There are currently a few limitations:
 ## [v1.0.0] - 2023-10-13
 - Initial release
 
+[v4.2.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.0...v1.15.11_4.2.1
 [v4.2.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.1.0...v1.15.11_4.2.0
 [v4.1.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.0.1...v1.15.11_4.1.0
 [v4.0.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.0.0...v1.15.11_4.0.1
