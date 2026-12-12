@@ -414,6 +414,8 @@ typedef NS_ENUM(NSInteger, ApolloSubredditFeedIconStyle) {
     ApolloSubredditFeedIconStyleSolidTile = 4,
     // Tinted's glyphs in the system text color: white in Dark Mode, black in Light.
     ApolloSubredditFeedIconStyleMonochrome = 5,
+    // Bundled full-color holiday art.
+    ApolloSubredditFeedIconStyleHoliday = 6,
 };
 typedef NS_ENUM(NSInteger, ApolloSubredditFeedLayout) {
     ApolloSubredditFeedLayoutRows = 0,
