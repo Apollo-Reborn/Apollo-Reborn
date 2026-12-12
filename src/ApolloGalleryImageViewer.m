@@ -1299,8 +1299,14 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
             durationRight = CGRectGetMinX(self.barMuteButton.frame) - buttonGap;
         }
         self.durationLabel.frame = CGRectMake(durationRight - timeWidth, barMidY - 9.0, timeWidth, 18.0);
-        CGFloat sliderLeft = CGRectGetMaxX(self.forward15Button.frame) + 6.0 + timeWidth + 6.0;
-        self.currentTimeLabel.frame = CGRectMake(CGRectGetMaxX(self.forward15Button.frame) + 6.0,
+        // The Duo's post column at its narrowest leaves the scrubber no track:
+        // drop the ±15 buttons before the scrubber gets shorter than 80pt.
+        BOOL showsSkips = CGRectGetMinX(self.durationLabel.frame) - 6.0
+            - (CGRectGetMaxX(self.forward15Button.frame) + 6.0 + timeWidth + 6.0) >= 80.0;
+        self.back15Button.hidden = self.forward15Button.hidden = !showsSkips;
+        UIView *lastButton = showsSkips ? self.forward15Button : self.playPauseButton;
+        CGFloat sliderLeft = CGRectGetMaxX(lastButton.frame) + 6.0 + timeWidth + 6.0;
+        self.currentTimeLabel.frame = CGRectMake(CGRectGetMaxX(lastButton.frame) + 6.0,
                                                  barMidY - 9.0, timeWidth, 18.0);
         CGFloat sliderRight = CGRectGetMinX(self.durationLabel.frame) - 6.0;
         self.videoSlider.frame = CGRectMake(sliderLeft, barMidY - 16.0,
