@@ -211,6 +211,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloComposerMentionGuard.xm \
     $(SRC_DIR)/ApolloPostComposerStyle.xm \
     $(SRC_DIR)/ApolloMarkdownBodyCleanup.xm \
+    $(SRC_DIR)/ApolloSpoilerReveal.m \
+    $(SRC_DIR)/ApolloSpoilerRevealCopies.xm \
     $(SRC_DIR)/ApolloGiphyClient.m \
     $(SRC_DIR)/GiphyPickerViewController.m \
     $(SRC_DIR)/ApolloCommentVoteInsights.m \
