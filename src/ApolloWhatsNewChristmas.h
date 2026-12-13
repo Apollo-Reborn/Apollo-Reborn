@@ -1,15 +1,17 @@
 #import <UIKit/UIKit.h>
 
 // Christmas look for the 4.2.1 What's New sheet (December 2026): the header
-// shows Santapollo (Apollo's own Santa icon), the accent turns Christmas red
-// with the row icons alternating red and green, a string of twinkling lights
-// hangs across the top of the sheet, snow falls behind the text and caps the
-// icon and the Continue button (ApolloWhatsNewSnow), and once the header lands
-// Santa's sleigh and reindeer swoop around the sheet, trailing sparkles, and
-// fly off the far edge. Only that version's sheet gets it: once after updating,
-// and again whenever it's reopened from Settings → What's New. Delete this file,
-// ApolloWhatsNewChristmas.m, the Makefile line and the calls in
-// ApolloWhatsNew.xm once 4.2.1 is no longer the current release.
+// shows North Pole (IllI's Apollo in a Santa hat from #1893, with its dark
+// version in Dark Mode), the accent turns Christmas red with the row icons
+// alternating red and green, a string of twinkling lights hangs across the top
+// of the sheet, snow falls behind the text and caps the icon and the Continue
+// button (ApolloWhatsNewSnow), and once the header lands Santa's sleigh and
+// reindeer swoop around the sheet, trailing sparkles, and fly off the far edge.
+// Only that version's sheet gets it: once after updating, and again whenever
+// it's reopened from Settings → What's New. Delete this file,
+// ApolloWhatsNewChristmas.m, Resources/WhatsNewNorthPole{,Dark}.png, the
+// Makefile line and the calls in ApolloWhatsNew.xm once 4.2.1 is no longer the
+// current release.
 //
 // Same shape as ApolloWhatsNewHalloween (3.9.0 / 4.0.1) and ApolloWhatsNewSnow
 // (4.2.0): no hooks, settings or global state. Every overlay ignores touches
@@ -27,9 +29,12 @@ extern "C" {
 // YES only for the Christmas release ("4.2.1").
 BOOL ApolloWhatsNewChristmasWantedForVersion(NSString *version);
 
-// Santapollo, the Santa icon that ships inside Apollo itself. Read from
-// Apollo's own bundle, which has the files on the standard and the Liquid Glass
-// builds alike. nil if they're missing, so the caller keeps the current app icon.
+// North Pole, from the tweak's bundle (Resources/WhatsNewNorthPole{,Dark}.png:
+// rendered from liquid-glass/icons/LG-north-pole at 192px, 64pt @3x, since the
+// app catalog only holds the layered icon and 52pt previews, and not on every
+// build). The image follows the view's light/dark appearance. Falls back to
+// Santapollo from Apollo's own bundle if those files are missing, then nil, so
+// the caller keeps the current app icon.
 UIImage *_Nullable ApolloWhatsNewChristmasIcon(void);
 
 // Christmas red for the Continue button and every other row icon. A dynamic

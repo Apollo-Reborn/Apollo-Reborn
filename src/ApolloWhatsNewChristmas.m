@@ -1,5 +1,5 @@
 // ApolloWhatsNewChristmas — Christmas look for the 4.2.1 What's New sheet
-// (Santapollo icon, red and green accents, twinkling lights, Santa's sleigh).
+// (North Pole icon, red and green accents, twinkling lights, Santa's sleigh).
 // See ApolloWhatsNewChristmas.h for when it applies and how to remove it.
 //
 // Lights: a CAShapeLayer wire hung in shallow swags across the view's width,
@@ -33,9 +33,29 @@ BOOL ApolloWhatsNewChristmasWantedForVersion(NSString *version) {
     return [ApolloWhatsNewChristmasVersions() containsObject:version];
 }
 
+static UIImage *ApolloWhatsNewChristmasBundledIcon(NSString *name) {
+    NSString *path = ApolloBundledResourcePath(name, @"png");
+    NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    return data ? [UIImage imageWithData:data scale:3.0] : nil;   // 192px = 64pt @3x
+}
+
 UIImage *ApolloWhatsNewChristmasIcon(void) {
-    // Apollo's alternate icon files for "santapollo" (CFBundleIconFiles
-    // app-icon-iphone-santapollo, @2x/@3x), with the iPad files as a fallback.
+    UIImage *light = ApolloWhatsNewChristmasBundledIcon(@"WhatsNewNorthPole");
+    UIImage *dark = ApolloWhatsNewChristmasBundledIcon(@"WhatsNewNorthPoleDark");
+    if (light && dark) {
+        // One image whose variant follows the image view's appearance.
+        UITraitCollection *lightTraits = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight];
+        UITraitCollection *darkTraits = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
+        UIImageAsset *asset = [[UIImageAsset alloc] init];
+        [asset registerImage:light withTraitCollection:lightTraits];
+        [asset registerImage:dark withTraitCollection:darkTraits];
+        return [asset imageWithTraitCollection:lightTraits];
+    }
+    if (light) return light;
+
+    // Fallback: Apollo's alternate icon files for "santapollo" (CFBundleIconFiles
+    // app-icon-iphone-santapollo, @2x/@3x), with the iPad files after them.
+    ApolloLog(@"[WhatsNew] North Pole icon missing from the bundle; trying Santapollo");
     for (NSString *name in @[ @"app-icon-iphone-santapollo",
                               @"app-icon-ipad-pro-santapollo",
                               @"app-icon-ipad-santapollo" ]) {

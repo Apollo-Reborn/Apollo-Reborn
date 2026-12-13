@@ -131,7 +131,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     // 4.2.0 only: a snowy look (ApolloWhatsNewSnow.m) with Ye Snow Guardian in
     // the header, snow falling behind the text and snow on the icon and button.
     // 4.2.1 only: a Christmas look (ApolloWhatsNewChristmas.m) on top of the
-    // same snow, with Santapollo in the header, a Christmas-red accent, red
+    // same snow, with North Pole in the header, a Christmas-red accent, red
     // and green row icons, a string of lights across the top and Santa's
     // sleigh flying through.
     _christmas = ApolloWhatsNewChristmasWantedForVersion(ApolloWhatsNewCurrentVersion());
