@@ -4,7 +4,8 @@
 // Renders image URLs inside Apollo's selftext / comment markdown bodies as
 // actual inline images, replacing the URL text in-place. Tap opens
 // MediaViewer (via Apollo's tappedLinkAttribute path); long-press shows
-// Copy Image / Save Image / Share / Inline Media Settings
+// Copy Image / Save Image / Share / Inline Media Settings for images,
+// or Copy Link / Save Video / Share for video players.
 // (UIContextMenuInteraction wins over Apollo's cell-level menu since it's
 // installed on the deeper view).
 //
@@ -78,6 +79,7 @@ typedef NS_ENUM(unsigned char, ApolloASStackLayoutAlignSelf) {
 @class ASDisplayNode;
 
 @interface ASDisplayNode : NSObject
+@property (nonatomic, readonly) NSUInteger interfaceState;
 - (void)addSubnode:(ASDisplayNode *)subnode;
 - (void)removeFromSupernode;
 - (ASDisplayNode *)supernode;
@@ -2785,9 +2787,22 @@ static NSURL *ApolloRedditVideoCommentHLSURL(NSURL *url) {
     if (!isPlayerURL) return nil;
 
     NSString *assetID = ApolloMediaMetadataIDFromVideoURL(url);
-    if (assetID.length == 0) return nil;
+    if (!assetID.length || [assetID rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet.invertedSet].location != NSNotFound) return nil;
     return [NSURL URLWithString:[NSString stringWithFormat:
         @"https://v.redd.it/%@/HLSPlaylist.m3u8", assetID]];
+}
+
+// Keep the player page for copying and sharing. The Photos exporter needs
+// the DASH manifest to preserve the separate audio track.
+static NSURL *ApolloInlineVideoSource(NSURL *url, BOOL forExport) {
+    NSURL *stream = ApolloRedditVideoCommentHLSURL(url);
+    if (stream) {
+        return forExport ? [stream.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"DASHPlaylist.mpd"]
+                         : stream;
+    }
+    // Signed Reddit GIF transcodes are already self-contained MP4s.
+    if ([url.pathExtension.lowercaseString isEqualToString:@"gif"] && ApolloIsInlineRenderableVideoURL(url)) return url;
+    return nil;
 }
 
 // Playing a video comment claims the process-wide audio session exclusively,
@@ -2959,92 +2974,61 @@ static BOOL ApolloPresentOrResolveImageChestAlbumURL(NSURL *url, UIView *sourceV
     if (![url isKindOfClass:[NSURL class]]) return nil;
 
     id node = ApolloSendObject(v, @selector(asyncdisplaykit_node)) ?: ApolloSendObject(v, @selector(node));
-    // Video posters keep their link menu; images export the resolved file.
-    if (![objc_getAssociatedObject(node, &kApolloInlineVideoThumbnailKey) boolValue]) {
-        NSURL *imageURL = objc_getAssociatedObject(node, &kApolloImageExportURLKey);
-        ApolloInlineImageMenuContext *context = [ApolloInlineImageMenuContext new];
-        context.URL = [imageURL isKindOfClass:NSURL.class] ? imageURL : nil;
-        context.presenter = ApolloTopVCFromView(v);
-        context.sourceView = v;
-        UIContextMenuConfiguration *configuration = [UIContextMenuConfiguration configurationWithIdentifier:nil
-            previewProvider:nil actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
-            __weak ApolloInlineImageMenuContext *weakContext = context;
-            UIAction *copy = ApolloInlineImageMenuAction(@"Copy Image", @"doc.on.doc", context, ^{
-                ApolloInlineImageMenuContext *selection = weakContext;
-                ApolloCopyOrShareImage(selection.URL, selection.presenter, selection.sourceView, NO);
-            });
-            UIAction *save = ApolloInlineImageMenuAction(@"Save Image", @"square.and.arrow.down", context, ^{
-                ApolloInlineImageMenuContext *selection = weakContext;
-                if (selection.URL && selection.presenter.viewIfLoaded.window) {
-                    ApolloSaveAllMedia(@[[[ApolloSaveAllMediaItem alloc] initWithURL:selection.URL isVideo:NO]],
-                                       selection.presenter);
-                }
-            });
-            UIAction *share = ApolloInlineImageMenuAction(@"Share", @"square.and.arrow.up", context, ^{
-                ApolloInlineImageMenuContext *selection = weakContext;
+    BOOL video = [objc_getAssociatedObject(node, &kApolloInlineVideoThumbnailKey) boolValue];
+    NSURL *exportURL = video ? ApolloInlineVideoSource(url, YES)
+                             : objc_getAssociatedObject(node, &kApolloImageExportURLKey);
+    ApolloInlineImageMenuContext *context = [ApolloInlineImageMenuContext new];
+    context.URL = [exportURL isKindOfClass:NSURL.class] ? exportURL : nil;
+    context.presenter = ApolloTopVCFromView(v);
+    context.sourceView = v;
+    UIContextMenuConfiguration *configuration = [UIContextMenuConfiguration configurationWithIdentifier:nil
+        previewProvider:nil actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
+        __weak ApolloInlineImageMenuContext *weakContext = context;
+        UIAction *copy = ApolloInlineImageMenuAction(video ? @"Copy Link" : @"Copy Image", @"doc.on.doc", context, ^{
+            ApolloInlineImageMenuContext *selection = weakContext;
+            if (video) UIPasteboard.generalPasteboard.URL = url;
+            else ApolloCopyOrShareImage(selection.URL, selection.presenter, selection.sourceView, NO);
+        });
+        UIAction *save = ApolloInlineImageMenuAction(video ? @"Save Video" : @"Save Image", @"square.and.arrow.down", context, ^{
+            ApolloInlineImageMenuContext *selection = weakContext;
+            if (selection.URL && selection.presenter.viewIfLoaded.window) {
+                ApolloSaveAllMedia(@[[[ApolloSaveAllMediaItem alloc] initWithURL:selection.URL isVideo:video]],
+                                   selection.presenter);
+            }
+        });
+        UIAction *share = ApolloInlineImageMenuAction(@"Share", @"square.and.arrow.up", context, ^{
+            ApolloInlineImageMenuContext *selection = weakContext;
+            if (!video) {
                 ApolloCopyOrShareImage(selection.URL, selection.presenter, selection.sourceView, YES);
-            });
-            // An unresolved album cover has no image file to export yet.
-            if (!context.URL) {
-                copy.attributes = UIMenuElementAttributesDisabled;
-                save.attributes = UIMenuElementAttributesDisabled;
-                share.attributes = UIMenuElementAttributesDisabled;
+                return;
             }
-            UIAction *settings = ApolloInlineImageMenuAction(@"Inline Media Settings", @"gearshape", context, ^{
-                ApolloSettingsRouteOpen(@"inline-media");
-            });
-            UIMenu *settingsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil
-                options:UIMenuOptionsDisplayInline children:@[settings]];
-            return [UIMenu menuWithTitle:@"" children:@[copy, save, share, settingsGroup]];
-        }];
-        objc_setAssociatedObject(configuration, &kApolloInlineImageMenuContextKey, context, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return configuration;
-    }
-
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil
-                                                   previewProvider:nil
-                                                    actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
-        __weak UIView *weakView = v;
-        UIAction *copy = [UIAction actionWithTitle:@"Copy Link"
-                                              image:[UIImage systemImageNamed:@"doc.on.doc"]
-                                          identifier:nil
-                                             handler:^(__kindof UIAction *a) {
-            UIPasteboard.generalPasteboard.URL = url;
-        }];
-        UIAction *share = [UIAction actionWithTitle:@"Share…"
-                                               image:[UIImage systemImageNamed:@"square.and.arrow.up"]
-                                           identifier:nil
-                                             handler:^(__kindof UIAction *a) {
-            UIView *vv = weakView;
-            UIActivityViewController *avc = [[UIActivityViewController alloc]
+            UIView *anchor = selection.sourceView;
+            if (!anchor.window) anchor = selection.presenter.view;
+            UIActivityViewController *sheet = [[UIActivityViewController alloc]
                 initWithActivityItems:@[url] applicationActivities:nil];
-            UIViewController *top = ApolloTopVCFromView(vv);
-            if (top) {
-                avc.popoverPresentationController.sourceView = vv;
-                avc.popoverPresentationController.sourceRect = vv.bounds;
-                [top presentViewController:avc animated:YES completion:nil];
-            }
-        }];
-        UIAction *open = [UIAction actionWithTitle:@"Open in Safari"
-                                              image:[UIImage systemImageNamed:@"safari"]
-                                          identifier:nil
-                                             handler:^(__kindof UIAction *a) {
-            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-        }];
-        // Contextual entry point (settings IA): jump straight to the Inline
-        // Media settings screen from the media it governs. Its own inline
-        // group so the menu shows a separator above it.
-        UIAction *settings = [UIAction actionWithTitle:@"Inline Media Settings"
-                                                  image:[UIImage systemImageNamed:@"gearshape"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *a) {
+            sheet.popoverPresentationController.sourceView = anchor;
+            sheet.popoverPresentationController.sourceRect = anchor.bounds;
+            [selection.presenter presentViewController:sheet animated:YES completion:nil];
+        });
+        if (video) {
+            if (!context.URL) save.attributes = UIMenuElementAttributesDisabled;
+            return [UIMenu menuWithTitle:@"" children:@[copy, save, share]];
+        }
+        // An unresolved album cover has no image file to export yet.
+        if (!context.URL) {
+            copy.attributes = UIMenuElementAttributesDisabled;
+            save.attributes = UIMenuElementAttributesDisabled;
+            share.attributes = UIMenuElementAttributesDisabled;
+        }
+        UIAction *settings = ApolloInlineImageMenuAction(@"Inline Media Settings", @"gearshape", context, ^{
             ApolloSettingsRouteOpen(@"inline-media");
-        }];
+        });
         UIMenu *settingsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil
-                                              options:UIMenuOptionsDisplayInline
-                                             children:@[settings]];
-        return [UIMenu menuWithTitle:@"" children:@[copy, share, open, settingsGroup]];
+            options:UIMenuOptionsDisplayInline children:@[settings]];
+        return [UIMenu menuWithTitle:@"" children:@[copy, save, share, settingsGroup]];
     }];
+    objc_setAssociatedObject(configuration, &kApolloInlineImageMenuContextKey, context, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return configuration;
 }
 
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
@@ -3112,7 +3096,7 @@ static BOOL ApolloPresentOrResolveImageChestAlbumURL(NSURL *url, UIView *sourceV
 // tokens, native ![gif](...) embeds, animated snoomoji) as MarkdownNode
 // children the tweak doesn't create. Those nodes were never marked as inline
 // GIFs, so the FLAnimatedImageView hooks let them animate regardless of the
-// Autoplay Inline GIFs mode. Flag any unmarked animated node living under a
+// Autoplay GIFs & Videos mode. Flag any unmarked animated node living under a
 // MarkdownNode and gate it in place (stop/start only — no cover/overlay/URL
 // reload machinery). Feed media (RichMediaNode) has no MarkdownNode ancestor
 // and stays governed by Apollo's native autoplay setting.
@@ -3325,7 +3309,20 @@ static void ApolloGateNativeInlineAnimatedImageIfNeeded(ASDisplayNode *node) {
 
 %end
 
+static void ApolloUpdateInlineVideoVisibility(ASNetworkImageNode *node);
+
 %hook ASNetworkImageNode
+
+- (void)didEnterVisibleState {
+    %orig;
+    ApolloUpdateInlineVideoVisibility(self);
+}
+
+- (void)didExitVisibleState {
+    %orig;
+    ApolloUpdateInlineVideoVisibility(self);
+}
+
 
 // Stale-backing-store heal (#673: inline image renders tiny after a comment
 // collapse/expand). When Apollo re-expands a collapsed comment it re-sets the
@@ -3779,6 +3776,101 @@ typedef NS_ENUM(NSInteger, ApolloInlineOverlayStyle) {
 }
 @end
 
+// Texture preloads posters outside the viewport. Only stream while visible.
+// The fullscreen viewer remains responsible for audible playback.
+@interface ApolloInlineVideoOverlay : ApolloPlayOverlayContainer
+- (void)refreshPlayback;
+@end
+
+@implementation ApolloInlineVideoOverlay
++ (Class)layerClass { return AVPlayerLayer.class; }
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        [self.layer addObserver:self forKeyPath:@"readyForDisplay" options:0 context:NULL];
+        for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UIApplicationDidEnterBackgroundNotification,
+                                 ApolloInlineAutoplayDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackChanged:) name:name object:nil];
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [self.layer removeObserver:self forKeyPath:@"readyForDisplay"];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self refreshPlayback];
+}
+
+- (void)playbackChanged:(NSNotification *)notification {
+    [self refreshPlayback];
+}
+
+- (void)replay:(NSNotification *)notification {
+    // AVFoundation can deliver end-of-playback off the main thread.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVPlayer *player = ((AVPlayerLayer *)self.layer).player;
+        if (player.currentItem != notification.object) return;
+        [player seekToTime:kCMTimeZero];
+        [self refreshPlayback];
+    });
+}
+
+- (void)refreshPlayback {
+    ASNetworkImageNode *node = self.overlayImageNode;
+    AVPlayerLayer *layer = (AVPlayerLayer *)self.layer;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    const NSUInteger visible = 1 << 3; // ASInterfaceStateVisible
+    if (!sEnableInlineImages || !self.window || !(node.interfaceState & visible) ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+        !ApolloShouldAutoplayInlineGIFCached()) {
+        if (layer.player) {
+            [center removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:layer.player.currentItem];
+            [layer.player pause];
+            layer.player = nil;
+        }
+        self.subviews.firstObject.hidden = NO;
+        return;
+    }
+    if (!layer.player) {
+        NSURL *source = ApolloInlineVideoSource(objc_getAssociatedObject(node, &kApolloImageURLKey), NO);
+        if (!source) return;
+        AVPlayer *player = [AVPlayer playerWithURL:source];
+        player.muted = YES;
+        layer.player = player;
+        [center addObserver:self selector:@selector(replay:) name:AVPlayerItemDidPlayToEndTimeNotification
+                     object:player.currentItem];
+    }
+    [layer.player play];
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (![keyPath isEqualToString:@"readyForDisplay"]) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    // Leave the manual play affordance in place until a frame is available.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVPlayerLayer *layer = (AVPlayerLayer *)self.layer;
+        self.subviews.firstObject.hidden = layer.player && layer.readyForDisplay;
+    });
+}
+@end
+
+static void ApolloUpdateInlineVideoVisibility(ASNetworkImageNode *node) {
+    if (!objc_getAssociatedObject(node, &kApolloInlineVideoThumbnailKey)) return;
+    ApolloInlineVideoOverlay *overlay = objc_getAssociatedObject(node, &kApolloPlayOverlayViewKey);
+    if (![overlay isKindOfClass:ApolloInlineVideoOverlay.class]) return;
+#if APOLLO_SIM_BUILD
+    ApolloLog(@"[InlineImages] video visibility hook installed and called, visible=%d", (node.interfaceState & 8) != 0);
+#endif
+    [overlay refreshPlayback];
+}
+
 // The overlay tap targets the dispatcher singleton, not the container
 // itself — UIGestureRecognizer retains its target, so a self-targeting
 // recognizer would cycle container -> recognizer -> container and leak a
@@ -3919,14 +4011,16 @@ static void ApolloInstallOverlayWithStyleOnView(UIView *v, ASDisplayNode *node, 
     if (!v || !node) return;
     ApolloPlayOverlayContainer *existing = objc_getAssociatedObject(node, &kApolloPlayOverlayViewKey);
     if (existing) {
-        if ([existing isMemberOfClass:[ApolloPlayOverlayContainer class]] &&
+        if ([existing isKindOfClass:[ApolloPlayOverlayContainer class]] &&
             existing.overlayStyle == style && existing.superview == v) {
             return;
         }
         ApolloRemovePlayOverlayFromNode(node);
     }
 
-    ApolloPlayOverlayContainer *container = [[ApolloPlayOverlayContainer alloc] initWithFrame:v.bounds];
+    Class overlayClass = objc_getAssociatedObject(node, &kApolloInlineVideoThumbnailKey)
+        ? ApolloInlineVideoOverlay.class : ApolloPlayOverlayContainer.class;
+    ApolloPlayOverlayContainer *container = [[overlayClass alloc] initWithFrame:v.bounds];
     container.backgroundColor = [UIColor clearColor];
     container.overlayStyle = style;
     container.overlayImageNode = (ASNetworkImageNode *)node;
@@ -4065,7 +4159,7 @@ static void ApolloSchedulePlayOverlayReassertMode(ASNetworkImageNode *imageNode,
                 }
             } else {
                 [view bringSubviewToFront:overlay];
-                if ([overlay isMemberOfClass:[ApolloPlayOverlayContainer class]]) {
+                if ([overlay isKindOfClass:[ApolloPlayOverlayContainer class]]) {
                     [(ApolloPlayOverlayContainer *)overlay recenter];
                 }
             }
@@ -4526,7 +4620,7 @@ static ASNetworkImageNode *ApolloMakeInlineVideoThumbnailNode(NSURL *videoURL) {
 
     [[imageNode style] setValue:@(ApolloASStackLayoutAlignSelfStretch) forKey:@"alignSelf"];
 
-    // Tap routes to the MP4 URL (MediaViewer plays video). Default 16:9
+    // Keep the original link for taps and sharing. Default 16:9
     // ratio so the layout reserves space immediately; DIDLOAD refines it
     // once the real poster loads.
     objc_setAssociatedObject(imageNode, &kApolloImageURLKey, videoURL, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

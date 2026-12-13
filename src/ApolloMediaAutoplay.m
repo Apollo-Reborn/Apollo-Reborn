@@ -10,8 +10,10 @@
 #import <objc/runtime.h>
 #import "ApolloClasses.h"
 
+NSNotificationName const ApolloInlineAutoplayDidChangeNotification = @"ApolloInlineAutoplayDidChange";
+
 // Apollo's native General > Autoplay GIFs/Videos preference. Followed only when the
-// tweak's Autoplay Inline GIFs setting is in Default mode.
+// tweak's Autoplay GIFs & Videos setting is in Default mode.
 static NSString *const kApolloNativeAutoplayGIFsKey = @"AutoplayGIFs";
 static NSString *const kApolloGroupSuiteName = @"group.com.christianselig.apollo";
 
@@ -143,7 +145,7 @@ static void ApolloInstallAutoplayDefaultsKVO(NSUserDefaults *defaults, NSString 
     }
 }
 
-// Deliberately NOT gated on Low Power Mode. The Autoplay Inline GIFs setting is
+// Deliberately NOT gated on Low Power Mode. The Autoplay GIFs & Videos setting is
 // the user's whole answer to "should these animate?": Always / WiFi Only keep
 // playing in Low Power Mode, and anyone who wants to save battery picks Tap to
 // Play or Never. The old unconditional LPM veto made Always silently behave
@@ -555,6 +557,7 @@ void ApolloRefreshVisibleInlineGIFAutoplay(void) {
         sAutoplayRefreshStateValid = YES;
         sAutoplayRefreshLastShouldPlay = shouldPlay;
         sAutoplayRefreshLastMode = [mode copy];
+        [NSNotificationCenter.defaultCenter postNotificationName:ApolloInlineAutoplayDidChangeNotification object:nil];
 
         NSHashTable *nodes = nil;
         @synchronized (sInlineGIFNodes) {

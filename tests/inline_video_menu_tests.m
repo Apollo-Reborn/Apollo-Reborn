@@ -59,6 +59,14 @@ static void Drain(void) {
  Check(done,@"queued action completes");
 }
 int main(void) { @autoreleasepool {
+ NSURL *comment=[NSURL URLWithString:@"https://www.reddit.com/link/comment/video/asset123/player?foo=bar"];
+ Check([ApolloInlineVideoSource(comment, NO).absoluteString isEqual:@"https://v.redd.it/asset123/HLSPlaylist.m3u8"],@"comment streams HLS by asset ID");
+ Check([ApolloInlineVideoSource(comment, YES).absoluteString isEqual:@"https://v.redd.it/asset123/DASHPlaylist.mpd"],@"comment exports DASH with audio");
+ Check(!ApolloInlineVideoSource([NSURL URLWithString:@"https://reddit.com/link/comment/video/../player"], YES),@"rejects malformed asset IDs");
+ NSURL *signedMP4=[NSURL URLWithString:@"https://preview.redd.it/id.gif?format=mp4&s=signature"];
+ Check([ApolloInlineVideoSource(signedMP4, YES) isEqual:signedMP4],@"retains signed MP4 for export");
+ Check([ApolloInlineVideoSource(signedMP4, NO) isEqual:signedMP4],@"retains signed MP4 for playback");
+ Check(!ApolloInlineVideoSource([NSURL URLWithString:@"https://reddit.com.example.org/link/comment/video/asset/player"], YES),@"rejects unrelated player pages");
  NSURL *url=[NSURL URLWithString:@"https://v.redd.it/fixture/CMAF_480.mp4"];
  Check([ApolloInlineVideoPreviewURL(@{@"previewVideo":@{@"fallbackURL":url}}) isEqual:url],@"uses API preview MP4");
  for(NSString *bad in @[@"http://v.redd.it/id/file.mp4",@"https://v.redd.it.evil.test/id/file.mp4",@"https://v.redd.it/id/HLSPlaylist.m3u8",@"https://redgifs.com/watch/example"]) {
