@@ -31,6 +31,14 @@ void ApolloNewSettingsRowsShownChanged(void);
 // the tap that clears a new setting. Touches are seen by the dotted row itself.
 void ApolloNewSettingsRowSelected(UITableViewCell *_Nullable cell, NSString *_Nullable screen);
 
+// For choices that aren't table rows (the icon picker's pack cards and icon
+// tiles): shows or hides a dot before label's text, inside view, with label's
+// text as the row. The dot redraws itself when a setting is seen.
+void ApolloNewSettingsDecorateLabel(UIView *_Nullable view, UILabel *_Nullable label, NSString *_Nullable screen);
+
+// The choice titled row on screen was picked: clears it and its trail if it's new.
+void ApolloNewSettingsTitleSelected(NSString *_Nullable screen, NSString *_Nullable row);
+
 __END_DECLS
 
 NS_ASSUME_NONNULL_END

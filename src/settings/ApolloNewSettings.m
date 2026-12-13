@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloLiquidGlassIconPicker.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -23,6 +24,23 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Link Posts" ]
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass() && sDuoLandscapeLayout == 1; }],
+        // App icons: each one's pack screen lists it by name.
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-fossil-noel"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Sleigh Ride" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-sleigh-ride"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Polar Lights" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-polar-lights"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"North Pole" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-north-pole"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Special Delivery" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-special-delivery"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"8-Bit Noel" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-8-bit-noel"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Frostbite" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-frostbite"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Silent Night" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-silent-night"); }],
     ];
 }
 
@@ -383,4 +401,124 @@ void ApolloNewSettingsRowSelected(UITableViewCell *cell, NSString *screen) {
     if (!cell || !screen.length || !ApolloNewSettingsAnyUnseen()) return;
     UILabel *titleLabel = ApolloNewSettingsTitleLabel(cell);
     if (titleLabel.text.length) ApolloNewSettingsMarkSeen(screen, ApolloSpellingCanonical(titleLabel.text));
+}
+
+#pragma mark - Choices outside tables
+
+// Gap between the dot and the text it marks.
+static const CGFloat kApolloNewSettingsLabelDotGap = 3.0;
+
+// A dot just before a label's text, the way the Home Screen marks a new app's
+// name. Covers its view and watches for seen settings, since the screens it
+// sits in (collection views, card grids) have no table to redraw it.
+@interface ApolloNewSettingsLabelDot : UIView
+@property (nonatomic, strong) UIImageView *dot;
+@property (nonatomic, weak) UILabel *label;
+@property (nonatomic, copy) NSString *screen;
+@property (nonatomic, copy) NSString *row;
+@property (nonatomic, strong) id observer;
+@end
+
+@implementation ApolloNewSettingsLabelDot
+
+- (instancetype)initWithView:(UIView *)view {
+    self = [super initWithFrame:view.bounds];
+    if (!self) return nil;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.userInteractionEnabled = NO;
+    self.isAccessibilityElement = NO;
+    _dot = [[UIImageView alloc] initWithImage:ApolloNewSettingsDotImage()];
+    _dot.tintColor = UIColor.systemBlueColor;
+    [self addSubview:_dot];
+    __weak ApolloNewSettingsLabelDot *weakSelf = self;
+    _observer = [NSNotificationCenter.defaultCenter addObserverForName:kApolloNewSettingsDidChange object:nil
+                                                                 queue:NSOperationQueue.mainQueue
+                                                            usingBlock:^(__unused NSNotification *note) {
+        [weakSelf apollo_update];
+    }];
+    return self;
+}
+
+- (void)dealloc {
+    if (_observer) [NSNotificationCenter.defaultCenter removeObserver:_observer];
+}
+
+- (BOOL)apollo_marked {
+    if (!self.screen.length || !self.row.length || !ApolloNewSettingsAnyUnseen()) return NO;
+    return ApolloNewSettingsMarkForRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set],
+                                       self.screen, self.row) != ApolloNewSettingsRowMarkNone;
+}
+
+- (void)apollo_update {
+    if ([self apollo_marked]) {
+        [self.layer removeAllAnimations];
+        self.alpha = 1.0;
+        [self setNeedsLayout];
+    } else if (self.alpha > 0.0) {
+        if (self.window) {
+            [UIView animateWithDuration:0.25 animations:^{ self.alpha = 0.0; }];
+        } else {
+            self.alpha = 0.0;
+        }
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UILabel *label = self.label;
+    if (!label.text.length || !label.font || ![label isDescendantOfView:self.superview]) return;
+    // The text's span inside the label, from its alignment.
+    CGFloat labelWidth = CGRectGetWidth(label.bounds);
+    CGFloat textWidth = MIN(ceil([label.text sizeWithAttributes:@{ NSFontAttributeName: label.font }].width), labelWidth);
+    BOOL rtl = label.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    NSTextAlignment alignment = label.textAlignment;
+    CGFloat start = 0.0;
+    if (alignment == NSTextAlignmentCenter) {
+        start = (labelWidth - textWidth) / 2.0;
+    } else if (alignment == NSTextAlignmentRight || (alignment == NSTextAlignmentNatural && rtl)) {
+        start = labelWidth - textWidth;
+    }
+    CGFloat offset = kApolloNewSettingsLabelDotGap + kApolloNewSettingsDotSize / 2.0;
+    CGFloat x = rtl ? start + textWidth + offset : start - offset;
+    // Level with the first line; UILabel centers its text vertically.
+    CGRect text = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
+    CGFloat y = (CGRectGetHeight(label.bounds) - CGRectGetHeight(text)) / 2.0 + label.font.lineHeight / 2.0;
+    CGPoint center = [label convertPoint:CGPointMake(x, y) toView:self];
+    // Kept inside the view: a tile's name can start close to its edge.
+    CGFloat half = kApolloNewSettingsDotSize / 2.0 + 1.0;
+    center.x = MAX(half, MIN(CGRectGetWidth(self.bounds) - half, center.x));
+    self.dot.center = center;
+}
+
+@end
+
+static char kApolloNewSettingsLabelDotKey;
+
+void ApolloNewSettingsDecorateLabel(UIView *view, UILabel *label, NSString *screen) {
+    if (!view || !label) return;
+    ApolloNewSettingsLabelDot *dot = objc_getAssociatedObject(view, &kApolloNewSettingsLabelDotKey);
+    NSString *row = label.text.length ? ApolloSpellingCanonical(label.text) : nil;
+    if (!dot) {
+        // Most views never show one; build it only for a marked choice.
+        if (!screen.length || !row || !ApolloNewSettingsAnyUnseen()) return;
+        if (ApolloNewSettingsMarkForRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set], screen, row) ==
+            ApolloNewSettingsRowMarkNone) return;
+        dot = [[ApolloNewSettingsLabelDot alloc] initWithView:view];
+        dot.alpha = 0.0;
+        [view addSubview:dot];
+        objc_setAssociatedObject(view, &kApolloNewSettingsLabelDotKey, dot, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    dot.label = label;
+    dot.screen = screen;
+    dot.row = row;
+    [view bringSubviewToFront:dot];
+    // A reused view takes its new choice's state at once, without a fade.
+    [dot.layer removeAllAnimations];
+    dot.alpha = [dot apollo_marked] ? 1.0 : 0.0;
+    [dot setNeedsLayout];
+}
+
+void ApolloNewSettingsTitleSelected(NSString *screen, NSString *row) {
+    if (!screen.length || !row.length || !ApolloNewSettingsAnyUnseen()) return;
+    ApolloNewSettingsMarkSeen(screen, ApolloSpellingCanonical(row));
 }
