@@ -41,6 +41,9 @@ extern NSString *sRecentlyVisitedSubredditsLimit;
 
 extern BOOL sBlockAnnouncements;
 extern BOOL sAutomaticBackupsEnabled;
+extern BOOL sHolidaySnowfallEnabled;
+extern BOOL sHolidaySnowCapEnabled;
+extern BOOL sHolidayTabIconsEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
 extern BOOL sShowDeletedComments;
@@ -415,6 +418,8 @@ typedef NS_ENUM(NSInteger, ApolloSubredditFeedIconStyle) {
     ApolloSubredditFeedIconStyleSolidTile = 4,
     // Tinted's glyphs in the system text color: white in Dark Mode, black in Light.
     ApolloSubredditFeedIconStyleMonochrome = 5,
+    // Bundled full-color holiday art.
+    ApolloSubredditFeedIconStyleHoliday = 6,
 };
 typedef NS_ENUM(NSInteger, ApolloSubredditFeedLayout) {
     ApolloSubredditFeedLayoutRows = 0,

@@ -37,6 +37,7 @@
 #import "ApolloClasses.h"
 #import "ApolloUserAvatars.h"
 #import "ApolloSpelling.h"
+#import "ApolloHolidayTabIcons.h"
 
 static NSString *const ApolloUserAvatarsToggleChangedNotification = @"ApolloUserAvatarsToggleChangedNotification";
 static NSString *const ApolloProfileLayoutStructureChangedMarker = @"ApolloProfileLayoutStructureChanged";
@@ -4825,18 +4826,19 @@ static UIImage *ApolloProfileTabAvatarImage(UIImage *sourceImage) {
     return avatar;
 }
 
-// YES when this image view is currently displaying one of our rendered profile-tab
-// avatars (as image or highlightedImage). Used to clamp iOS 26's monochromatic tab
-// treatment so the avatar never renders as a grey silhouette.
-static BOOL ApolloProfileImageViewShowsTabAvatar(UIImageView *imageView) {
-    if (![imageView isKindOfClass:[UIImageView class]]) return NO;
-    if ([objc_getAssociatedObject(imageView.image, kApolloProfileTabAvatarImageMarkerKey) boolValue]) return YES;
-    if ([objc_getAssociatedObject(imageView.highlightedImage, kApolloProfileTabAvatarImageMarkerKey) boolValue]) return YES;
-    return NO;
+// YES for our rendered profile-tab avatar, or a Holiday Tab Icons icon: the
+// full-color tab icons the clamp below keeps in color.
+static BOOL ApolloProfileImageIsTabAvatar(UIImage *image) {
+    return [objc_getAssociatedObject(image, kApolloProfileTabAvatarImageMarkerKey) boolValue] ||
+           ApolloHolidayTabIconsImageIsOurs(image);
 }
 
-static BOOL ApolloProfileImageIsTabAvatar(UIImage *image) {
-    return [objc_getAssociatedObject(image, kApolloProfileTabAvatarImageMarkerKey) boolValue];
+// YES when this image view is currently displaying one of those icons (as image
+// or highlightedImage). Used to clamp iOS 26's monochromatic tab treatment so
+// they never render as a grey silhouette.
+static BOOL ApolloProfileImageViewShowsTabAvatar(UIImageView *imageView) {
+    if (![imageView isKindOfClass:[UIImageView class]]) return NO;
+    return ApolloProfileImageIsTabAvatar(imageView.image) || ApolloProfileImageIsTabAvatar(imageView.highlightedImage);
 }
 
 // Force iOS 26's monochromatic tab treatment off on an image view. Called both when
@@ -4859,8 +4861,13 @@ static UIImage *ApolloProfileTabOriginalRenderingImage(UIImage *image) {
     return image.renderingMode == UIImageRenderingModeAlwaysOriginal ? image : [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
+// The full-color icon the item's tab buttons keep: the profile avatar, or a
+// Holiday Tab Icons icon on Liquid Glass.
 static UIImage *ApolloProfileTabAppliedAvatarForItem(UITabBarItem *item) {
-    if (!item || ![objc_getAssociatedObject(item, ApolloProfileTabAvatarActiveKey()) boolValue]) return nil;
+    if (!item) return nil;
+    if (![objc_getAssociatedObject(item, ApolloProfileTabAvatarActiveKey()) boolValue]) {
+        return ApolloHolidayTabIconsGlassImageForItem(item);
+    }
     return ApolloProfileTabOriginalRenderingImage(objc_getAssociatedObject(item, kApolloProfileTabAppliedImageKey));
 }
 
@@ -4948,10 +4955,11 @@ static BOOL ApolloProfileImageViewIsProfileTabAvatarSlot(UIImageView *imageView)
     // feature only exists when this toggle is on (default off), and no image view
     // carries the avatar marker while it's off — so short-circuit before the
     // ~9-level class-name superview walk instead of running it per image set.
-    if (!sUseProfileAvatarTabIcon) return NO;
+    // Holiday Tab Icons only need the clamp on Liquid Glass.
+    if (!sUseProfileAvatarTabIcon && !(sHolidayTabIconsEnabled && IsLiquidGlass())) return NO;
     if (ApolloProfileImageViewShowsTabAvatar(imageView)) return YES;
     UITabBarItem *item = ApolloProfileTabItemForIconImageView(imageView);
-    return item && [objc_getAssociatedObject(item, ApolloProfileTabAvatarActiveKey()) boolValue];
+    return ApolloProfileTabAppliedAvatarForItem(item) != nil;
 }
 
 static void ApolloProfileSyncLegacyTabButtonAvatar(id button) {

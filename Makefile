@@ -80,6 +80,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNew.xm \
     $(SRC_DIR)/ApolloWhatsNewHalloween.m \
     $(SRC_DIR)/ApolloWhatsNewSnow.m \
+    $(SRC_DIR)/ApolloSnow.m \
+    $(SRC_DIR)/ApolloHolidaySnow.xm \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloCommon.m \
@@ -254,6 +256,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloNavigationTitlePresentation.xm \
     $(SRC_DIR)/ApolloTabBarTitles.xm \
     $(SRC_DIR)/ApolloTabBarStyle.xm \
+    $(SRC_DIR)/ApolloHolidayTabIcons.xm \
     $(SRC_DIR)/ApolloScrollEdgePopFix.xm \
     $(SRC_DIR)/ApolloInterruptibleNavTransition.xm \
     $(SRC_DIR)/ApolloSystemBackSwipeGuard.xm \

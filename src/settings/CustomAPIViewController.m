@@ -39,6 +39,8 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
+#import "ApolloHolidaySnow.h"
+#import "ApolloHolidayTabIcons.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -2403,6 +2405,29 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
 }
 
+// Interface → Special: seasonal extras, off by default.
+- (ApolloSettingsSection *)buildInterfaceSpecialSection {
+    ApolloSettingsRow *snowfall =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
+                                     title:@"Snowfall"
+                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    ApolloSettingsRow *cap =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
+                                     title:@"Snow on Tab Bar"
+                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
+    ApolloSettingsRow *tabIcons =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidayTabIcons"
+                                     title:@"Holiday Tab Icons"
+                                      isOn:^BOOL { return sHolidayTabIconsEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidayTabIconsSetEnabled(sender.isOn); }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Special"
+        footer:nil
+        rows:@[ snowfall, cap, tabIcons ]];
+}
+
 // Interface → Menus: the ••• menus' item order and visibility live on their own
 // screen (ApolloActionMenuSettingsViewController).
 - (ApolloSettingsSection *)buildInterfaceMenusSection {
@@ -3447,6 +3472,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         case ApolloSubredditFeedIconStyleSoftTile: return @"Soft Tile";
         case ApolloSubredditFeedIconStyleSolidTile: return @"Solid Tile";
         case ApolloSubredditFeedIconStyleMonochrome: return @"Monochrome";
+        case ApolloSubredditFeedIconStyleHoliday: return @"Holiday";
         default: return @"Classic";
     }
 }
@@ -3462,7 +3488,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 - (void)setSubredditFeedIconStyle:(NSInteger)iconStyle {
     if (iconStyle < ApolloSubredditFeedIconStyleClassic ||
-        iconStyle > ApolloSubredditFeedIconStyleMonochrome) {
+        iconStyle > ApolloSubredditFeedIconStyleHoliday) {
         iconStyle = ApolloSubredditFeedIconStyleClassic;
     }
     sSubredditFeedIconStyle = iconStyle;
@@ -3488,7 +3514,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 - (void)presentSubredditFeedIconStylePickerFromSourceView:(UIView *)sourceView {
     __weak typeof(self) weakSelf = self;
     ApolloSettingsPresentPicker(self, sourceView, @"Icon Style",
-                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome"],
+                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome", @"Holiday"],
                                 sSubredditFeedIconStyle,
                                 ^(NSInteger pickedIndex) {
         [weakSelf setSubredditFeedIconStyle:pickedIndex];
@@ -6304,7 +6330,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceSpecialSection] ];
 }
 @end
 
