@@ -122,6 +122,9 @@ static ApolloTabBarMinimizeBehavior ApolloDesiredTabBarMinimizeBehavior(BOOL ena
 @property (nonatomic, assign) NSInteger appliedMinimizeBehavior;
 @property (nonatomic, strong) ApolloTabBarRevealAnimator *revealAnimator;
 @property (nonatomic, weak) UIViewController *scrollToTopOwner;
+// Set with scrollToTopOwner but not weak, so the hold still releases after the
+// owner is gone.
+@property (nonatomic, assign) BOOL scrollToTopHeld;
 @property (nonatomic, assign) BOOL twoGestureRevealActive;
 @property (nonatomic, assign) BOOL twoGestureRearmAfterGesture;
 @property (nonatomic, assign) NSUInteger twoGestureRevealGestureToken;
@@ -1642,9 +1645,39 @@ static void ApolloClearTwoGestureRevealState(UITabBarController *tbc) {
     ApolloTabBarRuntimeState *state = ApolloRuntimeState(tbc, NO);
     if (!state) return;
     state.scrollToTopOwner = nil;
+    state.scrollToTopHeld = NO;
     state.twoGestureRevealActive = NO;
     state.twoGestureRearmAfterGesture = NO;
     state.twoGestureRevealGestureToken = 0;
+}
+
+// Drops a scroll-to-top or Two-Gesture hold and gives hiding back to UIKit.
+// Clearing the state alone leaves Left/Right on .never, and the bar stays up
+// until something else reapplies the behavior. Where the Duo doesn't allow
+// scroll hiding, .never is the right behavior, so there's nothing to release.
+static void ApolloReleaseRevealHold(UITabBarController *tbc, NSString *reason) {
+    ApolloTabBarRuntimeState *state = ApolloRuntimeState(tbc, NO);
+    ApolloClearTwoGestureRevealState(tbc);
+    if (!state.hasAppliedMinimizeBehavior ||
+        state.appliedMinimizeBehavior != ApolloTabBarMinimizeBehaviorNever ||
+        !ApolloDuoAllowsTabBarScrollHiding()) return;
+    ApolloTabBarMinimizeBehavior desired =
+        ApolloDesiredTabBarMinimizeBehavior(ApolloTabBarControllerWantsNativeMinimize(tbc));
+    if (desired == ApolloTabBarMinimizeBehaviorNever) return;
+    ApolloLog(@"[AutoHideTabBarFix] Released the reveal hold (%@)", reason ?: @"unknown");
+    ApolloApplyMinimizeBehavior(tbc, desired);
+}
+
+// UIKit only minimizes during a drag that began under .onScrollDown; switching
+// the policy partway through a drag leaves the bar up for the rest of it.
+static void ApolloReleaseScrollToTopHold(UITabBarController *tbc, NSString *reason) {
+    ApolloTabBarRuntimeState *state = ApolloRuntimeState(tbc, NO);
+    if (!state.scrollToTopHeld) return;
+    state.scrollToTopOwner = nil;
+    state.scrollToTopHeld = NO;
+    ApolloLog(@"[AutoHideTabBarFix] Released the scroll-to-top hold (%@)", reason);
+    ApolloApplyMinimizeBehavior(tbc,
+        ApolloDesiredTabBarMinimizeBehavior(ApolloTabBarControllerWantsNativeMinimize(tbc)));
 }
 
 static void ApolloSynchronizeTopBarWithBottom(UITabBarController *tbc, NSString *reason) {
@@ -2550,7 +2583,7 @@ static void ApolloRestoreBarsForNavigationTransition(UINavigationController *nav
     if (!tbc) return;
     ApolloTabBarCancelScrollToTopReveal(tbc);
     ApolloCancelNavigationReveal(tbc);
-    ApolloClearTwoGestureRevealState(tbc);
+    ApolloReleaseRevealHold(tbc, reason);
     NSUInteger generation = [objc_getAssociatedObject(tbc, &kApolloNavigationRevealGeneration) unsignedIntegerValue];
     ApolloAnimateBarsForNavigation(navigationController, reason, generation, 0);
 }
@@ -2753,6 +2786,17 @@ static void ApolloRevealBarsForTopScrollView(UIScrollView *scroll) {
     return %orig(animated);
 }
 
+// Called when a drag starts, before UIKit's scroll-away observer hears about
+// it. Classic hides on the first downward drag, so the hold ends here;
+// Two-Gesture keeps it for one more gesture.
+- (void)_scrollViewWillBeginDragging {
+    if (sClassicTabBarScrollBehavior && ApolloTabBarScrollViewParticipates(self)) {
+        ApolloReleaseScrollToTopHold(ApolloCachedTabBarControllerForScrollView(
+            self, ApolloScrollRuntimeState(self, YES)), @"drag began");
+    }
+    %orig;
+}
+
 - (void)setContentOffset:(CGPoint)contentOffset animated:(BOOL)animated {
     BOOL returnsToTop = ApolloScrollReturnsToTop(self, contentOffset);
     %orig(contentOffset, animated);
@@ -2779,14 +2823,8 @@ static void ApolloRevealBarsForTopScrollView(UIScrollView *scroll) {
     BOOL userDriven = self.tracking || self.dragging;
     if (mainList && userDriven && contentOffset.y > self.contentOffset.y + 0.5 &&
         contentOffset.y > -self.adjustedContentInset.top + 1.0) {
-        UITabBarController *owner = ApolloCachedTabBarControllerForScrollView(
-            self, ApolloScrollRuntimeState(self, YES));
-        ApolloTabBarRuntimeState *runtime = ApolloRuntimeState(owner, NO);
-        if (runtime.scrollToTopOwner) {
-            runtime.scrollToTopOwner = nil;
-            ApolloApplyMinimizeBehavior(owner,
-                ApolloDesiredTabBarMinimizeBehavior(ApolloTabBarControllerWantsNativeMinimize(owner)));
-        }
+        ApolloReleaseScrollToTopHold(ApolloCachedTabBarControllerForScrollView(
+            self, ApolloScrollRuntimeState(self, YES)), @"scrolled down");
     }
     // Attach against the live recognizer as well as didMoveToWindow;
     // AsyncDisplayKit can replace its table view recognizer after mounting.
@@ -3046,6 +3084,7 @@ static void ApolloRevealBarsForScrollToTop(UIViewController *owner) {
     if (!ApolloTabBarControllerWantsNativeMinimize(tbc)) return;
     ApolloTabBarRuntimeState *state = ApolloRuntimeState(tbc, YES);
     state.scrollToTopOwner = nav.topViewController;
+    state.scrollToTopHeld = YES;
     // Start both existing presentation animations in the same run-loop turn.
     // Repeated taps reuse their targets instead of restarting the animations.
     ApolloTopBarSetScrollHidden(tbc, NO, YES, @"scroll to top");
