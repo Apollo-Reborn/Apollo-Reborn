@@ -8,6 +8,8 @@
 // sees it once. Delete this file, ApolloWhatsNewSnow.m, the Makefile line and
 // the calls in ApolloWhatsNew.xm once 4.2.0 is no longer the current release.
 // Keep ApolloSnow, which draws the snow here and for Holiday Snow.
+// The 4.2.1 Christmas sheet (ApolloWhatsNewChristmas) snows too, using the
+// snowfall and the snow caps from here, so keep this file until that one goes.
 //
 // Same shape as ApolloWhatsNewHalloween (3.9.0 / 4.0.1): no hooks, settings or
 // global state. The overlays ignore touches and accessibility.
