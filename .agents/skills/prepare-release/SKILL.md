@@ -171,6 +171,10 @@ python3 whats-new/scripts/generate_catalog.py \
 
 The generator validates every release file and must complete successfully.
 
+### New-setting dots
+
+`src/settings/ApolloNewSettings.m` lists the settings that get a "new" dot in Settings, grouped by release. Rename the `// Next release` group comment to the chosen version (`// vX.Y.Z`), add an empty `// Next release` group above it, and delete the group from two releases before this one, so a dot nobody taps doesn't stay forever. Leave the list alone when the group is empty.
+
 ## Step 5. Update contributors
 
 After the release metadata, changelog, and What's New content are prepared, invoke the `update-contributors` skill and complete its workflow. Run it even when no additions are expected so the release diff confirms that every included contributor is already credited.
@@ -190,6 +194,7 @@ APOLLO_VERSION=1.15.11 TWEAK_VERSION=X.Y.Z \
   python3 scripts/generate_release_notes.py
 git --no-pager diff -- \
   control distribution/config.json CHANGELOG.md whats-new \
+  src/settings/ApolloNewSettings.m \
   contributors.json README.md .agents/skills/update-contributors
 ```
 
@@ -200,6 +205,7 @@ Confirm:
 - No PR appears in both the release section and `## [Unreleased]`
 - The footer has a new `[vX.Y.Z]: ...compare/v1.15.11_<previous>...v1.15.11_X.Y.Z` link
 - Any What's New JSON uses the chosen marketing version and the generated catalog is current
+- The new-setting dots list has this release's group labeled and no group older than the previous release
 - `generate_release_notes.py` prints exactly the new release section and does not include pending `## [Unreleased]` content
 - Every included contributor is present in `contributors.json` and the README contributor block is regenerated
 

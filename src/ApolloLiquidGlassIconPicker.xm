@@ -15,7 +15,9 @@
 #import "ApolloLiquidGlassIconSelectionState.h"
 #import "ApolloLiquidGlassSpotlight.h"
 #import "ApolloThemeRuntime.h"
+#import "settings/ApolloNewSettings.h"
 #import "settings/ApolloSettingsTableViewController.h"
+#import "ApolloLiquidGlassIconPicker.h"
 
 // MARK: - Liquid Glass App Icon Picker
 //
@@ -1414,6 +1416,10 @@ static BOOL LGAlternateIconsAvailable(void) {
     return NO;
 }
 
+BOOL ApolloLiquidGlassIconListed(NSString *iconID) {
+    return LGAlternateIconsAvailable() && LGGroupIndexForIconID(iconID) != NSNotFound;
+}
+
 #pragma mark - Section remap helpers
 
 static BOOL LGSectionIsOurs(NSInteger section) { return section < LGInjectedSectionCount(); }
@@ -1740,6 +1746,8 @@ static void LGSetAnimatedSelectionVisuals(UIView *selectionRing,
 
 @interface LGIconGridCell : UICollectionViewCell
 - (void)configureWithRow:(const LGIconRow *)row selected:(BOOL)selected accentColor:(UIColor *)accentColor cardBackgroundColor:(UIColor *)cardBackgroundColor;
+// Marks the icon's name when it's new, matched under its pack's screen.
+- (void)markNewOnScreen:(NSString *)screen;
 @end
 
 @implementation LGIconGridCell {
@@ -1841,6 +1849,10 @@ static void LGSetAnimatedSelectionVisuals(UIView *selectionRing,
     ]];
 
     return self;
+}
+
+- (void)markNewOnScreen:(NSString *)screen {
+    ApolloNewSettingsDecorateLabel(self.contentView, _nameLabel, screen);
 }
 
 - (void)configureWithRow:(const LGIconRow *)row selected:(BOOL)selected accentColor:(UIColor *)accentColor cardBackgroundColor:(UIColor *)cardBackgroundColor {
@@ -2133,6 +2145,8 @@ typedef void (^LGGroupCardTapHandler)(NSInteger groupIndex);
     if (!pressAnimationEnabled) LGResetPressAnimation(self, &_pressAnimation);
     self.backgroundColor = cardBackgroundColor ?: LGThemedCardBackgroundColor(nil);
     _titleLabel.text = title;
+    // Pack covers sit on the App Icon screen, so they're matched there.
+    ApolloNewSettingsDecorateLabel(self, _titleLabel, @"App Icon");
 
     NSString *countText = [NSString stringWithFormat:@"%ld icon%@", (long)iconCount, iconCount == 1 ? @"" : @"s"];
     _countLabel.text = countText;
@@ -4329,6 +4343,7 @@ static void LGNormalizeNativeIconCellBackground(UITableViewCell *cell,
         BOOL selected = activeID != nil && [row->iconID isEqualToString:activeID];
         UIColor *accent = ApolloThemeAccentColor() ?: self.view.tintColor ?: UIColor.systemBlueColor;
         [cell configureWithRow:row selected:selected accentColor:accent cardBackgroundColor:_cardBackgroundColor];
+        [cell markNewOnScreen:g->title];
     }
     return cell;
 }
@@ -4337,6 +4352,7 @@ static void LGNormalizeNativeIconCellBackground(UITableViewCell *cell,
     [collectionView deselectItemAtIndexPath:indexPath animated:YES];
     const LGRuntimeGroup *g = LGGroupAt(_gi);
     if (!g || indexPath.item >= g->count) return;
+    ApolloNewSettingsTitleSelected(g->title, g->rows[indexPath.item].displayName);
     __weak LGGroupIconsViewController *weakSelf = self;
     LGApplyIconUsingPreferredAppearance(collectionView, &g->rows[indexPath.item], ^(BOOL success) {
         if (success) [weakSelf lg_refreshVisibleSelection];

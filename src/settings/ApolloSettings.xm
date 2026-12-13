@@ -14,6 +14,7 @@
 #import "ApolloThemeManagerViewController.h"
 #import "PictureInPictureViewController.h"
 #import "ApolloSettingsSearch.h"
+#import "ApolloNewSettings.h"
 #import "ApolloReportViewController.h"
 #import "ApolloThemeRuntime.h"
 #import "ipad/ApolloPaneLayout.h"
@@ -439,6 +440,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         ApolloApplyRootNativeSurface(cell, objc_getAssociatedObject(self, &kApolloRootNativeSurfaceKey));
+        ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsRootScreen);
         return cell;
     }
 
@@ -472,6 +474,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         ApolloApplyRootNativeSurface(cell, objc_getAssociatedObject(self, &kApolloRootNativeSurfaceKey));
+        ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsRootScreen);
         return cell;
     }
 
@@ -508,6 +511,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
         cell.imageView.image = ApolloRootSettingsArtworkAtStandardSize(cell.imageView.image);
     }
     ApolloRootSettingsExposeSelection(cell);
+    ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsRootScreen);
     return cell;
 }
 

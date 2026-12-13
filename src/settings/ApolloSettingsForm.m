@@ -4,6 +4,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloSpelling.h"
+#import "settings/ApolloNewSettings.h"
 
 typedef NS_ENUM(NSInteger, ApolloSFRowKind) {
     ApolloSFRowKindSwitch = 0,
@@ -437,6 +438,8 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
 
     _visibleSections = newSections;
     _visibleRows = newRowsBySection;
+    // Before the inserts, so the rows they add are drawn with the new count.
+    ApolloNewSettingsRowsShownChanged();
     if (deletes.count == 0 && inserts.count == 0 &&
         deletedSections.count == 0 && insertedSections.count == 0) return;
     [self.tableView beginUpdates];
@@ -701,6 +704,7 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (!row) return;
     if (row.enabled && !row.enabled()) return;
+    ApolloNewSettingsRowSelected([tableView cellForRowAtIndexPath:indexPath], ApolloNewSettingsScreenTitle(self));
     if (row.kind == ApolloSFRowKindDisclosure && row.push) {
         UIViewController *destination = row.push();
         if (destination) [self.navigationController pushViewController:destination animated:YES];

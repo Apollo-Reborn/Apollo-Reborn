@@ -18,6 +18,13 @@ Other native screens have their own single owners: the Settings root and About i
 3. **Default + load** — register the default in `Tweak.xm`'s `registerDefaults` dictionary and read it into the global in the same `%ctor` block as its neighbors. Prefer `@YES` there over inverted-key tricks for default-on.
 4. **Row** — add an `ApolloSettingsRow` to the right screen's `-buildForm`. For a plain toggle that's 5 lines (see any converted screen). Conditional row? Set `.visible` and call `[self visibilityDidChange]` from whatever toggle drives it — never compute indices.
 5. **Consume** — read the `s*` global from your feature module.
+6. **New dot** — list a brand-new row in `ApolloNewSettingsListed()` (`ApolloNewSettings.m`) under `// Next release`, as the row titles tapped from Settings: `[ApolloNewSetting settingAtPath:@[@"Apollo Reborn", @"iPhone Duo", @"Landscape Layout"]]`. Pass `available:` when the row only shows on some devices or builds.
+
+### New-setting dots
+
+A listed setting gets a dot in the leading margin of its own row and of every row leading to it, until its row is tapped once (the row itself, its switch or its menu). The dots are matched by row title, so a listed path must use the rows' exact titles. They work on the tweak's form screens, the Settings root, General and its Mark Read / Hiding Posts sub-screen, Appearance, and Filters & Blocks. A screen titled differently from the row that opens it needs an entry in `ApolloNewSettingsScreenRows()`. Only brand-new rows are listed, not settings that changed or were fixed. `available:` can follow other settings (the row only shows with another switch on); a form's `-visibilityDidChange` redraws the dots. A new install counts every listed setting as seen; an update shows them all. The release skill relabels the `// Next release` group and drops groups two releases old.
+
+To try it in the simulator, pass paths separated by `;` through `SIMCTL_CHILD_APOLLO_NEW_SETTINGS` (sim builds only). A launch without it prunes the seen list, so every passed path shows again on the next launch that has it. Host test: `tests/run_new_settings_tests.sh`.
 
 **Launch-time exception:** `UDKeyLiquidGlassEnabled` is registered and latched in
 `ApolloCommon.m`’s `+load`, before UIKit selects its design and before Logos
