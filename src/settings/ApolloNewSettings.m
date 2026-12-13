@@ -1,5 +1,6 @@
 #import "settings/ApolloNewSettings.h"
 
+#import <dlfcn.h>
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
@@ -8,6 +9,16 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "settings/ApolloSetupPreset.h"
+
+// The holiday settings ship separately; their rows exist once this function does.
+static BOOL ApolloNewSettingsHolidayRowsExist(void) {
+    static BOOL exist;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        exist = dlsym(RTLD_DEFAULT, "ApolloHolidaySnowSetSnowfallEnabled") != NULL;
+    });
+    return exist;
+}
 
 // Rows added in recent updates. Only a brand-new row gets a dot, not a setting
 // that changed or was fixed. List one under "Next release" in the same change
@@ -24,10 +35,14 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Link Posts" ]
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass() && sDuoLandscapeLayout == 1; }],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snowfall" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snow on Tab Bar" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Holiday Tab Icons" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Subreddits", @"Feed Shortcuts", @"Icon Style" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snowfall" ]
+                              available:^BOOL { return ApolloNewSettingsHolidayRowsExist(); }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snow on Tab Bar" ]
+                              available:^BOOL { return ApolloNewSettingsHolidayRowsExist(); }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Holiday Tab Icons" ]
+                              available:^BOOL { return ApolloNewSettingsHolidayRowsExist(); }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Subreddits", @"Feed Shortcuts", @"Icon Style" ]
+                              available:^BOOL { return ApolloNewSettingsHolidayRowsExist(); }],
         // App icons: each one's pack screen lists it by name.
         [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]
                               available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-fossil-noel"); }],
