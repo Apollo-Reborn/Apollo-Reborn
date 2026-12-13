@@ -382,10 +382,25 @@ static void TestHalloweenFinalWeek(void) {
     }
 }
 
-// Christmas is Ultra icons plus the Classics glass Ye Snow Guardian and Gingerbread
-// George. The final week shows five of its seven each day, even though that leaves
-// the lineup in two packs.
+// The final week draws all five slots from the Christmas pool.
 static void TestChristmasWeek(void) {
+    NSDictionary *packs = @{
+        @"helios": @[@"helios-8-bit-noel", @"helios-frostbite", @"helios-silent-night"],
+        @"classics": @[@"LG-fossil-noel", @"LG-sleigh-ride", @"LG-polar-lights",
+                       @"LG-north-pole", @"LG-special-delivery"]
+    };
+    const LGSeasonDef *christmas = SeasonForDate((TestDate){2026, 12, 25}, NULL);
+    Require(christmas != NULL, @"Christmas season is present");
+    NSArray *pool = Strings(christmas->iconIDs, christmas->iconIDCount);
+    for (NSString *pack in packs) {
+        for (NSString *iconID in packs[pack]) {
+            NSNumber *index = sGroupForIconID[iconID];
+            Require([pool containsObject:iconID] && index && index.unsignedIntegerValue < kLGIconGroupCount &&
+                    [@(kLGIconGroups[index.unsignedIntegerValue].groupID) isEqualToString:pack],
+                    [NSString stringWithFormat:@"%@ belongs to Christmas and %@", iconID, pack]);
+        }
+    }
+
     NSArray<NSString *> *previous = @[];
     TestDate date = { 2026, 12, 19 };
     for (NSInteger i = 0; i < 7; i++, date = NextDay(date)) {
@@ -395,7 +410,7 @@ static void TestChristmasWeek(void) {
         Require(season && strcmp(season->seasonID, "christmas") == 0 && slots == kLineupCount,
                 [NSString stringWithFormat:@"Dec %ld is Christmas week", (long)date.day]);
         NSArray<NSString *> *made = Strings(season->iconIDs, season->iconIDCount);
-        Require(made.count == 7 && ![made containsObject:@"LG-calico"], @"Christmas is the seven Christmas icons");
+        Require(made.count == 15 && ![made containsObject:@"LG-calico"], @"Christmas has fifteen icons");
         Require([made containsObject:@"LG-george"] && ![made containsObject:@"george"] &&
                 [made containsObject:@"LG-ye-snow-guardian"] && ![made containsObject:@"ye-snow-guardian"],
                 @"Christmas shows the glass Gingerbread George and Ye Snow Guardian, never both versions");

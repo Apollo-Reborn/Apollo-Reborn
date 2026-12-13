@@ -81,6 +81,11 @@ static const LGIconRowEntry kLGGroupEntries_classics[] = {
     { "LG-eap", "Icons Drop Test", "IllIIllIllIllII", -1 },
     { "LG-ye-snow-guardian", "Ye Snow Guardian", "Qi Sandor", -1 },
     { "LG-george", "Gingerbread George", "Qi Sandor", -1 },
+    { "LG-north-pole", "North Pole", "IllIIllIllIllII", -1 },
+    { "LG-special-delivery", "Special Delivery", "IllIIllIllIllII", -1 },
+    { "LG-fossil-noel", "Fossil Noel", "IllIIllIllIllII", -1 },
+    { "LG-sleigh-ride", "Sleigh Ride", "IllIIllIllIllII", -1 },
+    { "LG-polar-lights", "Polar Lights", "IllIIllIllIllII", -1 },
 };
 
 static const LGIconRowEntry kLGGroupEntries_helios[] = {
@@ -97,6 +102,9 @@ static const LGIconRowEntry kLGGroupEntries_helios[] = {
     { "helios-pixel", "Pixels", "IllIIllIllIllII", -1 },
     { "witching-hour", "Witching Hour", "IllIIllIllIllII", -1 },
     { "helios-count", "Count Helios", "IllIIllIllIllII", -1 },
+    { "helios-8-bit-noel", "8-Bit Noel", "IllIIllIllIllII", -1 },
+    { "helios-silent-night", "Silent Night", "IllIIllIllIllII", -1 },
+    { "helios-frostbite", "Frostbite", "IllIIllIllIllII", -1 },
 };
 
 static const LGIconRowEntry kLGGroupEntries_concepts[] = {
@@ -120,15 +128,15 @@ static const char *const kLGGroupCover_original[] = {
 };
 
 static const char *const kLGGroupCover_classics[] = {
-    "LG-galactic-zoomer",
-    "LG-george",
-    "LG-ye-snow-guardian",
+    "LG-fossil-noel",
+    "LG-sleigh-ride",
+    "LG-polar-lights",
 };
 
 static const char *const kLGGroupCover_helios[] = {
-    "witching-hour",
-    "helios",
-    "helios-count",
+    "helios-8-bit-noel",
+    "helios-frostbite",
+    "helios-silent-night",
 };
 
 static const char *const kLGGroupCover_concepts[] = {
@@ -139,8 +147,8 @@ static const char *const kLGGroupCover_concepts[] = {
 
 static const LGIconGroupDef kLGIconGroups[] = {
     { "original", "Apollo", "The original Apollo icon in Liquid Glass, crafted by the community.", kLGGroupEntries_original, 10, kLGGroupCover_original, 3 },
-    { "classics", "Classics", "Dozens of colorful variants and one-off designs from the original Apollo app, recreated in Liquid Glass.", kLGGroupEntries_classics, 48, kLGGroupCover_classics, 3 },
-    { "helios", "Helios", "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso.", kLGGroupEntries_helios, 13, kLGGroupCover_helios, 3 },
+    { "classics", "Classics", "Dozens of colorful variants and one-off designs from the original Apollo app, recreated in Liquid Glass.", kLGGroupEntries_classics, 53, kLGGroupCover_classics, 3 },
+    { "helios", "Helios", "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso.", kLGGroupEntries_helios, 16, kLGGroupCover_helios, 3 },
     { "concepts", "Concepts", "A mix of standalone icon concepts, including small thematic sets too short for their own pack.", kLGGroupEntries_concepts, 11, kLGGroupCover_concepts, 3 },
 };
 
@@ -254,6 +262,14 @@ static const char *const kLGSeasonIcons_christmas[] = {
     "under-the-tree",
     "under-the-tree-ii",
     "under-the-tree-iii",
+    "helios-8-bit-noel",
+    "helios-silent-night",
+    "helios-frostbite",
+    "LG-north-pole",
+    "LG-special-delivery",
+    "LG-fossil-noel",
+    "LG-sleigh-ride",
+    "LG-polar-lights",
 };
 
 static const LGSeasonDef kLGSeasons[] = {
@@ -264,7 +280,7 @@ static const LGSeasonDef kLGSeasons[] = {
     { "canada-day", "Canada Day", 7, 1, 7, 1, kLGSeasonIcons_canada_day, 1, NULL, 0 },
     { "independence-day", "Independence Day", 7, 4, 7, 4, kLGSeasonIcons_independence_day, 2, NULL, 0 },
     { "halloween", "Halloween", 10, 1, 10, 31, kLGSeasonIcons_halloween, 8, NULL, 0 },
-    { "christmas", "Christmas", 12, 1, 12, 25, kLGSeasonIcons_christmas, 7, NULL, 0 },
+    { "christmas", "Christmas", 12, 1, 12, 25, kLGSeasonIcons_christmas, 15, NULL, 0 },
 };
 static const size_t kLGSeasonCount = 8;
 
