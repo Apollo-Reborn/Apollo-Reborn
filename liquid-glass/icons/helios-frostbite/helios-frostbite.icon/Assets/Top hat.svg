@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="crown" x1="0.3" y1="0" x2="0.63" y2="0.86"><stop offset="0" stop-color="#3c4e7d"/><stop offset="0.5" stop-color="#1c2751"/><stop offset="1" stop-color="#0b1130"/></linearGradient>
+<linearGradient id="band" x1="0" y1="0.4" x2="1" y2="0.4"><stop offset="0" stop-color="#ec002c"/><stop offset="0.5" stop-color="#ff4154"/><stop offset="1" stop-color="#e4002a"/></linearGradient>
+<linearGradient id="brim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#334675"/><stop offset="0.5" stop-color="#16234c"/><stop offset="1" stop-color="#080e2b"/></linearGradient>
+<radialGradient id="shade" cx=".5" cy="0" r=".5"><stop stop-color="#151947" stop-opacity=".65"/><stop offset=".66" stop-color="#101345" stop-opacity=".28"/><stop offset="1" stop-color="#101345" stop-opacity="0"/></radialGradient>
+</defs>
+<path fill="url(#shade)" d="M246 351H778V465H246Z"/>
+<path fill="url(#crown)" d="M311 331L282 110Q277 75 314 75H710Q748 75 742 110L713 331Z"/>
+<path fill="url(#band)" d="M298 232H726L718 304H307Z"/>
+<rect x="218" y="293" width="588" height="70" rx="34" fill="url(#brim)"/>
+</svg>

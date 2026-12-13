@@ -1,0 +1,230 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.06275,0.15686,0.39216,1.00000",
+          "extended-srgb:0.26275,0.49804,0.90980,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": "system-dark"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Santa",
+      "layers": [
+        {
+          "image-name": "santa-hat.svg",
+          "name": "Santa hat",
+          "glass": false,
+          "position": {
+            "scale": 1.02,
+            "translation-in-points": [
+              0,
+              8
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 1.1
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "blur-material-specializations": [
+        {
+          "value": 0.24
+        },
+        {
+          "appearance": "tinted",
+          "value": 0.24
+        }
+      ],
+      "hidden": false,
+      "layers": [
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "Face.svg",
+          "name": "Face",
+          "position": {
+            "scale": 1.71,
+            "translation-in-points": [
+              0,
+              125
+            ]
+          },
+          "fill": {
+            "solid": "extended-srgb:0.10196,0.21176,0.42745,1.00000"
+          }
+        },
+        {
+          "fill": {
+            "linear-gradient": [
+              "extended-srgb:0.92941,0.14118,0.34118,1.00000",
+              "extended-srgb:0.70980,0.00784,0.21176,1.00000"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 1
+              }
+            }
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Eyes 3.svg",
+          "name": "Eyes",
+          "position": {
+            "scale": 1.7,
+            "translation-in-points": [
+              0,
+              100
+            ]
+          }
+        },
+        {
+          "fill": {
+            "solid": "extended-gray:1.00000,1.00000"
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Apollo Helmet Space.svg",
+          "name": "Apollo Helmet Space",
+          "position": {
+            "scale": 1.3,
+            "translation-in-points": [
+              0,
+              120
+            ]
+          }
+        }
+      ],
+      "lighting-specializations": [
+        {
+          "value": "individual"
+        },
+        {
+          "appearance": "tinted",
+          "value": "individual"
+        }
+      ],
+      "shadow-specializations": [
+        {
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.6
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "kind": "layer-color",
+            "opacity": 1
+          }
+        }
+      ],
+      "specular-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "tinted",
+          "value": false
+        }
+      ],
+      "translucency-specializations": [
+        {
+          "value": {
+            "enabled": true,
+            "value": 0.2
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "enabled": true,
+            "value": 0.49
+          }
+        }
+      ]
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "extended-gray:1.00000,1.00000"
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Helmet 2.svg",
+          "name": "Helmet",
+          "position": {
+            "scale": 1.71,
+            "translation-in-points": [
+              1,
+              84
+            ]
+          }
+        }
+      ],
+      "name": "Group",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 1.6
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    },
+    {
+      "name": "Stars",
+      "layers": [
+        {
+          "name": "Starlight",
+          "image-name": "Starlight.svg",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.1
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

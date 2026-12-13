@@ -1,0 +1,135 @@
+{
+  "color-space-for-untagged-svg-colors" : "display-p3",
+  "fill" : {
+    "linear-gradient" : [
+      "extended-srgb:0.03529,0.16471,0.33725,1.00000",
+      "extended-srgb:0.00000,0.60000,0.52941,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "Pixel cap.svg",
+          "name" : "Pixel cap",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name" : "Santa",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 1.1
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.15
+      }
+    },
+    {
+      "layers" : [
+        {
+          "fill" : {
+            "linear-gradient" : [
+              "extended-srgb:1.00000,0.96863,0.51373,1.00000",
+              "extended-srgb:1.00000,0.74510,0.14118,1.00000"
+            ]
+          },
+          "image-name" : "PixelEyes.svg",
+          "name" : "PixelEyes",
+          "position" : {
+            "scale" : 1.95,
+            "translation-in-points" : [
+              0,
+              154
+            ]
+          }
+        },
+        {
+          "fill" : {
+            "linear-gradient" : [
+              "display-p3:0.18262,0.18262,0.18262,1.00000",
+              "extended-gray:0.00000,1.00000"
+            ],
+            "orientation" : {
+              "start" : {
+                "x" : 0.5,
+                "y" : 0
+              },
+              "stop" : {
+                "x" : 0.5,
+                "y" : 0.7
+              }
+            }
+          },
+          "image-name" : "PixelFace.svg",
+          "name" : "PixelFace",
+          "position" : {
+            "scale" : 1.95,
+            "translation-in-points" : [
+              1,
+              153
+            ]
+          }
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "extended-gray:1.00000,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "image-name" : "PixelHelmet.svg",
+          "name" : "PixelHelmet",
+          "position" : {
+            "scale" : 1.84,
+            "translation-in-points" : [
+              1,
+              90
+            ]
+          }
+        },
+        {
+          "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
+          "image-name" : "Pixel snow.svg",
+          "name" : "Pixel snow"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 4
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.1
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
