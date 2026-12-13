@@ -6,6 +6,9 @@
 
 #import <UIKit/UIKit.h>
 
+// C linkage: ApolloPaneChrome.m (Objective-C) calls into this module too.
+__BEGIN_DECLS
+
 // YES when the native nav-bar search system owns feed search (Liquid Glass).
 BOOL ApolloNativeFeedSearchEnabled(void);
 
@@ -35,6 +38,16 @@ void ApolloNativeFeedSearchSetDuoControls(UIViewController *vc, UIBarButtonItem 
                                         UIBarButtonItem *split, UIBarButtonItem *layout,
                                         BOOL layoutLeading);
 
+// Search Bars Off: ••• Find in Comments and Cmd-F attach a bar for one search.
+// YES when the thread has a bar to search with.
+BOOL ApolloNativeFeedSearchAttachFindSearch(UIViewController *vc);
+// Ends an idle Find search: detaches its bar and restores the item's placement.
+void ApolloNativeFeedSearchEndIdleFindSearch(UIViewController *vc);
+// YES while a Find search is attached (the iPad pane leaves its placement alone).
+BOOL ApolloNativeFeedSearchIsFindSearch(UIViewController *vc);
+
 // Preserve registered trailing controls when Apollo replaces its action items.
 NSArray<UIBarButtonItem *> *ApolloNativeFeedSearchDuoTrailingItems(UINavigationItem *item,
                                                                 NSArray<UIBarButtonItem *> *items);
+
+__END_DECLS

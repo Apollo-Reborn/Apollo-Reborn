@@ -2681,13 +2681,41 @@ typedef NS_ENUM(NSInteger, Tag) {
                 });
         }];
 
+    // Liquid Glass only, so it takes the native pull-down like Header Style.
+    // Open screens pick up a change at their next layout.
+    NSArray<NSString *> *searchBarTitles = @[ @"On", @"Hidden", @"Off" ];
+    ApolloSettingsRow *searchBars =
+        [ApolloSettingsRow customRowWithID:@"interface.searchBars"
+                                      cell:^UITableViewCell *(UITableView *table, __unused ApolloSettingsRow *row) {
+            UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"ApolloSearchBarsMenu"];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                      reuseIdentifier:@"ApolloSearchBarsMenu"];
+            NSInteger current = MAX(0, MIN(sSearchBarMode, (NSInteger)searchBarTitles.count - 1));
+            cell.textLabel.text = @"Search Bars";
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryView = ApolloSettingsMenuButton(@"Search Bars", searchBarTitles[current],
+                searchBarTitles, current, ^(NSInteger picked) {
+                    sSearchBarMode = picked;
+                    [NSUserDefaults.standardUserDefaults setInteger:picked forKey:UDKeySearchBarMode];
+                    [weakSelf reloadRowWithID:@"interface.searchBars"];
+                });
+            [weakSelf apollo_applyPrimaryTextColorToCell:cell];
+            return cell;
+        } onSelect:nil];
+    BOOL searchBarsRow = NO;
+    if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
+    searchBars.visible = ^BOOL { return searchBarsRow; };
+
     NSString *footer = @"Spelling applies to screens as they open; reopen Apollo to update everything. Return Button restores your scroll position after a status bar tap.";
     if (IsLiquidGlass()) {
         footer = [footer stringByAppendingString:@" Group navigation buttons under •••. Tap to expand."];
     }
+    if (searchBarsRow) {
+        footer = [footer stringByAppendingString:@" Hidden search bars come back when you pull down at the top."];
+    }
     return [ApolloSettingsSection sectionWithTitle:@"Display & Navigation"
                                             footer:footer
-                                              rows:@[ spelling, scrollReturnButton, trueBlackKeyboard, collapseActions, centerBetween, switcherStyle, iPadPaneLayout, scrollEdgeEffect ]];
+                                              rows:@[ spelling, scrollReturnButton, trueBlackKeyboard, collapseActions, centerBetween, switcherStyle, iPadPaneLayout, scrollEdgeEffect, searchBars ]];
 }
 
 // Display order differs from stored values; Blur is optional, while Hidden
