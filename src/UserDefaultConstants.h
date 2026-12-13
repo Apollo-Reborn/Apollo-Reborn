@@ -425,6 +425,21 @@ static NSString *const UDKeyDuoFeedSidebarStyle = @"DuoFeedSidebarStyle";
 // What the feed sidebar lists under Subreddits: ApolloDuoFeedSidebarContent
 // (0 = Favorites, default; 1 = Multireddits; 2 = Both).
 static NSString *const UDKeyDuoFeedSidebarContent = @"DuoFeedSidebarContent";
+// Duo's flat landscape Posts layout: 0 = Feed & Comments (default; the feed
+// column beside the open thread), 1 = Post & Comments (posts open full width
+// beside the sidebar; with Split View on, a post's media or link stands beside
+// its comments).
+static NSString *const UDKeyDuoLandscapeLayout = @"DuoLandscapePostsLayout";
+// Post & Comments: the left column's share (0–1) of the display beside a
+// post's comments, saved when its divider is released. Unset or invalid
+// means 0.5. See ApolloDuoSplitDivider.
+static NSString *const UDKeyDuoPostContentShare = @"DuoPostContentShare";
+// Post & Comments: YES (default) loads a link post's page in the left column as
+// the post opens; NO shows its headline and preview picture until tapped.
+static NSString *const UDKeyDuoPostLinksLoadAutomatically = @"DuoPostLinksLoadAutomatically";
+// Apollo's own Settings > General > Safari > Always Use Reader Mode, which
+// Post & Comments' link column also follows and mirrors on the iPhone Duo page.
+static NSString *const UDKeyAlwaysUseReaderMode = @"AlwaysUseReaderMode";
 // Subreddit quick-switcher (feed title tap, Posts tab long press): YES = the
 // tweak's Modern search sheet (default on Duo), NO = Apollo's Classic inline popup
 // (default elsewhere; it doesn't carry over a Duo unfold).

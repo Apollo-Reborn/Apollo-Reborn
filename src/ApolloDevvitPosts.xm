@@ -2259,6 +2259,12 @@ static BOOL ApolloDevvitBoolIvar(id obj, const char *name) {
 // @synchronized because Texture measures concurrently (carousel lesson).
 static const void *kApolloDevvitHostNodeKey = &kApolloDevvitHostNodeKey;
 
+// Post & Comments moves the comments header's widget into the post's column.
+id ApolloDevvitCommentsHeaderWidgetHost(id headerCellNode) {
+    if (!headerCellNode || !ApolloDevvitLinkIsInteractive((RDKLink *)ApolloObjectIvar(headerCellNode, "link"))) return nil;
+    return objc_getAssociatedObject(headerCellNode, kApolloDevvitHostNodeKey);
+}
+
 static ASDisplayNode *ApolloDevvitEnsureHostNode(id parentNode) {
     // The lock guards ONLY the associated-object get-or-create (Texture
     // measures concurrently, so two layout passes can race the create).

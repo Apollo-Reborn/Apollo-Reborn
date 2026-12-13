@@ -232,6 +232,10 @@ typedef NS_ENUM(NSInteger, ApolloDuoFeedSidebarContent) {
 };
 // What the feed sidebar lists under Subreddits (default Favorites).
 extern NSInteger sDuoFeedSidebarContent;
+// Duo flat landscape Posts layout: 0 = Feed & Comments (default), 1 = Post & Comments.
+extern NSInteger sDuoLandscapeLayout;
+// Post & Comments: load a link post's page as it opens (default YES), or wait for a tap.
+extern BOOL sDuoPostLinksLoadAutomatically;
 // Modern sheet or Apollo's Classic popup for the subreddit quick-switcher.
 extern BOOL sSubredditSwitcherSheetEnabled;
 BOOL ApolloSupportsNativeTabBarScrollBehavior(void);

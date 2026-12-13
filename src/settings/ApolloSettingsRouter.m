@@ -1,5 +1,7 @@
 #import "ApolloSettingsShortcutsViewController.h"
 #import "ApolloSettingsRouter.h"
+#import "ApolloSettingsForm.h"
+#import "ApolloSettingsSearch.h"
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloSiriSettingsViewController.h"
 
@@ -168,6 +170,10 @@ UIViewController *ApolloSettingsRouteInstantiate(NSString *routeId) {
     return builder ? builder() : nil;
 }
 
+// The screen the last route pushed, for ApolloSettingsRouteOpenAtRow: a
+// container (the Duo's split host) can stand on top of the stack instead.
+static __weak UIViewController *sApolloSettingsRouteLastScreen;
+
 BOOL ApolloSettingsRouteOpenNowInScene(NSString *routeId, UIWindowScene *scene) {
     ApolloSettingsRouterEnsureRegistry();
     ApolloSettingsRouteBuilder builder = [routeId isKindOfClass:[NSString class]] ? sRouteBuilders[routeId.lowercaseString] : nil;
@@ -199,7 +205,9 @@ BOOL ApolloSettingsRouteOpenNowInScene(NSString *routeId, UIWindowScene *scene) 
     if ([routeId.lowercaseString isEqualToString:@"setup-assistant"]) {
         ApolloSetupAssistantPresentFrom(nav);
     } else {
-        [nav pushViewController:builder() animated:YES];
+        UIViewController *screen = builder();
+        sApolloSettingsRouteLastScreen = screen;
+        [nav pushViewController:screen animated:YES];
     }
     ApolloLog(@"[SettingsRouter] Opened route '%@'", routeId);
     return YES;
@@ -227,5 +235,45 @@ void ApolloSettingsRouteOpen(NSString *routeId) {
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         ApolloSettingsRouteOpenWithRetry(routeId, 0);
+    });
+}
+
+// The pushed screen's table may still be loading: retry briefly.
+static void ApolloSettingsRouteFlashRow(NSString *rowID, NSUInteger attempt) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *top = sApolloSettingsRouteLastScreen;
+        ApolloSettingsFormViewController *form = [top isKindOfClass:ApolloSettingsFormViewController.class] ? (ApolloSettingsFormViewController *)top : nil;
+        NSIndexPath *path = form.tableView.window ? [form indexPathForRowID:rowID] : nil;
+        if (path) {
+            ApolloSettingsSearchFlashRow(form.tableView, path);
+        } else if (attempt < 4) {
+            ApolloSettingsRouteFlashRow(rowID, attempt + 1);
+        } else {
+            ApolloLog(@"[SettingsRouter] row '%@' not found on %@", rowID, top);
+        }
+    });
+}
+
+static void ApolloSettingsRouteOpenAtRowWithRetry(NSString *routeId, NSString *rowID, NSUInteger attempt) {
+    if (ApolloSettingsRouteOpenNow(routeId)) {
+        if (rowID.length) ApolloSettingsRouteFlashRow(rowID, 0);
+        return;
+    }
+    if (attempt >= 8) {
+        ApolloLog(@"[SettingsRouter] Gave up opening route '%@'", routeId);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloSettingsRouteOpenAtRowWithRetry(routeId, rowID, attempt + 1);
+    });
+}
+
+void ApolloSettingsRouteOpenAtRow(NSString *routeId, NSString *rowID) {
+    if (!ApolloSettingsRouteExists(routeId)) {
+        ApolloLog(@"[SettingsRouter] Unknown route '%@'", routeId);
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApolloSettingsRouteOpenAtRowWithRetry(routeId, rowID, 0);
     });
 }
