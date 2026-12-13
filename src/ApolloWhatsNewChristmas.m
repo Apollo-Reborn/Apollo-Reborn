@@ -789,20 +789,21 @@ static const CFTimeInterval kApolloSleighDuration = 6.4;  // Rudolph enters to t
 
 @end
 
-void ApolloWhatsNewPlaySleigh(UIView *hostView, NSTimeInterval delay) {
-    if (!hostView) return;
+UIView *ApolloWhatsNewPlaySleigh(UIView *hostView, NSTimeInterval delay) {
+    if (!hostView) return nil;
     if (UIAccessibilityIsReduceMotionEnabled()) {
         ApolloLog(@"[WhatsNew] Santa's sleigh skipped (Reduce Motion)");
-        return;
+        return nil;
     }
     ApolloWhatsNewSleighOverlay *overlay = [[ApolloWhatsNewSleighOverlay alloc] initWithFrame:hostView.bounds];
     [hostView addSubview:overlay];
     if (![overlay apollo_startAfterDelay:delay]) {
         [overlay removeFromSuperview];
         ApolloLog(@"[WhatsNew] Santa's sleigh skipped (no room to fly)");
-        return;
+        return nil;
     }
     ApolloLog(@"[WhatsNew] Santa's sleigh: %lu reindeer across %.0fx%.0f in %.1fs, after %.1fs",
               (unsigned long)kApolloReindeerCount, CGRectGetWidth(hostView.bounds), CGRectGetHeight(hostView.bounds),
               kApolloSleighDuration, delay);
+    return overlay;
 }

@@ -101,6 +101,10 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     BOOL _showingNotes;
     UIView *_snowfallView;
     UIView *_lightsView;
+    // Santa's sleigh, while it's flying. It sits on top of everything, Release
+    // Notes included, so it fades with the rows when the notes open. Weak:
+    // the overlay removes itself when the flight ends.
+    __weak UIView *_sleighView;
 
     BOOL _hasAnimatedIn;
     BOOL _halloween;
@@ -335,7 +339,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     [self apollo_playBatsIfNeeded];
     if (_snowfallView) ApolloWhatsNewStartSnowfall(_snowfallView);
     // Santa's sleigh sets off once the rows have landed.
-    if (_christmas) ApolloWhatsNewPlaySleigh(self.view, 1.1);
+    if (_christmas) _sleighView = ApolloWhatsNewPlaySleigh(self.view, 1.1);
 }
 
 // 3.9.0 and 4.0.1 only (ApolloWhatsNewHalloween.m): a small flock of bats bursts
@@ -638,7 +642,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
 - (void)apollo_showNotes {
     if (_showingNotes) return;
     _showingNotes = YES;
-    ApolloLog(@"[WhatsNew] Release notes opened");
+    ApolloLog(@"[WhatsNew] Release notes opened%@", _sleighView ? @" (fading out Santa's sleigh)" : @"");
     _notesContainer.hidden = NO;
     _scrollView.userInteractionEnabled = NO;
     [self apollo_loadNotesIfNeeded];
@@ -647,6 +651,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
         self->_scrollView.alpha = 0.0;
         self->_bottomFadeView.alpha = 0.0;
         self->_lightsView.alpha = 0.0;
+        self->_sleighView.alpha = 0.0;
         self->_notesContainer.alpha = 1.0;
     } completion:nil];
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _notesTitle);
@@ -661,6 +666,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
         self->_scrollView.alpha = 1.0;
         self->_bottomFadeView.alpha = 1.0;
         self->_lightsView.alpha = 1.0;
+        self->_sleighView.alpha = 1.0;
         self->_notesContainer.alpha = 0.0;
     } completion:^(BOOL finished) {
         if (!self->_showingNotes) self->_notesContainer.hidden = YES;

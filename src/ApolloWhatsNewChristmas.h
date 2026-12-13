@@ -52,8 +52,10 @@ CGFloat ApolloWhatsNewChristmasLightsHeight(void);
 // `delay` seconds, loop around the upper part of the sheet trailing sparkles,
 // and leave past the right edge. Plays once; the overlay removes itself when
 // the flight ends, when hostView leaves its window, or when Reduce Motion is
-// switched on mid-flight. Does nothing with Reduce Motion on.
-void ApolloWhatsNewPlaySleigh(UIView *hostView, NSTimeInterval delay);
+// switched on mid-flight. Does nothing with Reduce Motion on. Returns the
+// overlay (nil when skipped) so the sheet can fade it out under Release Notes;
+// hold it weakly, since it removes itself.
+UIView *_Nullable ApolloWhatsNewPlaySleigh(UIView *hostView, NSTimeInterval delay);
 
 #ifdef __cplusplus
 }
