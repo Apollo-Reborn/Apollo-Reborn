@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   build-release:
-    name: Build six IPA variants
+    name: Build the two IPAs
     runs-on: macos-15
     permissions:
       contents: write
@@ -128,9 +128,9 @@ jobs:
       - name: Install xcodegen
         run: |
           # Required so build_release_variants.sh can build + inject the Reborn
-          # widget extension into the extension-bearing variants (standard/Glass/
-          # GlassIcons). Without xcodegen the script's guard silently skips
-          # widgets and the release would ship widget-less.
+          # widget extension into the Apollo Reborn IPA. Without
+          # xcodegen the script's guard silently skips widgets and the release
+          # would ship widget-less.
           brew install xcodegen
           xcodegen --version
 

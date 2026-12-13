@@ -159,12 +159,14 @@ body:
       label: IPA variant
       description: Which build are you running?
       options:
-        - Standard
-        - No Extensions
-        - Liquid Glass
-        - Liquid Glass + No Extensions
-        - Glass Icons
-        - Glass Icons + No Extensions
+        - Apollo Reborn
+        - Apollo Reborn No Extensions
+        - Liquid Glass (4.2.0 or earlier)
+        - Liquid Glass + No Extensions (4.2.0 or earlier)
+        - Standard (4.2.0 or earlier)
+        - No Extensions (4.2.0 or earlier)
+        - Glass Icons (4.2.0 or earlier)
+        - Glass Icons + No Extensions (4.2.0 or earlier)
         - N/A (used jailbreak with .deb tweak)
     validations:
       required: true

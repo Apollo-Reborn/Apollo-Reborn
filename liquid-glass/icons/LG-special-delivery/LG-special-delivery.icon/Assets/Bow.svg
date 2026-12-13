@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="red" x1="0.37" y1="0" x2="0.55" y2="0.9"><stop offset="0" stop-color="#ff6367"/><stop offset="0.5" stop-color="#ff1a33"/><stop offset="1" stop-color="#e60022"/></linearGradient>
+<linearGradient id="inside" x1="0.5" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#86001c"/><stop offset="1" stop-color="#d60729"/></linearGradient>
+<linearGradient id="knot" x1="0.2" y1="0" x2="0.45" y2="0.74"><stop offset="0" stop-color="#ff5057"/><stop offset="0.5" stop-color="#ff1d33"/><stop offset="1" stop-color="#e90023"/></linearGradient>
+</defs><g transform="translate(0 29)">
+<path d="M489 175C382 -21 266 51 248 151C224 272 352 288 479 242Z" fill="url(#red)"/>
+<path d="M468 214C383 153 264 133 264 201C264 253 366 270 468 236Z" fill="url(#inside)"/><g transform="translate(1024 0) scale(-1 1)"><path d="M489 175C382 -21 266 51 248 151C224 272 352 288 479 242Z" fill="url(#red)"/>
+<path d="M468 214C383 153 264 133 264 201C264 253 366 270 468 236Z" fill="url(#inside)"/></g>
+<rect x="449" y="144" width="126" height="144" rx="43" fill="url(#knot)"/>
+</g></svg>

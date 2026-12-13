@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="velvet" x1="0.65" y1="0.03" x2="0.39" y2="0.85"><stop offset="0" stop-color="#ff6669"/><stop offset=".24" stop-color="#ff2c49" stop-opacity="1"/><stop offset=".61" stop-color="#ed1738" stop-opacity="1"/><stop offset="1" stop-color="#b20822"/></linearGradient>
+<linearGradient id="trim" x1="0.37" y1="0.37" x2="0.59" y2="0.76"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#f8fafc" stop-opacity="1"/><stop offset=".68" stop-color="#dee5ec" stop-opacity="1"/><stop offset="1" stop-color="#c1cbd3"/></linearGradient>
+
+<radialGradient id="pompom" cx=".38" cy=".2" r=".85"><stop stop-color="white"/><stop offset=".45" stop-color="#fcfdff"/><stop offset="1" stop-color="#c4d0d8"/></radialGradient>
+<radialGradient id="crease" cx=".18" cy=".54" r=".43"><stop stop-color="#980424"/><stop offset="1" stop-color="#a70a2e" stop-opacity="0"/></radialGradient>
+</defs>
+<path fill="url(#velvet)" d="M63 141C74 71 119 19 184 28Q248 36 306 89L125 177Q111 150 98 137L86 152Z"/>
+<path fill="url(#crease)" d="M86 134Q100 105 128 92L155 148L124 171Q105 143 98 137L90 145Z"/>
+<circle cx="69" cy="165" r="35" fill="url(#pompom)"/>
+<path fill="url(#trim)" d="M115 179C158 140 241 99 307 82Q325 78 333 97L341 116Q342 122 336 124C284 144 175 197 132 229Q125 232 120 224L110 207Q102 191 115 179Z"/>
+</svg>

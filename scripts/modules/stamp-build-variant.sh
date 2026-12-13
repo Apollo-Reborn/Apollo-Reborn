@@ -19,9 +19,8 @@ stamp_build_variant_in_app() {
         return 1
     fi
 
-    # -replace creates the key if absent and overwrites it if present, so a
-    # variant derived from an already-stamped IPA (e.g. GLASS from STANDARD)
-    # re-stamps cleanly to its own value.
+    # -replace creates the key if absent and overwrites it if present, so
+    # re-stamping an IPA replaces its old value.
     plutil -replace ARBuildVariant -string "$variant" "$plist"
     # Plist edits invalidate the existing code signature.
     rm -rf "$app_bundle/_CodeSignature"

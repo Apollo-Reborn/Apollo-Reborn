@@ -24,6 +24,7 @@
 
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
+#import "ApolloHolidayTabIcons.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
@@ -126,9 +127,10 @@ static UIColor *ApolloTabBarCurrentIconTint(void) {
     return tint;
 }
 
-// The profile avatar icon keeps its own colors (ApolloUserAvatars.xm).
+// The profile avatar icon (ApolloUserAvatars.xm) and Holiday Tab Icons keep their own colors.
 static BOOL ApolloTabBarItemShowsAvatar(UITabBarItem *item) {
-    return [objc_getAssociatedObject(item, @selector(apollo_profileTabAvatarIconActive)) boolValue];
+    return [objc_getAssociatedObject(item, @selector(apollo_profileTabAvatarIconActive)) boolValue] ||
+           ApolloHolidayTabIconsShowOnItem(item);
 }
 
 // The image to install for an item: a template of Apollo's image while the

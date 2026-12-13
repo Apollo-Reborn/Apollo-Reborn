@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="leaf" x1="0.2" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#00d385"/><stop offset="0.5" stop-color="#009860"/><stop offset="1" stop-color="#006f55"/></linearGradient>
+<linearGradient id="berry" x1="0.2" y1="0" x2="0.66" y2="1"><stop offset="0" stop-color="#ff6770"/><stop offset="0.5" stop-color="#ff223e"/><stop offset="1" stop-color="#d70025"/></linearGradient>
+</defs>
+<path fill="url(#leaf)" d="M647 277Q603 242 570 270Q583 226 536 204Q589 214 611 175Q608 209 655 210Z"/>
+<path fill="url(#leaf)" d="M647 262Q667 215 646 151Q704 167 750 129Q729 186 777 201Q723 212 720 249Z"/>
+<circle cx="641" cy="272" r="31" fill="url(#berry)"/><circle cx="696" cy="266" r="35" fill="url(#berry)"/>
+</svg>

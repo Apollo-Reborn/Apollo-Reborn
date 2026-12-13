@@ -33,6 +33,12 @@ REBORN_SUFFIX_TO_PREFIX = {
     "GLASSICONS": "GLASS-ICONS",
     "GLASSICONS-NOEXTENSIONS": "NO-EXTENSIONS_GLASS-ICONS",
 }
+# Releases after distribution.twoBuildsAfter ship only the two Liquid Glass
+# builds, under the names the unpatched IPAs used to have.
+TWO_BUILD_SUFFIX_TO_PREFIX = {
+    None: "GLASS",
+    "NOEXTENSIONS": "NO-EXTENSIONS_GLASS",
+}
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -105,12 +111,30 @@ def parse_release_tag(tag: str) -> tuple[str, str] | None:
     return match.group("apollo"), match.group("tweak")
 
 
-def find_matching_asset(release: dict[str, Any], prefix: str | None) -> dict[str, Any] | None:
+def version_tuple(version: str) -> tuple[int, ...] | None:
+    # Leading numbers only, so 4.3.0-beta1 still counts as 4.3.0.
+    match = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", version)
+    return tuple(int(part or 0) for part in match.groups()) if match else None
+
+
+def reborn_asset_prefix(match: re.Match[str], config: dict[str, Any]) -> str | None:
+    boundary = version_tuple(config["distribution"].get("twoBuildsAfter") or "")
+    version = version_tuple(match.group("tweak"))
+    if boundary and version and version > boundary:
+        return TWO_BUILD_SUFFIX_TO_PREFIX.get(match.group("suffix"))
+    return REBORN_SUFFIX_TO_PREFIX[match.group("suffix")]
+
+
+def find_matching_asset(
+    release: dict[str, Any],
+    prefix: str | None,
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
     wanted = prefix or ""
     for asset in release.get("assets", []):
         name = asset.get("name", "")
         reborn_match = REBORN_ASSET_RE.match(name)
-        if reborn_match and REBORN_SUFFIX_TO_PREFIX[reborn_match.group("suffix")] == wanted:
+        if reborn_match and reborn_asset_prefix(reborn_match, config) == wanted:
             return asset
 
         legacy_match = LEGACY_ASSET_RE.match(name)
@@ -119,18 +143,55 @@ def find_matching_asset(release: dict[str, Any], prefix: str | None) -> dict[str
     return None
 
 
+def find_variant_by_prefix(config: dict[str, Any], prefix: str | None) -> dict[str, Any]:
+    for variant in config["variants"]:
+        if variant["prefix"] == prefix:
+            return variant
+    raise KeyError(f"no variant with prefix {prefix!r}")
+
+
+def resolve_variant_asset(
+    release: dict[str, Any],
+    variant: dict[str, Any],
+    releases: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return the IPA a variant's source serves for a release, and the variant
+    that built it.
+
+    A retired variant ("replacedBy" in config) keeps its own IPAs and, for every
+    release published after its last own IPA, serves its replacement's IPA
+    instead. Its subscribers and in-app updaters then move to the replacement
+    without changing sources.
+    """
+    asset = find_matching_asset(release, variant["prefix"], config)
+    if asset:
+        return asset, variant
+
+    replacement_prefix = variant.get("replacedBy")
+    if replacement_prefix is None:
+        return None, None
+    own_dates = [
+        item.get("published_at") or ""
+        for item in releases
+        if find_matching_asset(item, variant["prefix"], config)
+    ]
+    if own_dates and (release.get("published_at") or "") <= max(own_dates):
+        return None, None
+
+    replacement = find_variant_by_prefix(config, replacement_prefix)
+    asset = find_matching_asset(release, replacement_prefix, config)
+    return (asset, replacement) if asset else (None, None)
+
+
 def build_version_entry(
     release: dict[str, Any],
-    prefix: str | None,
+    asset: dict[str, Any],
     variant_name: str | None,
     build_version: str | None,
 ) -> dict[str, Any] | None:
     parsed = parse_release_tag(release.get("tag_name", ""))
     if not parsed:
-        return None
-
-    asset = find_matching_asset(release, prefix)
-    if not asset:
         return None
 
     apollo_version, tweak_version = parsed
@@ -154,30 +215,39 @@ def build_version_entry(
 def build_variant_manifest_entry(
     release: dict[str, Any],
     variant: dict[str, Any],
+    releases: list[dict[str, Any]],
     config: dict[str, Any],
 ) -> dict[str, Any] | None:
-    asset = find_matching_asset(release, variant["prefix"])
+    asset, built_by = resolve_variant_asset(release, variant, releases, config)
     if not asset:
         return None
 
     output_name = variant["output"]
     source_url = f"{config['distribution']['sourceBaseURL'].rstrip('/')}/{output_name}"
-    return {
+    entry = {
         "label": variant["app"]["subtitle"],
         "sourceURL": source_url,
         "directDownloadURL": asset.get("browser_download_url"),
         "assetName": asset.get("name"),
         "size": asset.get("size"),
     }
+    # Installed builds of a retired variant still look up its key, so it stays
+    # in the manifest; this tells the website to list only the replacement.
+    if built_by is not variant:
+        entry["replacedBy"] = build_variant_key(built_by["prefix"])
+    return entry
 
 
 def find_latest_release_with_variants(
     releases: list[dict[str, Any]],
-    variants: list[dict[str, Any]],
+    config: dict[str, Any],
 ) -> dict[str, Any] | None:
     sorted_releases = sorted(releases, key=lambda item: item.get("published_at") or "", reverse=True)
     for release in sorted_releases:
-        if all(find_matching_asset(release, variant["prefix"]) for variant in variants):
+        if all(
+            resolve_variant_asset(release, variant, releases, config)[0]
+            for variant in config["variants"]
+        ):
             return release
     return None
 
@@ -194,7 +264,7 @@ def write_release_manifest(
     releases: list[dict[str, Any]],
     config: dict[str, Any],
 ) -> None:
-    latest_release = find_latest_release_with_variants(releases, config["variants"])
+    latest_release = find_latest_release_with_variants(releases, config)
     if latest_release is None:
         manifest = {
             "updatedAt": None,
@@ -211,7 +281,7 @@ def write_release_manifest(
     variants: dict[str, Any] = {}
     for variant in config["variants"]:
         key = build_variant_key(variant["prefix"])
-        entry = build_variant_manifest_entry(latest_release, variant, config)
+        entry = build_variant_manifest_entry(latest_release, variant, releases, config)
         if entry:
             variants[key] = entry
 
@@ -371,8 +441,11 @@ def update_source_json(
     )
 
     for release in reversed(sorted_releases):
+        asset, built_by = resolve_variant_asset(release, variant, releases, config)
+        if not asset:
+            continue
         entry = build_version_entry(
-            release, variant["prefix"], variant.get("notesLabel"), build_version
+            release, asset, built_by.get("notesLabel"), build_version
         )
         if not entry:
             continue
@@ -381,7 +454,7 @@ def update_source_json(
         # so their historical buildVersion values remain installable.
         if not versions:
             versions.append(entry)
-        news.append(build_news_entry(release, config, variant.get("newsLabel")))
+        news.append(build_news_entry(release, config, built_by.get("newsLabel")))
 
     merged_versions = merge_version_entries(versions, existing_versions)
     app["versions"] = merged_versions
@@ -405,6 +478,15 @@ def validate_config(config: dict[str, Any]) -> None:
     missing = sorted(required_top_level - set(config))
     if missing:
         raise KeyError(f"missing config keys: {', '.join(missing)}")
+    boundary = config["distribution"].get("twoBuildsAfter")
+    if boundary and version_tuple(boundary) is None:
+        raise ValueError(f"twoBuildsAfter {boundary!r} is not a version")
+    for variant in config["variants"]:
+        if "replacedBy" not in variant:
+            continue
+        replacement = find_variant_by_prefix(config, variant["replacedBy"])
+        if "replacedBy" in replacement:
+            raise ValueError(f"{variant['output']} is replaced by a retired variant")
 
 
 def main() -> int:

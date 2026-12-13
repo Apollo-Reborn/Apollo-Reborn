@@ -1,5 +1,6 @@
 #import "ApolloGallerySource.h"
 #import "ApolloGalleryFeed.h"
+#import "ApolloGalleryFilters.h"
 #import "ApolloGalleryImageLoader.h"
 #import "ApolloGalleryGridGeometry.h"
 #import "ApolloAccountCredentials.h"
@@ -68,13 +69,15 @@ static NSDictionary *ApolloGallerySourceCompactPost(NSDictionary *json, BOOL inc
     if ([json[@"data"] isKindOfClass:NSDictionary.class] && json[@"kind"]) json = json[@"data"];
 
     NSMutableDictionary *post = [NSMutableDictionary dictionary];
-    // No self text, flair, awards, comments, account state, or unrelated
-    // listing metadata is retained. Nested media dictionaries come from
+    // No self text, awards, comments, account state, or unrelated listing
+    // metadata is retained. The flair is kept only for ApolloGalleryFilters,
+    // which tests it like the feed does. Nested media dictionaries come from
     // NSJSONSerialization's immutable result and can be shared with the model.
     for (NSString *key in @[@"title", @"author", @"subreddit", @"permalink", @"name",
                             @"over_18", @"spoiler", @"is_gallery", @"gallery_data", @"media_metadata",
                             @"url", @"url_overridden_by_dest", @"post_hint", @"thumbnail",
-                            @"preview", @"media", @"secure_media"]) {
+                            @"preview", @"media", @"secure_media",
+                            @"link_flair_text", @"link_flair_richtext"]) {
         id value = json[key];
         if (value && value != NSNull.null) post[key] = value;
     }
@@ -115,6 +118,12 @@ static NSDictionary *ApolloGallerySourcePostWithLiveFlags(NSDictionary *post, id
         }
     }
     return current;
+}
+
+NSDictionary *ApolloGallerySourcePostForLink(id link) {
+    if (!ApolloClassRDKLink || ![link isKindOfClass:ApolloClassRDKLink]) return nil;
+    NSDictionary *post = objc_getAssociatedObject(link, &kApolloGallerySourcePostKey);
+    return post ? ApolloGallerySourcePostWithLiveFlags(post, link, YES) : nil;
 }
 
 #pragma mark - Reading a complete native listing
@@ -330,6 +339,8 @@ void ApolloGalleryPrepareSource(UIViewController *sourceViewController) {
     ApolloGalleryFeed *preview = snapshot.savedFeed
         ? [[ApolloGalleryFeed alloc] initWithSavedCategory:snapshot.savedCategory]
         : [[ApolloGalleryFeed alloc] initWithHomeFeed];
+    // Warm the tiles the gallery will show, not the ones its filters drop.
+    preview.filters = [ApolloGalleryFilters filtersForSourceViewController:sourceViewController];
     BOOL seeded = snapshot.savedFeed
         ? [preview seedFromSavedListing:snapshot.listing category:snapshot.savedCategory]
         : [preview seedFromListing:snapshot.listing];

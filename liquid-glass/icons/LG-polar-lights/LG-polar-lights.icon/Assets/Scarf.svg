@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="tail" x1="0.37" y1="0.06" x2="0.68" y2="1"><stop offset="0" stop-color="#87000a"/><stop offset=".35" stop-color="#c10715" stop-opacity="1"/><stop offset=".72" stop-color="#ff1731" stop-opacity="1"/><stop offset="1" stop-color="#ff4046"/></linearGradient>
+<linearGradient id="stripe" x1="0.53" y1="0.08" x2="0.45" y2="0.95"><stop offset="0" stop-color="#fffdf4"/><stop offset="1" stop-color="#ffe3ae"/></linearGradient>
+<radialGradient id="band" cx=".5" cy=".4" r=".65"><stop stop-color="#ff6876"/><stop offset=".48" stop-color="#fc2831"/><stop offset=".88" stop-color="#da071b"/><stop offset="1" stop-color="#9f0017"/></radialGradient>
+</defs>
+<path fill="url(#tail)" d="M317 431L391 410L430 472Q438 484 422 490L372 508Q358 512 352 499Z"/>
+<path fill="url(#band)" d="M99 346Q101 355 107 358C190 407 324 409 405 358Q411 354 411 346Q419 349 417 366L416 403Q415 414 403 420C317 472 175 475 101 421Q91 414 91 402L91 366Q91 352 99 346Z"/>
+<path fill="url(#stripe)" d="M136 372Q146 376 157 379Q145 408 137 440Q125 435 116 430Q124 398 136 372ZM171 383Q182 386 193 388Q182 421 176 451Q164 448 152 445Q160 409 171 383Z"/>
+</svg>

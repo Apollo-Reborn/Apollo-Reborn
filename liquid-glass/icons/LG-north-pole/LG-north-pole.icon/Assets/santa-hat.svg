@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Helios Santa hat</title>
+  <desc id="desc">Editable vector recreation of the scarlet Santa hat, curved white cuff and right-hand pompom. Transparent 1024-square canvas matching the Santa Helios concept. The central robot antenna is excluded; the hat is continuous beneath it. Crown, cuff and pompom are separate named layers.</desc>
+  <defs>
+    <linearGradient id="hat-scarlet" x1="574" y1="91" x2="776" y2="449" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF3045"/>
+      <stop offset=".23" stop-color="#F30C29"/>
+      <stop offset=".53" stop-color="#D9001B"/>
+      <stop offset=".8" stop-color="#B10013"/>
+      <stop offset="1" stop-color="#660009"/>
+    </linearGradient>
+    <linearGradient id="hat-top-rim" x1="610" y1="88" x2="785" y2="286" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB3B7" stop-opacity=".8"/>
+      <stop offset=".27" stop-color="#FF6070" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#FF3B4C" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="hat-fold-shadow" cx="916" cy="300" r="170" gradientUnits="userSpaceOnUse" gradientTransform="translate(916 300) rotate(49) scale(1 .3) translate(-916 -300)">
+      <stop stop-color="#430005" stop-opacity=".87"/>
+      <stop offset=".5" stop-color="#620008" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#8E000E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cuff-white" x1="624" y1="306" x2="624" y2="574" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".31" stop-color="#FCFCFD"/>
+      <stop offset=".62" stop-color="#E8E8EA"/>
+      <stop offset=".83" stop-color="#C6C6C9"/>
+      <stop offset="1" stop-color="#F0F0F2"/>
+    </linearGradient>
+    <radialGradient id="cuff-soft-light" cx="375" cy="375" r="330" gradientUnits="userSpaceOnUse" gradientTransform="translate(375 375) rotate(-25) scale(1 .62) translate(-375 -375)">
+      <stop stop-color="#FFFFFF" stop-opacity=".88"/>
+      <stop offset=".55" stop-color="#FFFFFF" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cuff-lower-edge" x1="624" y1="420" x2="624" y2="588" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9C9A9C" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#D4D1D3" stop-opacity=".05"/>
+    </linearGradient>
+    <radialGradient id="pompom-white" cx="1075" cy="417" r="133" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".45" stop-color="#FBFBFC"/>
+      <stop offset=".8" stop-color="#E7E7E9"/>
+      <stop offset="1" stop-color="#D0D0D3"/>
+    </radialGradient>
+    <radialGradient id="pompom-lower-bounce" cx="1112" cy="540" r="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <path id="crown-outline" d="M280 355 C377 235 497 129 650 94 C766 67 888 80 957 157 C1008 214 1044 310 1083 390 L1108 440 C1073 461 1038 478 1004 483 C996 421 958 377 899 350 C803 305 705 294 620 294 C487 285 373 309 280 355Z"/>
+    <path id="cuff-outline" d="M280 355 C371 313 482 291 618 293 C760 287 881 309 967 361 C1004 381 1015 406 1023 450 C1037 473 1033 538 1017 568 C1012 581 1007 588 1001 582 C916 487 788 425 622 425 C469 423 328 485 243 582 C217 577 201 557 198 532 C187 460 210 396 280 355Z"/>
+  </defs>
+  <g transform="scale(0.8165869218500797)">
+    <g id="red-crown" inkscape:groupmode="layer" inkscape:label="Red crown">
+      <use href="#crown-outline" fill="url(#hat-scarlet)"/>
+      <use href="#crown-outline" fill="url(#hat-fold-shadow)"/>
+      <path d="M283 353 C378 236 498 129 650 95 C766 68 888 81 957 158 C1008 215 1044 310 1083 390" stroke="url(#hat-top-rim)" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="white-cuff" inkscape:groupmode="layer" inkscape:label="White cuff">
+      <use href="#cuff-outline" fill="url(#cuff-white)"/>
+      <use href="#cuff-outline" fill="url(#cuff-soft-light)"/>
+      <path d="M243 582 C328 485 469 423 622 425 C788 425 916 487 1001 582" stroke="url(#cuff-lower-edge)" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <g id="white-pompom" inkscape:groupmode="layer" inkscape:label="White pompom">
+      <ellipse cx="1105" cy="471" rx="88" ry="88" fill="url(#pompom-white)"/>
+      <ellipse cx="1105" cy="471" rx="88" ry="88" fill="url(#pompom-lower-bounce)"/>
+    </g>
+  </g>
+</svg>

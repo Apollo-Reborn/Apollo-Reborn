@@ -1,0 +1,247 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.05882,0.04706,0.23137,1.00000",
+          "extended-srgb:0.25490,0.12941,0.63529,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": "system-dark"
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "Scarf.svg",
+          "name": "Scarf"
+        }
+      ],
+      "name": "Scarf",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.55
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "blend-mode": "plus-lighter",
+          "fill": {
+            "solid": "extended-gray:1.00000,1.00000"
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "apollo_antennaball.svg",
+          "name": "Ball",
+          "opacity": 1,
+          "position": {
+            "scale": 1.32,
+            "translation-in-points": [
+              0,
+              -384
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 2.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    },
+    {
+      "blur-material-specializations": [
+        {
+          "value": 0.24
+        },
+        {
+          "appearance": "tinted",
+          "value": 0.24
+        }
+      ],
+      "hidden": false,
+      "layers": [
+        {
+          "fill": {
+            "linear-gradient": [
+              "display-p3:0.72168,0.96484,0.90186,1.00000",
+              "display-p3:0.44702,0.88232,0.79590,1.00000"
+            ]
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Eyes 3.svg",
+          "name": "Eyes",
+          "position": {
+            "scale": 1.7,
+            "translation-in-points": [
+              0,
+              100
+            ]
+          }
+        },
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.05193,0.04232,0.24709,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-gray:0.25000,1.00000",
+                  "display-p3:0.10335,0.10335,0.10335,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": true,
+          "hidden": false,
+          "image-name": "stem.svg",
+          "name": "Stem",
+          "position": {
+            "scale": 3.1,
+            "translation-in-points": [
+              0.020926385442521678,
+              -272
+            ]
+          }
+        },
+        {
+          "fill": {
+            "linear-gradient": [
+              "extended-srgb:0.05490,0.15686,0.32157,1.00000",
+              "extended-srgb:0.02353,0.06667,0.20000,1.00000"
+            ]
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Apollo Helmet Space.svg",
+          "name": "Apollo Helmet Space",
+          "position": {
+            "scale": 1.38,
+            "translation-in-points": [
+              0,
+              120
+            ]
+          }
+        }
+      ],
+      "lighting-specializations": [
+        {
+          "value": "individual"
+        },
+        {
+          "appearance": "tinted",
+          "value": "individual"
+        }
+      ],
+      "shadow-specializations": [
+        {
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.6
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "kind": "layer-color",
+            "opacity": 1
+          }
+        }
+      ],
+      "specular-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "tinted",
+          "value": false
+        }
+      ],
+      "translucency-specializations": [
+        {
+          "value": {
+            "enabled": true,
+            "value": 0.2
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "enabled": false,
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "extended-gray:1.00000,1.00000"
+          },
+          "glass": true,
+          "hidden": false,
+          "image-name": "Helmet 2.svg",
+          "name": "Helmet",
+          "position": {
+            "scale": 1.71,
+            "translation-in-points": [
+              1,
+              84
+            ]
+          }
+        },
+        {
+          "glass": false,
+          "image-name": "Snow.svg",
+          "name": "Snow"
+        },
+        {
+          "hidden": false,
+          "image-name": "planet.svg",
+          "name": "planet",
+          "glass": false
+        },
+        {
+          "glass": false,
+          "image-name": "Aurora.svg",
+          "name": "Aurora"
+        }
+      ],
+      "name": "Group",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 1.6
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

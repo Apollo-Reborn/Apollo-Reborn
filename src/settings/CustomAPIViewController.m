@@ -39,6 +39,8 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
+#import "ApolloHolidaySnow.h"
+#import "ApolloHolidayTabIcons.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -58,7 +60,6 @@
 #import "ApolloSubredditInfoCache.h"
 #import "ApolloBannedProfile.h"
 #import "ApolloProfileSocialLinks.h"
-#import "ApolloWhatsNew.h"           // ApolloWhatsNewPresentForDebug() — TEMPORARY debug row
 #import "UserDefaultConstants.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
@@ -1421,18 +1422,7 @@ typedef NS_ENUM(NSInteger, Tag) {
     backend.iconSystemName    = @"bell.badge.fill";              backend.iconTileColor    = [UIColor systemRedColor];
     flex.iconSystemName       = @"ant.fill";                     flex.iconTileColor       = [UIColor systemGrayColor];
     exportLogs.iconSystemName = @"square.and.arrow.up.on.square.fill"; exportLogs.iconTileColor = [UIColor systemGrayColor];
-    // TEMPORARY dev-only: presents the What's New sheet on demand, bypassing
-    // gating (never touches UDKeyLastSeenWhatsNewVersion, so it's safe to tap
-    // repeatedly). Remove this row and ApolloWhatsNewPresentForDebug() once the
-    // gated flow has shipped and this is no longer needed for testing.
-    ApolloSettingsRow *whatsNewDebug =
-        [ApolloSettingsRow buttonRowWithID:@"adv.whatsNewDebug"
-                                     title:@"🔧 What's New Debug"
-                                    action:^{ ApolloWhatsNewPresentForDebug(); }];
-    whatsNewDebug.visible = ^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyEnableFLEX]; };
-
     loginPersistenceDebug.iconSystemName = @"wrench.and.screwdriver.fill"; loginPersistenceDebug.iconTileColor = [UIColor systemGrayColor];
-    whatsNewDebug.iconSystemName = @"sparkles"; whatsNewDebug.iconTileColor = [UIColor systemGrayColor];
 
     ApolloSettingsRow *iPadWelcomeDebug =
         [ApolloSettingsRow buttonRowWithID:@"adv.iPadWelcomeDebug"
@@ -1447,7 +1437,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     return [ApolloSettingsSection sectionWithTitle:@"Advanced"
                                             footer:@"Notification backend, developer tools and diagnostics."
-                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, whatsNewDebug, iPadWelcomeDebug ]];
+                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, iPadWelcomeDebug ]];
 }
 
 - (ApolloSettingsSection *)buildDataSection {
@@ -2415,6 +2405,29 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
 }
 
+// Interface → Special: seasonal extras, off by default.
+- (ApolloSettingsSection *)buildInterfaceSpecialSection {
+    ApolloSettingsRow *snowfall =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
+                                     title:@"Snowfall"
+                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    ApolloSettingsRow *cap =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
+                                     title:@"Snow on Tab Bar"
+                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
+    ApolloSettingsRow *tabIcons =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidayTabIcons"
+                                     title:@"Holiday Tab Icons"
+                                      isOn:^BOOL { return sHolidayTabIconsEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidayTabIconsSetEnabled(sender.isOn); }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Special"
+        footer:nil
+        rows:@[ snowfall, cap, tabIcons ]];
+}
+
 // Interface → Menus: the ••• menus' item order and visibility live on their own
 // screen (ApolloActionMenuSettingsViewController).
 - (ApolloSettingsSection *)buildInterfaceMenusSection {
@@ -3138,6 +3151,59 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     });
 }
 
+// Features → iPhone Duo → Posts: how Posts lays out on the flat display
+// in landscape, and how Post & Comments opens a link post.
+- (ApolloSettingsSection *)buildDuoLandscapeSection {
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSString *> *layouts = @[ @"Feed & Comments", @"Post & Comments" ];
+    ApolloSettingsRow *landscapeLayout =
+        [ApolloSettingsRow valueRowWithID:@"duo.landscapeLayout"
+                                   title:@"Landscape Layout"
+                                  detail:^NSString * { return layouts[sDuoLandscapeLayout == 1 ? 1 : 0]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.landscapeLayout"],
+                @"Landscape Layout", layouts, sDuoLandscapeLayout == 1 ? 1 : 0, ^(NSInteger picked) {
+                    NSInteger layout = picked == 1 ? 1 : 0;
+                    if (sDuoLandscapeLayout == layout) return;
+                    sDuoLandscapeLayout = layout;
+                    [NSUserDefaults.standardUserDefaults setInteger:layout forKey:UDKeyDuoLandscapeLayout];
+                    [weakSelf reloadRowWithID:@"duo.landscapeLayout"];
+                    [weakSelf visibilityDidChange];
+                    ApolloDuoSplitScheduleUpdate();
+                });
+        }];
+    NSArray<NSString *> *linkLoading = @[ @"Load Automatically", @"Tap to Load" ];
+    ApolloSettingsRow *linkPosts =
+        [ApolloSettingsRow valueRowWithID:@"duo.postLinks"
+                                   title:@"Link Posts"
+                                  detail:^NSString * { return linkLoading[sDuoPostLinksLoadAutomatically ? 0 : 1]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.postLinks"],
+                @"Link Posts", linkLoading, sDuoPostLinksLoadAutomatically ? 0 : 1, ^(NSInteger picked) {
+                    BOOL automatic = picked == 0;
+                    if (sDuoPostLinksLoadAutomatically == automatic) return;
+                    sDuoPostLinksLoadAutomatically = automatic;
+                    [NSUserDefaults.standardUserDefaults setBool:automatic forKey:UDKeyDuoPostLinksLoadAutomatically];
+                    [weakSelf reloadRowWithID:@"duo.postLinks"];
+                });
+        }];
+    linkPosts.visible = ^BOOL { return sDuoLandscapeLayout == 1; };
+    // Apollo's own General > Safari switch, shown here too: the link column
+    // follows it.
+    ApolloSettingsRow *readerMode =
+        [ApolloSettingsRow switchRowWithID:@"duo.alwaysUseReaderMode"
+                                     title:@"Always Use Reader Mode"
+                                      isOn:^BOOL { return [NSUserDefaults.standardUserDefaults boolForKey:UDKeyAlwaysUseReaderMode]; }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyAlwaysUseReaderMode];
+        }];
+    readerMode.visible = linkPosts.visible;
+
+    return [ApolloSettingsSection sectionWithTitle:@"Posts"
+                                            footer:@"With Split View on in landscape, Feed & Comments opens posts beside the feed, and Post & Comments shows the post itself beside its comments."
+                                              rows:@[ landscapeLayout, linkPosts, readerMode ]];
+}
+
 // Features → iPhone Duo: Duo settings that have no control of their own on
 // screen. Split View, the feed layout and the divider stay on the feed.
 // This section is the landscape feed sidebar; the next is the subreddit panel.
@@ -3406,6 +3472,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         case ApolloSubredditFeedIconStyleSoftTile: return @"Soft Tile";
         case ApolloSubredditFeedIconStyleSolidTile: return @"Solid Tile";
         case ApolloSubredditFeedIconStyleMonochrome: return @"Monochrome";
+        case ApolloSubredditFeedIconStyleHoliday: return @"Holiday";
         default: return @"Classic";
     }
 }
@@ -3421,7 +3488,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 - (void)setSubredditFeedIconStyle:(NSInteger)iconStyle {
     if (iconStyle < ApolloSubredditFeedIconStyleClassic ||
-        iconStyle > ApolloSubredditFeedIconStyleMonochrome) {
+        iconStyle > ApolloSubredditFeedIconStyleHoliday) {
         iconStyle = ApolloSubredditFeedIconStyleClassic;
     }
     sSubredditFeedIconStyle = iconStyle;
@@ -3447,7 +3514,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 - (void)presentSubredditFeedIconStylePickerFromSourceView:(UIView *)sourceView {
     __weak typeof(self) weakSelf = self;
     ApolloSettingsPresentPicker(self, sourceView, @"Icon Style",
-                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome"],
+                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome", @"Holiday"],
                                 sSubredditFeedIconStyle,
                                 ^(NSInteger pickedIndex) {
         [weakSelf setSubredditFeedIconStyle:pickedIndex];
@@ -5070,7 +5137,7 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
 
 - (void)flexSwitchToggled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyEnableFLEX];
-    // The Login Persistence Debug and What's New Debug rows only exist while
+    // The Login Persistence Debug and iPad Layout Welcome rows only exist while
     // developer mode is on.
     [self visibilityDidChange];
 }
@@ -6263,14 +6330,15 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceSpecialSection] ];
 }
 @end
 
 @implementation ApolloDuoSettingsViewController
 - (NSString *)apollo_screenTitle { return @"iPhone Duo"; }
 - (NSArray<ApolloSettingsSection *> *)buildForm {
-    return @[ [self buildDuoSidebarSection], [self buildDuoSubredditPanelSection] ];
+    return @[ [self buildDuoLandscapeSection], [self buildDuoSidebarSection], [self buildDuoSubredditPanelSection] ];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];

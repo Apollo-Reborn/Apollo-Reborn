@@ -1,6 +1,7 @@
 // ApolloGalleryFeed.m — see ApolloGalleryFeed.h for the feature overview.
 
 #import "ApolloGalleryFeed.h"
+#import "ApolloGalleryFilters.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloTagFilters.h"
 #import "ApolloCommon.h"
@@ -269,6 +270,8 @@ static BOOL ApolloGalleryURLLooksLikeImage(NSURL *url) {
 @property (nonatomic, getter=isExhausted) BOOL exhausted;
 @property (nonatomic, copy, nullable) NSString *lastErrorMessage;
 @property (nonatomic) NSInteger consecutiveEmptyPages;
+// Posts `filters` kept out of the grid so far, for diagnostics only.
+@property (nonatomic) NSUInteger filteredPostCount;
 // Bumped by -reset and by a sort change; an in-flight load whose generation no
 // longer matches drops its results instead of appending them to a feed the
 // user has already re-pointed somewhere else.
@@ -527,6 +530,7 @@ static NSString *ApolloGalleryBearerForClient(id client) {
     self.loading = NO;
     self.lastErrorMessage = nil;
     self.consecutiveEmptyPages = 0;
+    self.filteredPostCount = 0;
     if (self.savedFeed) [self reloadSavedCategory];
 }
 
@@ -901,11 +905,12 @@ static NSString *ApolloGalleryBearerForClient(id client) {
             if (strongSelf.exhausted || batchSatisfied || outOfPageBudget) {
                 strongSelf.loading = NO;
                 NSRange added = NSMakeRange(startIndex, gainedThisBatch);
-                ApolloLog(@"[Gallery] %@ %@ batch: +%lu shown (%lu shown / %lu fetched; photo %lu gif %lu video %lu)",
+                ApolloLog(@"[Gallery] %@ %@ batch: +%lu shown (%lu shown / %lu fetched; %lu posts filtered; photo %lu gif %lu video %lu)",
                           strongSelf.sourceDescription, [strongSelf sortDisplayName],
                           (unsigned long)gainedThisBatch,
                           (unsigned long)strongSelf.filteredItems.count,
                           (unsigned long)strongSelf.mutableItems.count,
+                          (unsigned long)strongSelf.filteredPostCount,
                           (unsigned long)[strongSelf countOfKind:ApolloGalleryMediaKindPhoto],
                           (unsigned long)[strongSelf countOfKind:ApolloGalleryMediaKindGIF],
                           (unsigned long)[strongSelf countOfKind:ApolloGalleryMediaKindVideo]);
@@ -950,7 +955,12 @@ static NSString *ApolloGalleryBearerForClient(id client) {
     if (self.filteredItems.count == 0 && !self.savedFeed) {
         [self.mutableItems removeAllObjects];
         [self.seenImageKeys removeAllObjects];
+        self.filteredPostCount = 0;
         return NO;
+    }
+    if (self.filteredPostCount > 0) {
+        ApolloLog(@"[Gallery] %@ seed: %lu posts filtered", self.sourceDescription,
+                  (unsigned long)self.filteredPostCount);
     }
     self.afterCursor = ApolloGalleryString(listing[@"after"]);
     self.exhausted = self.afterCursor.length == 0;
@@ -976,6 +986,12 @@ static NSString *ApolloGalleryBearerForClient(id client) {
             NSString *fullname = [ApolloGalleryString(post[@"name"]) lowercaseString];
             if (!fullname || ![self.savedCategoryPostIDs containsObject:fullname]) continue;
             [self.inspectedSavedCategoryPostIDs addObject:fullname];
+        }
+        // After the category bookkeeping: a member the filters hide still
+        // counts as inspected, or its category could never finish.
+        if ([self.filters hidesPost:post]) {
+            self.filteredPostCount++;
+            continue;
         }
         for (ApolloGalleryItem *item in [self itemsFromPost:post]) {
             // Key on the stream for playables: two posts of the same video can

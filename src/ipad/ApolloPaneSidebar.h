@@ -7,6 +7,7 @@ void ApolloPaneSidebarTabImageDidChange(UITabBarItem *item);
 // The Apollo tab item that iPad Layout's UITab, or the tab bar item UIKit links
 // to it, stands for. Nil when presentation is neither.
 UITabBarItem *ApolloPaneSidebarSourceItem(id presentation);
+void ApolloPaneSidebarSetTabImage(UITabBarItem *item, UIImage *image);
 NSArray<UIViewController *> *ApolloPaneSidebarRootControllers(UITabBarController *tabs);
 NSUInteger ApolloPaneSidebarSelectedIndex(UITabBarController *tabs);
 BOOL ApolloPaneSidebarSelectIndex(UITabBarController *tabs, NSUInteger index);

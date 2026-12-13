@@ -526,6 +526,59 @@ static void TestLaterOffline(void) {
     CHECK([sDefaults objectForKey:UDKeyUpdateLastFailure] != nil, @"showing a known update does not bypass failure backoff");
 }
 
+static void CompleteNotes(id source) {
+    CHECK(sInFlight.count == 1, @"one notes request expected, got %lu", (unsigned long)sInFlight.count);
+    FixtureDataTask *task = sInFlight.firstObject;
+    if (!task) return;
+    [sInFlight removeObjectAtIndex:0];
+    CHECK([task.request.URL.absoluteString isEqual:@"https://example.com/apps.json"], @"notes come from the variant's source, got %@", task.request.URL);
+    NSData *data = [NSJSONSerialization dataWithJSONObject:source options:0 error:NULL];
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:task.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{}];
+    task.completion(data, response, nil);
+}
+
+static NSDictionary *NotesSource(NSString *version) {
+    NSArray *versions = version ? @[@{@"version": version, @"localizedDescription": @"Fixes\n- A fix"}] : @[];
+    return @{@"apps": @[@{@"bundleIdentifier": @"com.christianselig.Apollo", @"versions": versions}]};
+}
+
+// A 200 whose body isn't a source is a failed fetch, so What's New and the update sheet retry it.
+static void TestNotesSource(void) {
+    __block NSUInteger calls = 0;
+    __block BOOL failed = NO;
+    __block ApolloUpdateReleaseNotes *installed = nil;
+    void (^fetchInstalled)(void) = ^{
+        ApolloUpdateFetchInstalledReleaseNotes(^(ApolloUpdateReleaseNotes *notes, BOOL didFail, NSURL *releaseURL) {
+            (void)releaseURL;
+            calls++;
+            installed = notes;
+            failed = didFail;
+        });
+        Complete(@"3.9.0");
+    };
+    fetchInstalled();
+    CompleteNotes(@{});
+    CHECK(calls == 1 && failed && !installed, @"What's New: a 200 that isn't a source fails, so it retries");
+    fetchInstalled();
+    CompleteNotes(NotesSource(nil));
+    CHECK(calls == 2 && !failed && !installed, @"What's New: a source without this version isn't a failure");
+    fetchInstalled();
+    CompleteNotes(NotesSource(@"3.9.0"));
+    CHECK(calls == 3 && !failed && [installed.version isEqual:@"3.9.0"], @"What's New: this version's notes");
+
+    ApolloUpdateCheckNow(nil);
+    Complete(@"3.9.1");
+    ApolloUpdateInfo *info = sSheets.lastObject.info;
+    CHECK(info != nil, @"update sheet shown");
+    __block NSArray<ApolloUpdateReleaseNotes *> *updateNotes = @[];
+    ApolloUpdateFetchReleaseNotes(info, ^(NSArray<ApolloUpdateReleaseNotes *> *notes) { updateNotes = notes; });
+    CompleteNotes(@{});
+    CHECK(updateNotes == nil, @"update sheet: a 200 that isn't a source fails, so it retries");
+    ApolloUpdateFetchReleaseNotes(info, ^(NSArray<ApolloUpdateReleaseNotes *> *notes) { updateNotes = notes; });
+    CompleteNotes(NotesSource(@"3.9.1"));
+    CHECK(updateNotes.count == 1 && [updateNotes.firstObject.version isEqual:@"3.9.1"], @"update sheet: the new release's notes");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -555,6 +608,7 @@ int main(int argc, const char *argv[]) {
             @"opt-out": ^{ TestOptOut(); }, @"skip": ^{ TestSkip(); }, @"cached-relaunch": ^{ TestCachedRelaunch(); },
             @"later": ^{ TestLater(); }, @"later-relaunch": ^{ TestLaterRelaunch(); }, @"later-newer": ^{ TestLaterNewer(); },
             @"pending-cancel": ^{ TestPendingPromptCancellation(); }, @"later-offline": ^{ TestLaterOffline(); },
+            @"notes-source": ^{ TestNotesSource(); },
         };
         dispatch_block_t test = scenarios[@(argv[1])];
         if (!test) return 2;

@@ -38,9 +38,9 @@ def fallback_notes(apollo_version: str, tweak_version: str) -> str:
             f"Apollo version: `v{apollo_version}`",
             f"Apollo-Reborn version: `v{tweak_version}`",
             "",
-            "This release includes the standard, No Extensions, GLASS, No Extensions + GLASS, GLASS Icons, and No Extensions + GLASS Icons IPA variants.",
+            "This release includes the Apollo Reborn and Apollo Reborn No Extensions IPAs. Liquid Glass only turns on with iOS 26 or later, and on iOS 26 and 27 it can be switched off in Settings → Apollo Reborn → Interface → Appearance.",
             "",
-            "The extension-bearing variants include Apollo-Reborn widgets; No Extensions variants intentionally omit widgets to reduce App ID usage.",
+            "Apollo Reborn includes Apollo-Reborn widgets; Apollo Reborn No Extensions intentionally omits widgets to reduce App ID usage.",
         ]
     )
 

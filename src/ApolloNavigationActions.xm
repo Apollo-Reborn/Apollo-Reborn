@@ -58,6 +58,9 @@ static char kActionsAccentSubmitKey;
 static char kActionsModeratorListLayoutKey;
 static char kActionsDuoOriginalItemsKey;
 static char kActionsDuoNativeItemsKey;
+// Per navigation bar: page class (or any page) and bar width -> the trailing
+// edge its actions settle at.
+static char kActionsSettledEdgeKey;
 static char kActionsDuoSourceButtonKey;
 static char kActionsDuoMirroredItemsKey;
 static char kActionsDuoMirroredImageKey;
@@ -2383,17 +2386,48 @@ void ApolloNavigationActionsCollapse(UINavigationItem *item) {
     [ApolloActionsOwner(item, NO) setExpanded:NO animated:NO];
 }
 
+// Mid-push UIKit morphs the incoming page's actions out of the outgoing
+// page's, so their frames slide toward the bar's trailing edge for the whole
+// push. The title needs where they will settle: remember the edge each page
+// kind settles at in this bar, and shift in-flight frames onto it.
+static CGFloat ApolloActionsSettledShift(UINavigationBar *bar, ApolloNavigationActionsOwner *owner, CGFloat maxX) {
+    if (maxX <= 0) return 0;
+    NSString *width = [NSString stringWithFormat:@"%.0f", CGRectGetWidth(bar.bounds)];
+    NSString *pageKey = [NSString stringWithFormat:@"%@|%@", NSStringFromClass(owner.controller.class), width];
+    NSString *anyKey = [@"*|" stringByAppendingString:width];
+    NSMutableDictionary<NSString *, NSNumber *> *edges = objc_getAssociatedObject(bar, &kActionsSettledEdgeKey);
+    if (!ApolloActionsNavigation(bar).transitionCoordinator) {
+        if (!edges) {
+            edges = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(bar, &kActionsSettledEdgeKey, edges, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        edges[pageKey] = edges[anyKey] = @(maxX);
+        return 0;
+    }
+    // A page kind seen for the first time takes the edge any page settled at.
+    NSNumber *edge = edges[pageKey] ?: edges[anyKey];
+    return edge ? edge.doubleValue - maxX : 0;
+}
+
+// The strip's frame in the bar, at its settled edge during a transition.
+static CGRect ApolloActionsStripFrame(UINavigationBar *bar, ApolloNavigationActionsOwner *owner,
+                                      ApolloNavigationActionsStrip *strip) {
+    CGRect rect = [strip convertRect:strip.bounds toView:bar];
+    return CGRectOffset(rect, ApolloActionsSettledShift(bar, owner, CGRectGetMaxX(rect)), 0);
+}
+
 CGRect ApolloNavigationActionsCollapsedFrame(UINavigationBar *bar) {
     ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
     for (ApolloNavigationActionsStrip *strip in owner.strips) {
         if (![strip isDescendantOfView:bar]) continue;
-        CGRect rect = [strip convertRect:strip.bounds toView:bar];
+        CGRect rect = ApolloActionsStripFrame(bar, owner, strip);
         return CGRectMake(CGRectGetMaxX(rect) - 44, CGRectGetMidY(rect) - 22, 44, 44);
     }
     if (owner.moreItem) {
         UIView *view = ApolloNavigationActionsItemViewCandidates(owner.moreItem).lastObject;
         if ([view isDescendantOfView:bar]) {
             CGRect rect = [view convertRect:view.bounds toView:bar];
+            rect = CGRectOffset(rect, ApolloActionsSettledShift(bar, owner, CGRectGetMaxX(rect)), 0);
             return CGRectMake(CGRectGetMidX(rect) - 22, CGRectGetMidY(rect) - 22, 44, 44);
         }
     }
@@ -2406,7 +2440,7 @@ CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *bar) {
     CGRect result = CGRectNull;
     for (ApolloNavigationActionsStrip *strip in owner.strips) {
         if (![strip isDescendantOfView:bar]) continue;
-        CGRect rect = [strip convertRect:strip.bounds toView:bar];
+        CGRect rect = ApolloActionsStripFrame(bar, owner, strip);
         // Model endpoint, not the spring's per-frame glass width. More is
         // trailing-anchored in either state, including interrupted collapse.
         rect = CGRectMake(CGRectGetMaxX(rect) - strip.expandedWidth,
@@ -2414,16 +2448,27 @@ CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *bar) {
         result = CGRectIsNull(result) ? rect : CGRectUnion(result, rect);
     }
     if (owner.moreItem) {
+        CGRect items = CGRectNull;
         for (UIBarButtonItem *item in owner.item.rightBarButtonItems) {
             if (ApolloActionsBarItemHidden(item)) continue;
             UIView *view = ApolloNavigationActionsItemViewCandidates(item).lastObject;
             if (![view isDescendantOfView:bar]) continue;
             CGRect rect = [view convertRect:view.bounds toView:bar];
             if (CGRectIsEmpty(rect)) continue;
-            result = CGRectIsNull(result) ? rect : CGRectUnion(result, rect);
+            items = CGRectIsNull(items) ? rect : CGRectUnion(items, rect);
+        }
+        if (!CGRectIsNull(items)) {
+            items = CGRectOffset(items, ApolloActionsSettledShift(bar, owner, CGRectGetMaxX(items)), 0);
+            result = CGRectIsNull(result) ? items : CGRectUnion(result, items);
         }
     }
     return result;
+}
+
+CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *bar) {
+    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
+    if (!owner || [owner collapseEnabled]) return CGRectNull;
+    return ApolloNavigationActionsExpandedFrame(bar);
 }
 
 NSArray<UIView *> *ApolloNavigationActionsManagedRoots(UINavigationBar *bar) {

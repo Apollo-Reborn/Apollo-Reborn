@@ -29,6 +29,8 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
+@class ApolloGalleryFilters;
+
 NS_ASSUME_NONNULL_BEGIN
 
 // What a tile actually is. A bitmask so the filter can allow any combination.
@@ -175,6 +177,10 @@ static inline BOOL ApolloGallerySortUsesWindow(ApolloGallerySort sort) {
 
 // Populated for a single-subreddit feed and empty for every other feed kind.
 @property (nonatomic, readonly, copy) NSString *subreddit;
+// The source screen's Filters & Blocks (ApolloGalleryFilters.h). A post they
+// hide never becomes a tile, in seeded and fetched pages alike. Set it before
+// the first seed or load; posts already taken in are not checked again.
+@property (nonatomic, strong, nullable) ApolloGalleryFilters *filters;
 // The items the UI should show: everything fetched so far, minus the kinds the
 // filter excludes. Filtering happens here rather than at parse time so toggling
 // a kind is instant and never costs a refetch.

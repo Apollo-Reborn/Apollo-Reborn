@@ -2,12 +2,12 @@
 set -euo pipefail
 
 OUT_DIR=""
-VALIDATE_GLASS_ICONS=1
 
 usage() {
-    echo "Usage: $0 [--no-glass-icons] <dist/out>"
+    echo "Usage: $0 <dist/out>"
     echo ""
-    echo "  --no-glass-icons   do not expect the two GLASSICONS variants (PR test builds)"
+    echo "Checks that <dist/out> holds exactly the two shipped IPAs:"
+    echo "  <name>.ipa (Apollo Reborn) and <name>-NOEXTENSIONS.ipa (No Extensions)"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -15,10 +15,6 @@ while [[ $# -gt 0 ]]; do
         -h|--help)
             usage
             exit 0
-            ;;
-        --no-glass-icons)
-            VALIDATE_GLASS_ICONS=0
-            shift
             ;;
         -*)
             echo "Error: unknown option: $1" >&2
@@ -43,31 +39,29 @@ if [[ ! -d "$OUT_DIR" ]]; then
     exit 1
 fi
 
-for tool in unzip grep plutil; do
+for tool in unzip grep plutil otool; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Error: required tool '$tool' is not installed." >&2
         exit 1
     fi
 done
 
-find_variant() {
-    local matches
+# Releases upload every IPA in the directory, so anything besides the two
+# shipped IPAs is an error.
+find_main_ipa() {
+    local all main
 
-    matches="$(find "$OUT_DIR" -maxdepth 1 -name '*.ipa' -type f \
-        ! -name '*-NOEXTENSIONS.ipa' \
-        ! -name '*-GLASS.ipa' \
-        ! -name '*-GLASS-NOEXTENSIONS.ipa' \
-        ! -name '*-GLASSICONS.ipa' \
-        ! -name '*-GLASSICONS-NOEXTENSIONS.ipa' \
-        | sort)"
+    all="$(find "$OUT_DIR" -maxdepth 1 -name '*.ipa' -type f | sort)"
+    main="$(printf '%s\n' "$all" | grep -vE -- '-NOEXTENSIONS\.ipa$' || true)"
 
-    if [[ "$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l | tr -d ' ')" != "1" ]]; then
-        echo "Error: expected exactly one standard IPA, found:" >&2
-        printf '%s\n' "$matches" >&2
+    if [[ "$(printf '%s\n' "$all" | sed '/^$/d' | wc -l | tr -d ' ')" != "2" ||
+          "$(printf '%s\n' "$main" | sed '/^$/d' | wc -l | tr -d ' ')" != "1" ]]; then
+        echo "Error: expected exactly one IPA and its -NOEXTENSIONS IPA, found:" >&2
+        printf '%s\n' "$all" >&2
         exit 1
     fi
 
-    printf '%s\n' "$matches"
+    printf '%s\n' "$main"
 }
 
 require_file() {
@@ -203,6 +197,45 @@ require_no_extensions_variant() {
     fi
 }
 
+# The plain file names carried unpatched IPAs up to 4.2.0, so check the patch.
+require_liquid_glass_binary() {
+    local ipa="$1"
+    local name="$2"
+    local work app_dir executable sdk
+
+    work="$(mktemp -d)"
+    unzip -q "$ipa" 'Payload/*.app/Info.plist' -d "$work"
+    app_dir="$(find "$work/Payload" -maxdepth 1 -name '*.app' -type d -print -quit)"
+    executable="$(plutil -extract CFBundleExecutable raw -o - "$app_dir/Info.plist" 2>/dev/null || true)"
+    unzip -q "$ipa" "Payload/$(basename "$app_dir")/${executable}" -d "$work"
+    # awk reads to the end: exiting early can kill otool with SIGPIPE under pipefail.
+    sdk="$(otool -l "$app_dir/$executable" | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "sdk" && sdk == "" {sdk=$2} END {print sdk}')"
+    rm -rf "$work"
+
+    if [[ -z "$sdk" || "${sdk%%.*}" -lt 26 ]]; then
+        echo "Error: $name is missing the Liquid Glass patch (linked SDK ${sdk:-unknown})" >&2
+        exit 1
+    fi
+}
+
+# The in-app update prompt picks its download from this stamp.
+require_build_variant() {
+    local ipa="$1"
+    local name="$2"
+    local expected="$3"
+    local plist value
+
+    plist="$(mktemp)"
+    unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$plist" 2>/dev/null
+    value="$(plutil -extract ARBuildVariant raw -o - "$plist" 2>/dev/null || true)"
+    rm -f "$plist"
+
+    if [[ "$value" != "$expected" ]]; then
+        echo "Error: $name is stamped ARBuildVariant '${value:-missing}', expected '$expected'" >&2
+        exit 1
+    fi
+}
+
 require_promotion_enabled() {
     local ipa="$1"
     local name="$2"
@@ -220,46 +253,27 @@ require_promotion_enabled() {
     fi
 }
 
-STANDARD_IPA="$(find_variant)"
-BASE="${STANDARD_IPA%.ipa}"
-NOEXT_IPA="${BASE}-NOEXTENSIONS.ipa"
-GLASS_IPA="${BASE}-GLASS.ipa"
-NOEXT_GLASS_IPA="${BASE}-GLASS-NOEXTENSIONS.ipa"
-GLASS_ICONS_IPA="${BASE}-GLASSICONS.ipa"
-NOEXT_GLASS_ICONS_IPA="${BASE}-GLASSICONS-NOEXTENSIONS.ipa"
+MAIN_IPA="$(find_main_ipa)"
+NOEXT_IPA="${MAIN_IPA%.ipa}-NOEXTENSIONS.ipa"
 
-require_file "$NOEXT_IPA" "No Extensions"
-require_file "$GLASS_IPA" "GLASS"
-require_file "$NOEXT_GLASS_IPA" "GLASS No Extensions"
+require_file "$NOEXT_IPA" "Apollo Reborn No Extensions"
 
-require_widget_variant "$STANDARD_IPA" "standard"
-require_widget_variant "$GLASS_IPA" "GLASS"
+require_widget_variant "$MAIN_IPA" "Apollo Reborn"
+require_safari_extensions "$MAIN_IPA" "Apollo Reborn"
+require_no_extensions_variant "$NOEXT_IPA" "Apollo Reborn No Extensions"
 
-require_safari_extensions "$STANDARD_IPA" "standard"
-require_safari_extensions "$GLASS_IPA" "GLASS"
+require_liquid_glass_binary "$MAIN_IPA" "Apollo Reborn"
+require_liquid_glass_binary "$NOEXT_IPA" "Apollo Reborn No Extensions"
 
-require_no_extensions_variant "$NOEXT_IPA" "No Extensions"
-require_no_extensions_variant "$NOEXT_GLASS_IPA" "GLASS No Extensions"
+# The stamps keep their Liquid Glass names, which installed builds and the
+# release manifest already use.
+require_build_variant "$MAIN_IPA" "Apollo Reborn" "glass"
+require_build_variant "$NOEXT_IPA" "Apollo Reborn No Extensions" "glass-noext"
 
-require_promotion_enabled "$STANDARD_IPA" "standard"
-require_promotion_enabled "$NOEXT_IPA" "No Extensions"
-require_promotion_enabled "$GLASS_IPA" "GLASS"
-require_promotion_enabled "$NOEXT_GLASS_IPA" "GLASS No Extensions"
-
-VALIDATED=("$STANDARD_IPA" "$NOEXT_IPA" "$GLASS_IPA" "$NOEXT_GLASS_IPA")
-
-if [[ $VALIDATE_GLASS_ICONS -eq 1 ]]; then
-    require_file "$GLASS_ICONS_IPA" "GLASS Icons"
-    require_file "$NOEXT_GLASS_ICONS_IPA" "GLASS Icons No Extensions"
-    require_widget_variant "$GLASS_ICONS_IPA" "GLASS Icons"
-    require_safari_extensions "$GLASS_ICONS_IPA" "GLASS Icons"
-    require_no_extensions_variant "$NOEXT_GLASS_ICONS_IPA" "GLASS Icons No Extensions"
-    require_promotion_enabled "$GLASS_ICONS_IPA" "GLASS Icons"
-    require_promotion_enabled "$NOEXT_GLASS_ICONS_IPA" "GLASS Icons No Extensions"
-    VALIDATED+=("$GLASS_ICONS_IPA" "$NOEXT_GLASS_ICONS_IPA")
-fi
+require_promotion_enabled "$MAIN_IPA" "Apollo Reborn"
+require_promotion_enabled "$NOEXT_IPA" "Apollo Reborn No Extensions"
 
 echo "IPA variant validation passed:"
-for ipa in "${VALIDATED[@]}"; do
+for ipa in "$MAIN_IPA" "$NOEXT_IPA"; do
     printf '  %s\n' "$(basename "$ipa")"
 done

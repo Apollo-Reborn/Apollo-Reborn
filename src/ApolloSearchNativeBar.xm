@@ -121,6 +121,11 @@ static BOOL NSBRetargetApolloTopPark(UIScrollView *sv, CGFloat *y);
 @property (nonatomic) BOOL chromeUpdatePending;
 @property (nonatomic) CGFloat dismissTargetTop;
 @property (nonatomic) CGFloat toolbarBand;
+// Room for a surfaced search (NSBRoomForSurfacing): the table's own content
+// height from its last measurement, and the taller height written in its place
+// (0 while none is).
+@property (nonatomic) CGFloat naturalContentHeight;
+@property (nonatomic) CGFloat surfacingContentHeight;
 @property (nonatomic, strong) ApolloNSBScrollTween *tween;
 @end
 @implementation ApolloNativeFeedSession
@@ -374,6 +379,8 @@ static void NSBFinishScrollBack(ApolloNativeFeedSession *session);
 static void NSBDissolveSwap(UIScrollView *table);
 static void NSBScrollBackAfterClear(UIViewController *vc, BOOL animated,
                                     void (^completion)(BOOL didScroll));
+// Defined with the results surfacing, below.
+static void NSBRefreshRoomForSurfacing(UIScrollView *sv);
 
 static void NSBDriveApolloQuery(UIViewController *vc, NSString *text) {
     ApolloNativeFeedSession *session = NSBSessionForVC(vc);
@@ -411,7 +418,11 @@ static void NSBDriveApolloQuery(UIViewController *vc, NSString *text) {
     };
 
     if (text.length > 0) {
+        // Room for the surfaced offset before and after Apollo swaps the rows:
+        // a keystroke that keeps the same rows never re-measures the table.
+        NSBRefreshRoomForSurfacing(NSBTableForVC(vc));
         reload();
+        NSBRefreshRoomForSurfacing(NSBTableForVC(vc));
         return;
     }
 
@@ -440,11 +451,13 @@ static void NSBDriveApolloQuery(UIViewController *vc, NSString *text) {
         if (clearGen != session.clearGeneration) return;  // typed again, or dismissed
         if (!didScroll) NSBDissolveSwap(NSBTableForVC(weakVC));
         reload();
+        NSBRefreshRoomForSurfacing(NSBTableForVC(weakVC));  // back at the rest: give the room back
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (clearGen != session.clearGeneration) return;
         NSBScrollBackAfterClear(weakVC, NO, nil);
+        NSBRefreshRoomForSurfacing(NSBTableForVC(weakVC));
     });
 }
 
@@ -769,6 +782,7 @@ static void NSBApolloDismissNow(UIViewController *vc) {
         // down (header height); dismiss always returns to the resting top, the
         // same restore the legacy teardown clamp performed.
         if (y > rest + 1.0) [sv setContentOffset:CGPointMake(0.0, rest) animated:NO];
+        NSBRefreshRoomForSurfacing(sv);  // home: hand back any surfacing room still held
     };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)), dispatch_get_main_queue(), settle);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), settle);
@@ -871,38 +885,14 @@ static CGFloat NSBDesiredOffsetY(UIScrollView *sv) {
     CGFloat height = CGRectGetHeight(hdr.frame);
     if (height <= 1.0) return rest;
     CGFloat surfaced = height - sv.adjustedContentInset.top;
-    // Never surface further than the results can actually fill.
+    // Every non-empty query surfaces, however few results it has (#1711).
     //
-    // Surfacing exists so the first result sits right under the bar. When the
-    // query returns nothing — or too little to reach the bottom of the screen —
-    // there is no result to bring up, and scrolling the banner off the top just
-    // replaces it with black. The restore on dismiss then sweeps a bright,
-    // banner-sized header down over that blackness, which reads as a flash even
-    // though it is a correct 0.32s scroll (measured: 18 smooth frames, and it
-    // still looked wrong).
-    //
-    // So cap the target at the highest offset the content legally supports.
-    // With no results that cap lands at or below the resting top, so the feed
-    // simply never surfaces and dismissing has nothing to restore — the same
-    // "nothing moved, so nothing flashes" behaviour you get when you open the
-    // search bar and close it without typing. With a full result list the cap
-    // is far above the target and this changes nothing.
-    //
-    // Texture measures contentSize asynchronously, so a reload can report it as
-    // zero for a beat. Ignore the cap until there is a real measurement, or the
-    // target would drop to rest mid-keystroke and un-hide the banner for a
-    // frame — the very thing this is here to prevent.
-    if (sv.contentSize.height > 1.0) {
-        CGFloat maxLegal = sv.contentSize.height - CGRectGetHeight(sv.bounds) +
-                           sv.adjustedContentInset.bottom;
-        // All or nothing. Clamping DOWN to maxLegal would leave the header part
-        // way off the top on a short result list — and the alpha hide is
-        // all-or-nothing, so a partly-visible header gets blanked and renders as
-        // an empty slice under the nav, a state that did not exist before this
-        // cap. If the results cannot carry the whole header past the top, do not
-        // surface at all.
-        if (surfaced > maxLegal) return rest;
-    }
+    // This used to back off to the rest whenever the results were too short to
+    // carry the header past the top, which made the header depend on the
+    // result count: hidden for "t" (posts match), back for "tes" (only the
+    // "Search r/x" row), hidden again on backspace. The short case now gets the
+    // scroll room it lacks instead (NSBRoomForSurfacing), so the target below is
+    // always inside the scrollable range.
     return surfaced > rest ? surfaced : rest;
 }
 
@@ -913,12 +903,41 @@ static BOOL NSBIsSurfaced(UIScrollView *sv) {
     return NSBDesiredOffsetY(sv) > (-sv.adjustedContentInset.top + 1.0);
 }
 
+// The feed is still moving under the user's own scroll: the drag, its
+// deceleration, or the bounce back from an overscroll, which UIKit runs as a
+// scroll animation rather than a deceleration (iOS 17.4+ reports it).
+static BOOL NSBUserScrollMoving(UIScrollView *sv) {
+    if (sv.isDragging || sv.isDecelerating) return YES;
+    if (@available(iOS 17.4, *)) return sv.isScrollAnimating;
+    return NO;
+}
+
+// Whether the header should be hidden with the feed at offset `y`. Surfaced
+// (pinned): always. While the user scrolls the results it follows where the
+// feed actually is: hidden once the whole header is above the top (it is only
+// chrome bleeding through the glass there), shown when they scroll back into
+// it — a scroll toward the header shows the header, not a blank band.
+static BOOL NSBHeaderHiddenAt(UIScrollView *sv, CGFloat y) {
+    if (NSBIsSurfaced(sv)) return YES;
+    ApolloNativeFeedSession *session = NSBSessionForView(sv);
+    if (!sv || sv != session.table || !session.typed || !session.userScrolled) return NO;
+    if (NSBSessionQueryText(session).length == 0) return NO;
+    CGFloat target = NSBDesiredOffsetY(sv);
+    if (target <= -sv.adjustedContentInset.top + 1.0) return NO;
+    return y >= target - 1.0;
+}
+
 static void NSBSetHeaderHidden(UIScrollView *sv, BOOL hidden) {
     if (!NSBManagedHeader(sv)) return;
     UIView *hdr = [(UITableView *)sv tableHeaderView];
     NSBMarkSessionView(hdr, NSBSessionForView(sv));
     CGFloat a = hidden ? 0.0 : 1.0;
     if (hdr.alpha != a) {
+        if (NSBTraceEnabled()) {
+            ApolloLog(@"[NSBTrace] header %@ at y=%.1f (drag=%d decel=%d userScrolled=%d)",
+                      hidden ? @"hidden" : @"shown", sv.contentOffset.y, (int)sv.isDragging,
+                      (int)sv.isDecelerating, (int)NSBSessionForView(sv).userScrolled);
+        }
         // Never animate this: the restore runs inside Apollo's dismiss
         // animation context, and a banner-sized header cross-fading over the
         // feed reads as a full-screen flash. Show/hide is an instant cut.
@@ -929,6 +948,85 @@ static void NSBSetHeaderHidden(UIScrollView *sv, BOOL hidden) {
 
 static void NSBRestoreHeaderForTable(UIScrollView *sv) {
     if (sv) NSBSetHeaderHidden(sv, NO);
+}
+
+// MARK: - Results surfacing: scroll room for short results
+//
+// The surfaced offset puts the header (hundreds of points) above the top, so
+// a short result list (a query matching no posts leaves just the "Search r/x"
+// row) has nothing below to reach it: UIKit clamps it back to the content's
+// end and the header drops back into view. While a query is surfaced the
+// table's content height is therefore raised to exactly what makes the
+// surfaced offset the end of the scrollable range: short results sit under the
+// bar with blank feed below and rubber-band like any short list, instead of
+// scrolling away into empty room. The inputs (header, insets, bounds) all
+// re-run it when they change.
+//
+// Written through -setContentSize: (hooked below), so every measurement the
+// table makes passes through it and nothing else changes: no views, no
+// insets. Once the query ends, the extra is held only while a scroll-back is
+// still bringing the feed home (cancel, clear), and only as far as the current
+// offset needs it, so the restore never has the floor pulled out from under it
+// (the clamp pop NSBTweenHoldsOffset describes); after that the table is back
+// at its own height.
+
+// The content height a surfaced search needs, or 0 when it isn't surfacing:
+// the one whose maximum offset (height - bounds + bottom inset) is the
+// surfaced offset, plus a point so rounding never leaves it a hair short.
+static CGFloat NSBSurfacingContentHeight(UIScrollView *sv) {
+    ApolloNativeFeedSession *session = NSBSessionForView(sv);
+    if (!sv || sv != session.table || !session.typed) return 0.0;
+    CGFloat target = NSBDesiredOffsetY(sv);
+    if (target <= -sv.adjustedContentInset.top + 1.0) return 0.0;
+    return ceil(target + CGRectGetHeight(sv.bounds) - sv.adjustedContentInset.bottom) + 1.0;
+}
+
+// Filter for -setContentSize: on the session's table.
+static CGSize NSBRoomForSurfacing(UIScrollView *sv, CGSize size) {
+    ApolloNativeFeedSession *session = NSBSessionForView(sv);
+    if (!session || sv != session.table) return size;
+    // Our own raised height coming back round (UIKit and Texture echo the
+    // current size) is not a measurement; keep the last real one.
+    if (session.surfacingContentHeight > 0.0 &&
+        fabs(size.height - session.surfacingContentHeight) < 0.5) {
+        size.height = session.naturalContentHeight;
+    }
+    session.naturalContentHeight = size.height;
+    CGFloat need = NSBSurfacingContentHeight(sv);
+    BOOL restoring = (session.tween && session.tween.link) || session.awaitingScroll ||
+                     session.dismissWindow;
+    if (need <= 0.0 && session.surfacingContentHeight > 0.0 && restoring) {
+        need = MIN(session.surfacingContentHeight,
+                   ceil(sv.contentOffset.y + CGRectGetHeight(sv.bounds)));
+    }
+    if (need > size.height + 0.5) {
+        if (NSBTraceEnabled() && fabs(need - session.surfacingContentHeight) > 0.5) {
+            ApolloLog(@"[NSBTrace] surfacing room: content %.1f -> %.1f (y=%.1f)",
+                      size.height, need, sv.contentOffset.y);
+        }
+        size.height = need;
+        session.surfacingContentHeight = need;
+    } else {
+        if (NSBTraceEnabled() && session.surfacingContentHeight > 0.0) {
+            ApolloLog(@"[NSBTrace] surfacing room released: content %.1f (y=%.1f)",
+                      size.height, sv.contentOffset.y);
+        }
+        session.surfacingContentHeight = 0.0;
+    }
+    return size;
+}
+
+// Re-run the filter when its inputs changed without a new measurement (the
+// query, the session, the bounds). The current size goes back in; the filter
+// resolves it to the table's own height before raising it again.
+static void NSBRefreshRoomForSurfacing(UIScrollView *sv) {
+    static BOOL refreshing = NO;  // a size change can re-enter through the inset/bounds hooks
+    ApolloNativeFeedSession *session = NSBSessionForView(sv);
+    if (refreshing || !sv || sv != session.table) return;
+    if (session.surfacingContentHeight <= 0.0 && NSBSurfacingContentHeight(sv) <= 0.0) return;
+    refreshing = YES;
+    [sv setContentSize:sv.contentSize];
+    refreshing = NO;
 }
 
 // MARK: - Bridge delegate
@@ -1977,7 +2075,7 @@ static void NSBViewWillDisappear(UIViewController *vc) {
         NSBAttachNativeSearch(vc);
         NSBHideApolloToolbar(vc);
         UIScrollView *table = NSBTableForVC(vc);
-        if (table) NSBSetHeaderHidden(table, NSBIsSurfaced(table));
+        if (table) NSBSetHeaderHidden(table, NSBHeaderHiddenAt(table, table.contentOffset.y));
         NSBScheduleRevealCheck(table);
     });
 }
@@ -2219,8 +2317,16 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
     if (ApolloNativeFeedSearchEnabled() && sv == session.table &&
         session.typed && NSBSessionQueryText(session).length > 0) {
         CGFloat target = NSBDesiredOffsetY(sv);
+        // Re-arm only on a re-park, never on the frames of the user's own
+        // scroll. A flick back toward the header used to re-arm on its
+        // bounce (UIKit's bounce-back runs as a scroll animation, so it is
+        // not "decelerating"): the header was hidden under the user's
+        // scroll, and the animation's own frames won over the pin, leaving a
+        // header-sized blank band under the bar until the next keystroke.
+        // Left armed off, the header the user scrolled to stays visible, and
+        // the next keystroke's re-park surfaces the results again.
         if (sv.isDragging) session.userScrolled = YES;
-        else if (offset.y <= target + 1.0) session.userScrolled = NO;
+        else if (!NSBUserScrollMoving(sv) && offset.y <= target + 1.0) session.userScrolled = NO;
         if (!sv.isDragging && !sv.isDecelerating && !session.userScrolled) {
             if (NSBManagedHeader(sv) && target > -sv.adjustedContentInset.top + 1.0) {
                 offset.y = target;          // surfaced: chrome held off the top
@@ -2228,7 +2334,7 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
                 offset.y = target;          // clamp keystroke re-parks; keep pull-to-refresh
             }
         }
-        NSBSetHeaderHidden(sv, NSBIsSurfaced(sv));
+        NSBSetHeaderHidden(sv, NSBHeaderHiddenAt(sv, offset.y));
     }
     // Last: a live scroll-back outranks every pin above it (see
     // NSBTweenHoldsOffset).
@@ -2243,9 +2349,29 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
     %orig(offset);
 }
 
+// Every content measurement passes the surfacing-room filter (#1711): while a
+// query is surfaced, a short result list still reaches the surfaced offset.
+- (void)setContentSize:(CGSize)contentSize {
+    if (ApolloNativeFeedSearchEnabled() && objc_getAssociatedObject(self, kNSBFeedTableKey) != nil) {
+        contentSize = NSBRoomForSurfacing((UIScrollView *)self, contentSize);
+    }
+    %orig(contentSize);
+}
+
+// The room is sized against the insets (keyboard, bar), so it follows them.
+- (void)adjustedContentInsetDidChange {
+    %orig;
+    if (ApolloNativeFeedSearchEnabled() && objc_getAssociatedObject(self, kNSBFeedTableKey) != nil) {
+        NSBRefreshRoomForSurfacing((UIScrollView *)self);
+    }
+}
+
 - (void)setBounds:(CGRect)bounds {
     ApolloNativeFeedSession *session = NSBSessionForView((UIView *)self);
     UIScrollView *sv = (UIScrollView *)self;
+    // A new height (rotation, a Duo fold) changes the room a surfaced search
+    // needs; re-measure once the new bounds are in.
+    BOOL resized = fabs(bounds.size.height - sv.bounds.size.height) > 0.5;
     if (NSBTraceEnabled() && objc_getAssociatedObject(self, kNSBFeedTableKey) != nil &&
         bounds.origin.y < -sv.adjustedContentInset.top - 4.0) {
         UIRefreshControl *rc = [sv respondsToSelector:@selector(refreshControl)]
@@ -2286,11 +2412,20 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
         fabs(bounds.origin.y + session.dismissTargetTop) > 0.5) {
         bounds.origin.y = -session.dismissTargetTop;
     }
+    // A drag moves the feed through here, frame by frame, without going
+    // through -setContentOffset:, so the drag has to be noted here as well.
+    // Without it the header stayed hidden while the user scrolled back over
+    // it: a header-sized blank band under the bar.
+    BOOL liveQuery = ApolloNativeFeedSearchEnabled() && sv == session.table && session.typed &&
+                     NSBSessionQueryText(session).length > 0;
+    if (liveQuery && sv.isDragging) session.userScrolled = YES;
     if (ApolloNativeFeedSearchEnabled() && sv == session.table &&
         !sv.isDragging && !sv.isDecelerating && NSBIsSurfaced(sv)) {
         CGFloat want = NSBDesiredOffsetY(sv);
         if (fabs(bounds.origin.y - want) > 0.5) bounds.origin.y = want;
         NSBSetHeaderHidden(sv, YES);
+    } else if (liveQuery && session.userScrolled) {
+        NSBSetHeaderHidden(sv, NSBHeaderHiddenAt(sv, bounds.origin.y));
     }
     // bounds.origin IS contentOffset and Texture re-parks through setBounds:
     // too, so the tween hold has to carry on both setters or it doesn't hold.
@@ -2300,6 +2435,7 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
         bounds.origin.y = tweenY;
     }
     %orig(bounds);
+    if (resized && ApolloNativeFeedSearchEnabled()) NSBRefreshRoomForSurfacing(sv);
 }
 
 // See NSBApolloDismissNow: Apollo's search teardown restores a
@@ -2320,7 +2456,7 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
 - (void)setTableHeaderView:(UIView *)header {
     %orig;
     UIScrollView *sv = (UIScrollView *)self;
-    if (header && ApolloNativeFeedSearchEnabled() && NSBIsSurfaced(sv)) {
+    if (header && ApolloNativeFeedSearchEnabled() && NSBHeaderHiddenAt(sv, sv.contentOffset.y)) {
         NSBSetHeaderHidden(sv, YES);
     }
 }
@@ -2340,7 +2476,7 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
     ApolloNativeFeedSession *session = NSBSessionForView((UIView *)self);
     if (alpha > 0.0 && session.table &&
         (UIView *)self == [(UITableView *)session.table tableHeaderView] &&
-        NSBIsSurfaced(session.table)) {
+        NSBHeaderHiddenAt(session.table, session.table.contentOffset.y)) {
         %orig(0.0);
         return;
     }

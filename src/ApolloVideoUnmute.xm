@@ -8,6 +8,7 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
+#import "ApolloDuoSplitView.h"
 
 // =============================================================================
 // MARK: - Overview
@@ -1318,6 +1319,9 @@ static void RestoreInlineVideoSilencedForViewer(id viewer, BOOL handedToPiP) {
 - (void)cellNodeVisibilityEvent:(unsigned long long)event
                    inScrollView:(id)scrollView
                   withCellFrame:(CGRect)frame {
+    // Post & Comments folds this row away while the left column plays the
+    // post: its video sits out (no play, unmute or Picture in Picture).
+    if (ApolloDuoPostSplitSilencesHeader(self)) return;
     id richMediaNode = GetIvarObject(self, "richMediaNode");
     // PiP first: it may take over (scroll-away) or restore (scroll-back) on
     // this event. YES = PiP owns this cell's player and %orig must be skipped
@@ -1413,6 +1417,9 @@ static BOOL PlayerWasDeliberatelyStopped(AVPlayer *player);
 // unmute toggle) since it's a native bug fix.
 // ---------------------------------------------------------------------------
 - (void)unpauseAllAVPlayersNotificationReceivedWithNotification:(id)notification {
+    // A folded comments media row (Post & Comments) stays paused, Apollo's own
+    // resume included; Back or Split View off resumes it.
+    if (ApolloDuoPostSplitSilencesHeader(self)) return;
     %orig;
 
     // Only fix for comments header videos
@@ -2253,6 +2260,17 @@ void ApolloVideoUnmute_ClearProtectionIfPlayer(AVPlayer *player) {
 // controller mid-reclaim — the same player keeps playing on the feed.
 BOOL ApolloVideoUnmute_IsNavigatingBack(void) {
     return sIsNavigatingBack;
+}
+
+// YES while Apollo's fullscreen media viewer is presented AND showing exactly
+// this player. With feed autoplay on, the viewer shares the inline AVPlayer, and
+// Apollo's OWN fullscreen AVPictureInPictureController is the one that starts
+// system PiP for it on a home swipe. The PiP module uses this to leave such a
+// player alone (no second inline controller, no failsafe pause) so it doesn't
+// fight the viewer's PiP.
+BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player) {
+    if (!player || !sPresentedMediaPageVC) return NO;
+    return GetPlayerFromMediaPageVC(sPresentedMediaPageVC) == player;
 }
 
 // =============================================================================

@@ -108,7 +108,8 @@ const CHECKLIST = [
     { name: 'reproduced the bug', match: /reproduced the bug/i, types: ['Bug fix'], waivable: true },
     { name: 'ran it in the app', match: /ran this change/i, waivable: true },
     { name: 'a person tried it', match: /a person tried it/i, waivable: true },
-    { name: 'both builds', match: /standard and the liquid glass/i },
+    // Descriptions written from the older template name the two builds instead.
+    { name: 'Liquid Glass on and off', match: /liquid glass on and off|standard and the liquid glass/i },
     { name: '`make package` passes', match: /make package/i },
     { name: 'read every line', match: /read every line/i },
     { name: 'one change', match: /does one thing/i },

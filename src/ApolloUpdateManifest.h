@@ -107,6 +107,11 @@ NSURL *ApolloUpdateSideloaderHandoffURL(ApolloUpdateSideloader sideloader, Apoll
 // becomes its `credit`.
 NSArray<ApolloUpdateNoteBlock *> *ApolloUpdateParseReleaseNotes(NSString *_Nullable text);
 
+// YES when `sourceJSON` is an AltStore-style source that can list releases: its Apollo app
+// (else its first app) has a versions list or a top-level version. A fetch that returns
+// anything else failed, so the notes stay retryable.
+BOOL ApolloUpdateIsReleaseNotesSource(id _Nullable sourceJSON);
+
 // The notes for every release newer than `installedVersion` up to `latestVersion`, newest
 // first (at most 8), from an AltStore-style source JSON (apps[].versions[].localizedDescription).
 // Falls back to the app's top-level versionDescription when there is no versions list.
@@ -114,6 +119,10 @@ NSArray<ApolloUpdateNoteBlock *> *ApolloUpdateParseReleaseNotes(NSString *_Nulla
 NSArray<ApolloUpdateReleaseNotes *> *ApolloUpdateReleaseNotesFromSource(id _Nullable sourceJSON,
                                                                         NSString *installedVersion,
                                                                         NSString *latestVersion);
+
+// The notes of exactly `version` (What's New's Release Notes for the installed build), or nil
+// when the source doesn't list it.
+ApolloUpdateReleaseNotes *_Nullable ApolloUpdateReleaseNotesForVersion(id _Nullable sourceJSON, NSString *version);
 
 #ifdef __cplusplus
 }
