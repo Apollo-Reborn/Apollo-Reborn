@@ -1056,7 +1056,7 @@ static NSString *ApolloIMMessageMediaFooter(void) {
         case ApolloIMSectionMaster:
             return ApolloIMMessageMediaFooter();
         case ApolloIMSectionOptions:
-            return @"Tap to Play shows a paused GIF with a play button in the bottom corner — it plays that one GIF inline and becomes a pause button, and tapping the rest of the GIF opens the fullscreen viewer as usual. Never shows a static preview (tap opens the viewer). WiFi Only autoplays on WiFi and behaves like Tap to Play on cellular.";
+            return @"Videos autoplay muted. Tap a video to open it fullscreen. Tap to Play shows a paused GIF with a play button in the bottom corner — it plays that one GIF inline and becomes a pause button, and tapping the rest of the GIF opens the fullscreen viewer as usual. Never shows a static preview (tap opens the viewer). WiFi Only autoplays on WiFi and behaves like Tap to Play on cellular.";
         default:
             return nil;
     }
@@ -1092,7 +1092,7 @@ static NSString *ApolloIMMessageMediaFooter(void) {
                 case ApolloIMOptionsRowAlignment:
                     return [self valueCellLabel:@"Inline Media Alignment" detail:[self alignmentText] enabled:inlineOn];
                 case ApolloIMOptionsRowAutoplay:
-                    return [self valueCellLabel:@"Autoplay Inline GIFs" detail:[self autoplayModeText] enabled:inlineOn];
+                    return [self valueCellLabel:@"Autoplay GIFs & Videos" detail:[self autoplayModeText] enabled:inlineOn];
                 case ApolloIMOptionsRowMediaSize: {
                     UILabel *valueLabel = nil;
                     UITableViewCell *cell = [self sliderCellLabel:@"Inline Media Size"
@@ -1140,6 +1140,7 @@ static NSString *ApolloIMMessageMediaFooter(void) {
 
 - (void)inlineMediaSwitchToggled:(UISwitch *)sw {
     sEnableInlineImages = sw.on;
+    [NSNotificationCenter.defaultCenter postNotificationName:ApolloInlineAutoplayDidChangeNotification object:nil];
     [[NSUserDefaults standardUserDefaults] setBool:sEnableInlineImages forKey:UDKeyEnableInlineImages];
     [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:ApolloIMSectionOptions]
                   withRowAnimation:UITableViewRowAnimationNone];
@@ -1211,8 +1212,8 @@ static NSString *ApolloIMMessageMediaFooter(void) {
 }
 
 - (void)presentAutoplayModeSheetFromSourceView:(UIView *)sourceView {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Autoplay Inline GIFs"
-                                                                   message:@"Tap to Play pauses GIFs behind a play button; tapping plays or pauses that GIF inline."
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Autoplay GIFs & Videos"
+                                                                   message:@"Videos autoplay muted. In Tap to Play mode, tap a video to open it fullscreen or use the play button on a GIF to play it inline."
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSNumber *> *values = @[@(ApolloAutoplayInlineGIFModeAlways),
                                     @(ApolloAutoplayInlineGIFModeWiFiOnly),

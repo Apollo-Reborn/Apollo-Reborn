@@ -7,7 +7,9 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-/// Reads the tweak's "Autoplay Inline GIFs" setting. In Default mode this follows
+extern NSNotificationName const ApolloInlineAutoplayDidChangeNotification;
+
+/// Reads the tweak's "Autoplay GIFs & Videos" setting. In Default mode this follows
 /// Apollo's native Autoplay GIFs/Videos setting; otherwise it is independent.
 BOOL ApolloShouldAutoplayInlineGIF(void);
 
@@ -23,7 +25,7 @@ NSString *ApolloAutoplayGIFModeString(void);
 /// YES when Apollo's NATIVE Autoplay GIFs/Videos setting is effectively off
 /// right now: "never", or "only-on-wifi" while on cellular. Matches Apollo's
 /// own runtime decision (see the implementation for the verified semantics);
-/// independent of the tweak's Autoplay Inline GIFs setting.
+/// independent of the tweak's Autoplay GIFs & Videos setting.
 BOOL ApolloNativeAutoplayEffectivelyOff(void);
 
 /// One-time migration for the legacy "Default (Follow Apollo)" mode (0):
@@ -93,7 +95,7 @@ BOOL ApolloPauseInlineGIFNodeForAutoplay(id imageNode);
 /// Returns YES when a paused node was reloaded; NO when skipped or resume-only.
 BOOL ApolloReloadInlineGIFImageNodeForAutoplay(id imageNode);
 
-/// Install observers for the Autoplay Inline GIFs preference / reachability.
+/// Install observers for the Autoplay GIFs & Videos preference / reachability.
 void ApolloMediaAutoplayInstall(void);
 
 #ifdef __cplusplus
