@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [v4.2.1] - 2026-12-??
+## [v4.2.1] - 2026-12-14
 
 ### Features
 
@@ -17,6 +17,8 @@ All notable changes to this project will be documented in this file.
 - Add eight **Christmas app icons**: 8-Bit Noel, Frostbite and Silent Night in Helios, and Fossil Noel, Sleigh Ride, Polar Lights, North Pole and Special Delivery in Apollo Classics, with new covers for both packs (#1893: @IllIIllIllIllII)
   - All eight join the Christmas Daily Spotlight, which now has 15 icons
 - Add a **What's New** row to Settings, above Wallpapers, that reopens this version's highlights any time, and a **Release Notes** link on the sheet that shows the version's full changelog (#1875: @IllIIllIllIllII)
+- Mark **new settings** with a blue dot, along with every row on the way to them, until you tap the row once (#1888: @IllIIllIllIllII)
+  - This release marks What's New, the holiday settings, the eight Christmas icons and the iPhone Duo's Landscape Layout and Link Posts. A new install starts without dots
 - Offer to turn on **Polls** the first time you tap an open poll with Polls off, so you vote right in Apollo instead of in the in-app browser, which isn't signed in to Reddit and showed "Page not found" for polls in private subreddits (#1863: @IllIIllIllIllII)
   - **Open in Browser** keeps the old flow and stops asking. You aren't asked if you've already set Polls yourself, when signed out, or on a poll that's ended or that you've voted in
 - Bring **Profile Picture Tab Icon** and **Icon-Only Tab Bar** to the iPad on Liquid Glass, with the tabs at the top or the bottom, and hide the top tabs along with the header when **Hide Header on Scroll** is on (#1870: @IllIIllIllIllII)
@@ -35,6 +37,10 @@ All notable changes to this project will be documented in this file.
 - Open the same **hold menu** on a feed video or GIF as inside its post (Copy Link, Save Video or Save GIF, Share), and copy or share the post's v.redd.it link instead of a silent playback file (#1879: @IllIIllIllIllII)
   - A GIF from another site that's been removed is copied, shared and saved from Reddit's own copy
   - In **Gallery View**, holding a picture right after closing its menu opens the menu again, instead of nothing for a second or two
+- Play **videos in comments** and in a post's text on their own when inline autoplay is set to Always, instead of them staying paused behind a play button, and give them the post video's hold menu with **Save Video** (#1895: @IllIIllIllIllII)
+  - Inline Media Settings' Autoplay Inline GIFs is now **Autoplay GIFs & Videos** and keeps your choice
+- Unmute the video playing in the feed or at the top of a post when you press a **volume button**, as the fullscreen viewer does, instead of the press only changing the volume (#1885: @icpryde)
+  - The video stays muted while another app is playing audio or the Picture in Picture card is playing with sound
 - Leave the posts your **Filters & Blocks** hide out of **Gallery View**, instead of filtered subreddits, keywords and Post Filters coming back in its grid (#1881: @icpryde)
 - Zoom **Gallery View** out when your first finger lands near the left edge, instead of the pinch starting a swipe back to the feed (#1852: @IllIIllIllIllII)
 - Highlight a held post or comment in the color for Apollo's own light or dark mode with a **custom theme**, instead of the other mode's color when Apollo's mode doesn't match the iPhone's (#1865: @IllIIllIllIllII)

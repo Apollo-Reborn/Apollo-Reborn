@@ -121,7 +121,7 @@ static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
     { "4.2.1", "sparkles", "What's New Any Time", "Reopen these highlights from Settings, and tap Release Notes for the full changelog." },
     { "4.2.1", "chart.bar.fill", "Vote in Polls Right Away", "Tap a poll with Polls off and Apollo offers to turn them on, so you vote in the app instead of the browser." },
     { "4.2.1", "ipad", "iPad Tabs Catch Up", "Profile picture and Icon-Only tabs on iPad, tabs that hide on scroll, and GIFs and videos that play in iPad Layout." },
-    { "4.2.1", "wrench.and.screwdriver.fill", "Fixes Across the App", "Two crashes, GraphQL subreddit feeds, feed video menus, Gallery View, iPhone Duo layouts and Image Chest posts." },
+    { "4.2.1", "wrench.and.screwdriver.fill", "Fixes Across the App", "Comment videos autoplay, volume buttons unmute, and fixes for crashes, GraphQL feeds, Gallery View and the Duo." },
 };
 
 static NSString *S(const char *value) { return [NSString stringWithUTF8String:value]; }
