@@ -40,6 +40,9 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
 // reshapes it onto the new target; placing it where it already is does nothing.
 UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t seed);
 void ApolloSnowPlaceCap(UIView *cap, UIView *target);
+// Places a floating cap over `frame`, in its superview's coordinates: where
+// `target` shows on screen when that isn't its own frame (mid-animation).
+void ApolloSnowPlaceCapOverFrame(UIView *cap, UIView *target, CGRect frame);
 // The view a cap sits on.
 UIView *_Nullable ApolloSnowCapTarget(UIView *cap);
 
