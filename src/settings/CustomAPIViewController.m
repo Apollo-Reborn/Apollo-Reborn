@@ -18,6 +18,7 @@
 #import "InlineMediaSettingsViewController.h"
 #import "settings/ApolloPollSettingsViewController.h"
 #import "settings/ApolloSettingsRouter.h"
+#import "settings/ApolloSettingsSearch.h"
 #import "InfoRowSettingsViewController.h"
 #import "ApolloWebSessionLoginViewController.h"
 #import "ApolloDirectChatWeb.h"
@@ -2697,6 +2698,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 searchBarTitles, current, ^(NSInteger picked) {
                     sSearchBarMode = picked;
                     [NSUserDefaults.standardUserDefaults setInteger:picked forKey:UDKeySearchBarMode];
+                    ApolloSettingsSearchSearchBarModeDidChange();
                     [weakSelf reloadRowWithID:@"interface.searchBars"];
                 });
             [weakSelf apollo_applyPrimaryTextColorToCell:cell];
