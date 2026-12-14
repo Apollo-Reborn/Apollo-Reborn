@@ -87,9 +87,14 @@ static void ApolloSpoilerAdoptBodyStyle(NSMutableAttributedString *revealed,
     }
 }
 
-NSAttributedString *ApolloSpoilerRevealCopy(NSAttributedString *copy,
-                                            NSArray<NSAttributedString *> *revealedTexts) {
-    if (![copy isKindOfClass:[NSAttributedString class]] || revealedTexts.count == 0) return nil;
+NSAttributedString *ApolloSpoilerRevealCopy(
+    NSAttributedString *copy, NSString *comment,
+    NSDictionary<NSString *, NSArray<NSAttributedString *> *> *revealedByComment) {
+    if (![copy isKindOfClass:[NSAttributedString class]]) return nil;
+    if (![comment isKindOfClass:[NSString class]] || comment.length == 0) return nil;
+    if (![revealedByComment isKindOfClass:[NSDictionary class]]) return nil;
+    NSArray<NSAttributedString *> *revealedTexts = revealedByComment[comment];
+    if (![revealedTexts isKindOfClass:[NSArray class]] || revealedTexts.count == 0) return nil;
     NSArray<NSValue *> *copyRuns = ApolloSpoilerRuns(copy);
     BOOL anyHidden = NO;
     for (NSValue *run in copyRuns) {
@@ -120,4 +125,31 @@ NSAttributedString *ApolloSpoilerRevealCopy(NSAttributedString *copy,
         if (result) return [result copy];
     }
     return nil;
+}
+
+BOOL ApolloSpoilerTextIsUniqueAmong(NSAttributedString *text, NSArray<NSAttributedString *> *others) {
+    if (![text isKindOfClass:[NSAttributedString class]]) return NO;
+    if (![others isKindOfClass:[NSArray class]]) return YES;
+    NSArray<NSValue *> *runs = ApolloSpoilerRuns(text);
+    NSString *template = ApolloSpoilerTemplate(text, runs);
+    for (NSAttributedString *other in others) {
+        if (![other isKindOfClass:[NSAttributedString class]]) continue;
+        NSArray<NSValue *> *otherRuns = ApolloSpoilerRuns(other);
+        if (otherRuns.count != runs.count) continue;
+        if ([ApolloSpoilerTemplate(other, otherRuns) isEqualToString:template]) return NO;
+    }
+    return YES;
+}
+
+NSString *ApolloSpoilerCommentForMarkdown(NSString *markdown, NSDictionary<NSString *, NSString *> *bodyByComment) {
+    if (![markdown isKindOfClass:[NSString class]] || markdown.length == 0) return nil;
+    if (![bodyByComment isKindOfClass:[NSDictionary class]]) return nil;
+    __block NSString *match = nil;
+    __block BOOL ambiguous = NO;
+    [bodyByComment enumerateKeysAndObjectsUsingBlock:^(NSString *comment, NSString *body, BOOL *stop) {
+        if (![body isKindOfClass:[NSString class]] || ![body isEqualToString:markdown]) return;
+        if (match) { ambiguous = YES; *stop = YES; return; }
+        match = comment;
+    }];
+    return ambiguous ? nil : match;
 }

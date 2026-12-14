@@ -59,7 +59,7 @@ static void TestRunsAndStates(void) {
 static void TestRevealsOnlyWhatTheLiveCommentRevealed(void) {
     NSAttributedString *live = Render(@[B(@"In Show A, [anime]"), R(@"the twist"), B(@" Same for Show B [anime]"), H(@"other twist")], kBodyFont, kBodyColor);
     NSAttributedString *copy = Render(@[B(@"In Show A, [anime]"), H(@"the twist"), B(@" Same for Show B [anime]"), H(@"other twist")], kBodyFont, kBodyColor);
-    NSAttributedString *result = ApolloSpoilerRevealCopy(copy, @[live]);
+    NSAttributedString *result = ApolloSpoilerRevealCopy(copy, @"t1_a", @{@"t1_a": @[live]});
     CHECK(result != nil, "copy should change");
     CHECK([result.string isEqualToString:@"In Show A, [anime] the twist  Same for Show B [anime] SPOILER "],
           "unexpected result: %s", result.string.UTF8String);
@@ -73,7 +73,7 @@ static void TestRevealsOnlyWhatTheLiveCommentRevealed(void) {
 static void TestCopyAdoptsItsOwnBodyStyle(void) {
     NSAttributedString *live = Render(@[B(@"Before"), R(@"secret"), B(@" after")], kBodyFont, kBodyColor);
     NSAttributedString *copy = Render(@[B(@"Before"), H(@"secret"), B(@" after")], @"share-font", @"share-color");
-    NSAttributedString *result = ApolloSpoilerRevealCopy(copy, @[live]);
+    NSAttributedString *result = ApolloSpoilerRevealCopy(copy, @"t1_a", @{@"t1_a": @[live]});
     NSRange secret = [result.string rangeOfString:@"secret"];
     CHECK(secret.location != NSNotFound, "secret should be revealed");
     if (secret.location == NSNotFound) return;
@@ -87,25 +87,84 @@ static void TestTrailingSpaceDifferenceStillMatches(void) {
     NSMutableAttributedString *live = [Render(@[B(@"Lead"), R(@"end twist")], kBodyFont, kBodyColor) mutableCopy];
     [live deleteCharactersInRange:NSMakeRange(live.length - 1, 1)];
     NSAttributedString *selectText = Render(@[B(@"Lead"), H(@"end twist")], kBodyFont, kBodyColor);
-    NSAttributedString *result = ApolloSpoilerRevealCopy(selectText, @[live]);
+    NSAttributedString *result = ApolloSpoilerRevealCopy(selectText, @"t1_a", @{@"t1_a": @[live]});
     CHECK([result.string containsString:@"end twist"], "final spoiler should be revealed: %s", result.string.UTF8String);
 }
 
 static void TestOtherCommentsAreLeftAlone(void) {
     NSAttributedString *live = Render(@[B(@"Comment one"), R(@"twist")], kBodyFont, kBodyColor);
     NSAttributedString *other = Render(@[B(@"Comment two"), H(@"twist")], kBodyFont, kBodyColor);
-    CHECK(ApolloSpoilerRevealCopy(other, @[live]) == nil, "a different comment body must not change");
+    CHECK(ApolloSpoilerRevealCopy(other, @"t1_a", @{@"t1_a": @[live]}) == nil, "a different comment body must not change");
     NSAttributedString *moreRuns = Render(@[B(@"Comment one"), H(@"twist"), H(@"extra")], kBodyFont, kBodyColor);
-    CHECK(ApolloSpoilerRevealCopy(moreRuns, @[live]) == nil, "a different spoiler count must not change");
+    CHECK(ApolloSpoilerRevealCopy(moreRuns, @"t1_a", @{@"t1_a": @[live]}) == nil, "a different spoiler count must not change");
 }
 
 static void TestNothingRevealedMeansNoChange(void) {
     NSAttributedString *live = Render(@[B(@"Same body"), H(@"twist")], kBodyFont, kBodyColor);
     NSAttributedString *copy = Render(@[B(@"Same body"), H(@"twist")], kBodyFont, kBodyColor);
-    CHECK(ApolloSpoilerRevealCopy(copy, @[live]) == nil, "hidden in the live comment stays hidden in the copy");
-    CHECK(ApolloSpoilerRevealCopy(copy, @[]) == nil, "no revealed texts, no change");
+    CHECK(ApolloSpoilerRevealCopy(copy, @"t1_a", @{@"t1_a": @[live]}) == nil, "hidden in the live comment stays hidden in the copy");
+    CHECK(ApolloSpoilerRevealCopy(copy, @"t1_a", @{}) == nil, "no revealed texts, no change");
     NSAttributedString *alreadyRevealed = Render(@[B(@"Same body"), R(@"twist")], kBodyFont, kBodyColor);
-    CHECK(ApolloSpoilerRevealCopy(alreadyRevealed, @[alreadyRevealed]) == nil, "nothing hidden, no change");
+    CHECK(ApolloSpoilerRevealCopy(alreadyRevealed, @"t1_a", @{@"t1_a": @[alreadyRevealed]}) == nil, "nothing hidden, no change");
+}
+
+// The maintainer's repro (PR #1890 review): Alice revealed in comment A, Bob
+// still hidden in comment B, same spoiler count and surrounding text. Copying B
+// must not pick up Alice, with only A's text on record.
+static void TestAnotherCommentsSpoilerIsNeverCopied(void) {
+    NSArray<NSArray<NSArray *> *> *leads = @[@[], @[B(@"The winner is")]];
+    for (NSArray<NSArray *> *lead in leads) {
+        NSMutableArray *revealedA = [lead mutableCopy];
+        [revealedA addObject:R(@"Alice")];
+        NSMutableArray *hiddenA = [lead mutableCopy];
+        [hiddenA addObject:H(@"Alice")];
+        NSMutableArray *hiddenB = [lead mutableCopy];
+        [hiddenB addObject:H(@"Bob")];
+        NSAttributedString *liveA = Render(revealedA, kBodyFont, kBodyColor);
+        NSAttributedString *copyA = Render(hiddenA, kBodyFont, kBodyColor);
+        NSAttributedString *copyB = Render(hiddenB, kBodyFont, kBodyColor);
+        NSDictionary *revealed = @{@"t1_a": @[liveA]};
+        const char *label = lead.count ? "with lead text" : "spoiler only";
+
+        CHECK(ApolloSpoilerRevealCopy(copyB, @"t1_b", revealed) == nil,
+              "%s: comment B must keep its own spoiler hidden", label);
+        CHECK(ApolloSpoilerRevealCopy(copyB, nil, revealed) == nil,
+              "%s: a copy with no comment stays hidden", label);
+        CHECK(ApolloSpoilerRevealCopy(copyB, @"", revealed) == nil,
+              "%s: an empty comment key stays hidden", label);
+
+        NSAttributedString *resultA = ApolloSpoilerRevealCopy(copyA, @"t1_a", revealed);
+        CHECK([resultA.string containsString:@"Alice"], "%s: copying A itself reveals Alice: %s",
+              label, resultA.string.UTF8String);
+        CHECK(![resultA.string containsString:@"SPOILER"], "%s: no pill left in A's copy", label);
+    }
+}
+
+static void TestCommentForMarkdown(void) {
+    NSDictionary *bodies = @{@"t1_a": @"The winner is >!Alice!<", @"t1_c": @"Other >!x!<"};
+    CHECK([ApolloSpoilerCommentForMarkdown(@"The winner is >!Alice!<", bodies) isEqualToString:@"t1_a"],
+          "unique body matches its comment");
+    CHECK(ApolloSpoilerCommentForMarkdown(@"The winner is >!Bob!<", bodies) == nil, "another body matches nothing");
+    CHECK(ApolloSpoilerCommentForMarkdown(nil, bodies) == nil, "no markdown, no comment");
+    CHECK(ApolloSpoilerCommentForMarkdown(@"", bodies) == nil, "empty markdown, no comment");
+    NSDictionary *twins = @{@"t1_a": @">!Alice!<", @"t1_d": @">!Alice!<"};
+    CHECK(ApolloSpoilerCommentForMarkdown(@">!Alice!<", twins) == nil, "two comments with one body are ambiguous");
+}
+
+// Two text nodes of one comment that look alike (here two spoiler-only
+// paragraphs): a spoiler revealed in one must not be recorded, or the other
+// would pick it up.
+static void TestLookAlikeNodeInTheSameComment(void) {
+    NSAttributedString *revealedX = Render(@[R(@"x")], kBodyFont, kBodyColor);
+    NSAttributedString *hiddenY = Render(@[H(@"y")], kBodyFont, kBodyColor);
+    CHECK(!ApolloSpoilerTextIsUniqueAmong(revealedX, @[hiddenY]),
+          "a spoiler-only node is not unique next to another spoiler-only node");
+    NSAttributedString *leadX = Render(@[B(@"First:"), R(@"x")], kBodyFont, kBodyColor);
+    NSAttributedString *leadY = Render(@[B(@"Second:"), H(@"y")], kBodyFont, kBodyColor);
+    CHECK(ApolloSpoilerTextIsUniqueAmong(leadX, @[leadY]), "different text around the spoiler is unique");
+    NSAttributedString *twoSpoilers = Render(@[H(@"y"), B(@"and"), H(@"z")], kBodyFont, kBodyColor);
+    CHECK(ApolloSpoilerTextIsUniqueAmong(revealedX, @[twoSpoilers]), "a different spoiler count is unique");
+    CHECK(ApolloSpoilerTextIsUniqueAmong(revealedX, @[]), "a comment's only node is unique");
 }
 
 int main(void) {
@@ -116,6 +175,9 @@ int main(void) {
         TestTrailingSpaceDifferenceStillMatches();
         TestOtherCommentsAreLeftAlone();
         TestNothingRevealedMeansNoChange();
+        TestAnotherCommentsSpoilerIsNeverCopied();
+        TestCommentForMarkdown();
+        TestLookAlikeNodeInTheSameComment();
     }
     if (sFailures) { fprintf(stderr, "%d failure(s)\n", sFailures); return 1; }
     printf("spoiler reveal tests passed\n");

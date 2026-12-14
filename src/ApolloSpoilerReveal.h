@@ -34,14 +34,31 @@ BOOL ApolloSpoilerRunIsHidden(NSAttributedString *text, NSRange range);
 BOOL ApolloSpoilerTextHasRevealedRun(NSAttributedString *text);
 
 // `copy` with every hidden spoiler that is revealed in a matching text of
-// `revealedTexts` replaced by the revealed text, or nil when nothing changes.
-// Two texts match when they have the same number of spoiler runs and the same
-// characters outside them (ends trimmed), so a spoiler is only ever revealed in
-// another rendering of the same comment body, at the same position. The copied
+// `revealedByComment[comment]` replaced by the revealed text, or nil when
+// nothing changes. `comment` names the comment `copy` renders (its fullname);
+// with no comment, or none recorded under it, the copy stays as Apollo drew it.
+// Texts recorded under other comments are never used, however alike they look.
+// Within the comment, two texts match when they have the same number of
+// spoiler runs and the same characters outside them (ends trimmed), so a
+// spoiler is only revealed at the same position in the same body. The copied
 // text drops the "Spoiler" attribute, so it draws as plain body text, and takes
 // the copy's own body font and color where those differ from the source's.
-NSAttributedString *_Nullable ApolloSpoilerRevealCopy(NSAttributedString *copy,
-                                                      NSArray<NSAttributedString *> *revealedTexts);
+NSAttributedString *_Nullable ApolloSpoilerRevealCopy(
+    NSAttributedString *copy, NSString *_Nullable comment,
+    NSDictionary<NSString *, NSArray<NSAttributedString *> *> *revealedByComment);
+
+// NO if one of `others` (the comment's other text nodes) matches `text` the
+// way two renderings of one text match in ApolloSpoilerRevealCopy, so a
+// revealed spoiler in `text` could be copied into the wrong node. Only texts
+// that are unique in their comment are recorded as revealed.
+BOOL ApolloSpoilerTextIsUniqueAmong(NSAttributedString *text, NSArray<NSAttributedString *> *others);
+
+// The comment whose raw markdown body is `markdown`, out of `bodyByComment`
+// (fullname -> body), or nil when none or more than one has that body. Select
+// Text is given the markdown of the comment it was opened for, not the comment
+// itself, so this is how its text view is tied back to a comment.
+NSString *_Nullable ApolloSpoilerCommentForMarkdown(NSString *_Nullable markdown,
+                                                    NSDictionary<NSString *, NSString *> *bodyByComment);
 
 #ifdef __cplusplus
 }
