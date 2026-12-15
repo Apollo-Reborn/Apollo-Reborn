@@ -463,6 +463,12 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
         CGFloat cx = dripLeft + slot * (i + 0.3 + 0.4 * ApolloSnowCapRandom(&state));
         CGFloat w = MIN(slot * 0.3, 3.5 + 3.0 * ApolloSnowCapRandom(&state));
         CGFloat L = MIN(maxDrip, (0.3 + 0.7 * ApolloSnowCapRandom(&state)) * maxDrip);
+        // A round button has no room for a drip. As one stretches (a morph, a tab
+        // bar shrinking to its pill) a full-length drip would hang as a thin
+        // sliver, so drips shrink away as their slot narrows.
+        CGFloat room = MIN(1.0, MAX(0.0, (slot - 14.0) / 16.0));
+        w *= room;
+        L *= room;
         // A gentle wave up to the drip.
         [path addQuadCurveToPoint:CGPointMake(cx + w, face)
                      controlPoint:CGPointMake((cursor + cx + w) / 2.0, face + 0.5 + 2.5 * ApolloSnowCapRandom(&state))];
@@ -591,9 +597,13 @@ UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t s
 }
 
 void ApolloSnowPlaceCap(UIView *capView, UIView *target) {
+    if (!capView.superview) return;
+    ApolloSnowPlaceCapOverFrame(capView, target, [target convertRect:target.bounds toView:capView.superview]);
+}
+
+void ApolloSnowPlaceCapOverFrame(UIView *capView, UIView *target, CGRect frame) {
     if (![capView isKindOfClass:ApolloSnowCapView.class] || !capView.superview) return;
     ApolloSnowCapView *cap = (ApolloSnowCapView *)capView;
-    CGRect frame = [target convertRect:target.bounds toView:cap.superview];
     CGFloat rise = [cap apollo_rise], inset = [cap apollo_inset];
     CGRect capFrame = CGRectMake(CGRectGetMinX(frame) - inset, CGRectGetMinY(frame) - (rise + kApolloSnowCapHeadroom),
                                  CGRectGetWidth(frame) + 2 * inset, rise + kApolloSnowCapHeadroom + [cap apollo_hang]);
