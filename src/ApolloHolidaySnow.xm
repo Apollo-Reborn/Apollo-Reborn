@@ -4,10 +4,12 @@
 //
 // The snowfall is one touch-through view per app window, raised with a large
 // zPosition so presented screens (added later as window subviews) stay under
-// it without re-ordering subviews. It pauses while fullscreen media is up, in
-// Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
+// it without re-ordering subviews. It pauses while fullscreen media or the
+// photo picker is up, in Low Power Mode and, inside ApolloSnow, with Reduce
+// Motion on.
 
 #import <UIKit/UIKit.h>
+#import <PhotosUI/PhotosUI.h>
 #import <objc/runtime.h>
 #import "ApolloCommon.h"
 #import "ApolloHolidaySnow.h"
@@ -45,13 +47,14 @@ static Class sApolloHolidaySnowPlatterClass;
 // iOS 27's floating tab rail (the iPhone Duo's sidebar tabs) draws its capsule
 // here, outside the UITabBar.
 static Class sApolloHolidaySnowRailPlatterClass;
-// MediaViewerControllers on screen; weak so a leaked count can't pin snow off.
-static NSHashTable *sApolloHolidaySnowMediaViewers;
+// MediaViewerControllers and photo pickers on screen; weak so a leaked count
+// can't pin snow off.
+static NSHashTable *sApolloHolidaySnowPausingScreens;
 
 static BOOL ApolloHolidaySnowShouldFall(void) {
     if (!sHolidaySnowfallEnabled) return NO;
     if (NSProcessInfo.processInfo.isLowPowerModeEnabled) return NO;
-    return sApolloHolidaySnowMediaViewers.count == 0;
+    return sApolloHolidaySnowPausingScreens.count == 0;
 }
 
 // App content windows only: no keyboard, text-effects or alert windows.
@@ -82,7 +85,10 @@ static void ApolloHolidaySnowSyncWindow(UIWindow *window) {
         objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, snow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloLog(@"[HolidaySnow] Snowfall added to %@", NSStringFromClass(window.class));
     }
-    if (ApolloHolidaySnowShouldFall()) {
+    BOOL fall = ApolloHolidaySnowShouldFall();
+    // Hidden as well as cleared, so nothing of it covers the photo picker.
+    snow.hidden = !fall;
+    if (fall) {
         ApolloSnowStartSnowfall(snow);
     } else {
         ApolloSnowStopSnowfall(snow);
@@ -1152,23 +1158,44 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %hook _TtC6Apollo21MediaViewerController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    [sApolloHolidaySnowMediaViewers addObject:(id)self];
+    [sApolloHolidaySnowPausingScreens addObject:(id)self];
     if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
-    [sApolloHolidaySnowMediaViewers removeObject:(id)self];
+    [sApolloHolidaySnowPausingScreens removeObject:(id)self];
+    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+}
+%end
+%end
+
+// The photo picker draws in another process, and on device (seen on iOS 27.3)
+// it ignores taps while any of the app's layers sits over it, even one that
+// takes no touches. It inherits both methods from UIViewController.
+%group ApolloHolidaySnowPicker
+%hook UIViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (![self isKindOfClass:PHPickerViewController.class]) return;
+    [sApolloHolidaySnowPausingScreens addObject:self];
+    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    if (![self isKindOfClass:PHPickerViewController.class]) return;
+    [sApolloHolidaySnowPausingScreens removeObject:self];
     if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 %end
 %end
 
 %ctor {
-    sApolloHolidaySnowMediaViewers = [NSHashTable weakObjectsHashTable];
+    sApolloHolidaySnowPausingScreens = [NSHashTable weakObjectsHashTable];
     sApolloHolidaySnowPlatterClass = objc_getClass("UIKit._UITabBarPlatterView");
     sApolloHolidaySnowRailPlatterClass = objc_getClass("UIKit._UITabBarExpansionPlatterContainer");
     if (objc_getClass("_TtC6Apollo22ApolloTabBarController")) %init(ApolloHolidaySnowTabs);
     if (objc_getClass("_TtC6Apollo21MediaViewerController")) %init(ApolloHolidaySnowMedia);
+    %init(ApolloHolidaySnowPicker);
     %init(ApolloHolidaySnowBars);
     %init(ApolloHolidaySnowRailMenus);
     if (class_getInstanceMethod(UITabBar.class, @selector(_handleCurrentMorphTargetChange))) {
