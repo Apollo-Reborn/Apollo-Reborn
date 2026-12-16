@@ -47,8 +47,8 @@ static Class sApolloHolidaySnowPlatterClass;
 // iOS 27's floating tab rail (the iPhone Duo's sidebar tabs) draws its capsule
 // here, outside the UITabBar.
 static Class sApolloHolidaySnowRailPlatterClass;
-// MediaViewerControllers and photo pickers on screen; weak so a leaked count
-// can't pin snow off.
+// MediaViewerControllers, system pickers and share sheets on screen; weak so
+// a leaked count can't pin snow off.
 static NSHashTable *sApolloHolidaySnowPausingScreens;
 
 static BOOL ApolloHolidaySnowShouldFall(void) {
