@@ -4,9 +4,9 @@
 //
 // The snowfall is one touch-through view per app window, raised with a large
 // zPosition so presented screens (added later as window subviews) stay under
-// it without re-ordering subviews. It pauses while fullscreen media or the
-// photo picker is up, in Low Power Mode and, inside ApolloSnow, with Reduce
-// Motion on.
+// it without re-ordering subviews. It pauses while fullscreen media or a
+// system picker or share sheet is up, in Low Power Mode and, inside
+// ApolloSnow, with Reduce Motion on.
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
@@ -1169,21 +1169,31 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %end
 %end
 
-// The photo picker draws in another process, and on device (seen on iOS 27.3)
-// it ignores taps while any of the app's layers sits over it, even one that
-// takes no touches. It inherits both methods from UIViewController.
+// The photo picker, the Files picker (Backup Settings' export, #1911) and the
+// share sheet (Messages and other share extensions, #1910) draw in another
+// process, and on device (seen on iOS 27.3) they ignore taps while any of the
+// app's layers sits over them, even one that takes no touches. Each inherits
+// both methods from UIViewController.
+static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
+    return [controller isKindOfClass:PHPickerViewController.class] ||
+           [controller isKindOfClass:UIDocumentPickerViewController.class] ||
+           [controller isKindOfClass:UIActivityViewController.class];
+}
+
 %group ApolloHolidaySnowPicker
 %hook UIViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    if (![self isKindOfClass:PHPickerViewController.class]) return;
+    if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens addObject:self];
+    ApolloLog(@"[HolidaySnow] Paused for %@", NSStringFromClass([self class]));
     if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
-    if (![self isKindOfClass:PHPickerViewController.class]) return;
+    if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens removeObject:self];
+    ApolloLog(@"[HolidaySnow] Resumed after %@", NSStringFromClass([self class]));
     if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 %end
