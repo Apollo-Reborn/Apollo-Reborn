@@ -20,13 +20,24 @@
 @implementation UIImage
 + (instancetype)systemImageNamed:(__unused NSString *)name { return nil; }
 @end
-@interface UIAction : NSObject
+@interface UIMenuElement : NSObject
+@property (nonatomic, copy) NSString *title;
+@end
+@implementation UIMenuElement
+@end
+@interface UIMenu : UIMenuElement
+@property (nonatomic, copy) NSArray<UIMenuElement *> *children;
+@end
+@implementation UIMenu
+@end
+@interface UIAction : UIMenuElement
 @property (nonatomic, copy) void (^handler)(UIAction *);
 + (instancetype)actionWithTitle:(NSString *)title image:(UIImage *)image identifier:(id)identifier handler:(void (^)(UIAction *))handler;
 @end
 @implementation UIAction
-+ (instancetype)actionWithTitle:(__unused NSString *)title image:(__unused UIImage *)image identifier:(__unused id)identifier handler:(void (^)(UIAction *))handler {
++ (instancetype)actionWithTitle:(NSString *)title image:(__unused UIImage *)image identifier:(__unused id)identifier handler:(void (^)(UIAction *))handler {
     UIAction *action = [self new];
+    action.title = title;
     action.handler = handler;
     return action;
 }
@@ -70,6 +81,37 @@ static void DrainMainQueue(void) {
     Check(drained, @"main-queue work completed");
 }
 
+static UIAction *Action(NSString *title) {
+    return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action) {}];
+}
+
+static UIMenu *Menu(NSArray<UIMenuElement *> *children) {
+    UIMenu *menu = [UIMenu new];
+    menu.children = children;
+    return menu;
+}
+
+// The media menu replaces Apollo's, so it has to carry over Apollo's own
+// Download Video…, or Download GIF… on a silent clip (issue #1912): the same
+// action object, wherever it sits.
+static void CheckNativeDownload(void) {
+    UIAction *download = Action(@"Download Video…");
+    Check(ApolloFeedAlbumNativeDownload(Menu(@[Action(@"Copy Link"), Action(@"Share"), download])) == download,
+          @"finds Apollo's Download Video action");
+    Check(ApolloFeedAlbumNativeDownload(Menu(@[Action(@"Share"), Menu(@[Action(@"Copy Link"), download])])) == download,
+          @"finds Download Video in an inline submenu");
+    UIAction *silent = Action(@"Download GIF…");
+    Check(ApolloFeedAlbumNativeDownload(Menu(@[Action(@"Copy Link"), Action(@"Share"), Action(@"Open in Safari"), silent])) == silent,
+          @"finds Download GIF, which Apollo offers on a silent clip");
+    UIAction *plain = Action(@"Download Video");
+    Check(ApolloFeedAlbumNativeDownload(Menu(@[plain])) == plain, @"accepts the title without an ellipsis");
+    UIMenu *submenu = Menu(@[]);
+    submenu.title = @"Download Video…";
+    Check(!ApolloFeedAlbumNativeDownload(Menu(@[submenu, Action(@"Open in Safari"), Action(@"Save Video")])),
+          @"ignores other actions and a submenu of the same name");
+    Check(!ApolloFeedAlbumNativeDownload(nil), @"no native menu offers no download");
+}
+
 // +1 prevents a host-side autorelease from accidentally keeping the selection
 // alive after the simulated configuration releases it (masking the regression).
 static ApolloFeedAlbumMenuContext *Context(UIViewController *owner) NS_RETURNS_RETAINED;
@@ -82,6 +124,7 @@ static ApolloFeedAlbumMenuContext *Context(UIViewController *owner) {
 
 int main(void) {
     @autoreleasepool {
+        CheckNativeDownload();
         UIViewController *owner = [UIViewController new];
         owner.viewIfLoaded = [UIView new];
         owner.viewIfLoaded.window = [NSObject new];
