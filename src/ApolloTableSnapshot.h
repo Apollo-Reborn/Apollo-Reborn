@@ -10,18 +10,26 @@
 // submitting a batch to a table whose model Apollo changes on its own.
 // UITableView and Foundation must be declared by the caller (host tests
 // provide a small table double).
-static inline BOOL ApolloTableSnapshotIsStale(UITableView *table) {
+
+// YES when the data source's counts are the cached ones plus rowDelta rows in
+// changedSection (NSNotFound: no change at all), i.e. UIKit will accept a batch
+// that registers exactly those rows.
+static inline BOOL ApolloTableSnapshotMatchesChange(UITableView *table, NSInteger changedSection, NSInteger rowDelta) {
     id<UITableViewDataSource> source = table.dataSource;
-    if (!source) return NO;
+    if (!source) return YES;
     NSInteger sections = [source respondsToSelector:@selector(numberOfSectionsInTableView:)]
         ? [source numberOfSectionsInTableView:table] : 1;
-    if (sections != table.numberOfSections) return YES;
+    if (sections != table.numberOfSections) return NO;
     for (NSInteger section = 0; section < sections; section++) {
-        if ([source tableView:table numberOfRowsInSection:section] != [table numberOfRowsInSection:section]) {
-            return YES;
-        }
+        NSInteger expected = [table numberOfRowsInSection:section] + (section == changedSection ? rowDelta : 0);
+        if ([source tableView:table numberOfRowsInSection:section] != expected) return NO;
     }
-    return NO;
+    return YES;
+}
+
+// The counts changed without the table being told.
+static inline BOOL ApolloTableSnapshotIsStale(UITableView *table) {
+    return !ApolloTableSnapshotMatchesChange(table, NSNotFound, 0);
 }
 
 #endif
