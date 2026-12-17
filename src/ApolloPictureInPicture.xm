@@ -6151,6 +6151,20 @@ static UIMenu *PiPLongPressAddItem(UIMenu *menu, ApolloPiPLongPressContext *cont
     return [menu menuByReplacingChildren:children];
 }
 
+// ApolloFeedAlbumMenus swaps a feed video's whole menu for its media menu
+// (Copy Link, Save Video, Share), dropping the provider wrapped in the
+// configuration hook below. It asks for the press being built here, so its own
+// menu gets the item too.
+static ApolloPiPLongPressContext *sPiPLongPressWrapped;
+
+id ApolloPiP_LongPressInFlight(void) {
+    return sPiPLongPressWrapped;
+}
+
+UIMenu *ApolloPiP_MenuAddingLongPressItem(UIMenu *menu, id press) {
+    return press ? PiPLongPressAddItem(menu, (ApolloPiPLongPressContext *)press) : menu;
+}
+
 %hook _TtC6Apollo19PostCellActionTaker
 
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
@@ -6194,7 +6208,14 @@ static UIMenu *PiPLongPressAddItem(UIMenu *menu, ApolloPiPLongPressContext *cont
     UIMenu *(^provider)(NSArray *) = ^UIMenu *(NSArray *suggested) {
         return PiPLongPressAddItem(nativeProvider(suggested), context);
     };
-    id configuration = %orig(identifier, previewProvider, provider);
+    ApolloPiPLongPressContext *previousWrapped = sPiPLongPressWrapped;
+    sPiPLongPressWrapped = context;
+    id configuration = nil;
+    @try {
+        configuration = %orig(identifier, previewProvider, provider);
+    } @finally {
+        sPiPLongPressWrapped = previousWrapped;
+    }
     objc_setAssociatedObject(configuration, &kPiPLongPressContextKey, context, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return configuration;
 }

@@ -2231,6 +2231,12 @@ static void UnmuteInlineVideoForVolumeButton(void) {
         ApolloLog(@"[VideoUnmute] Volume button: the PiP card is playing with sound - leaving videos muted");
         return;
     }
+    // A YouTube video in system PiP is the one being turned up: the tap sent
+    // below would count as the user choosing a feed video, and pause it.
+    if (ApolloYTPiP_HoldsBackAutomaticUnmute()) {
+        ApolloLog(@"[VideoUnmute] Volume button: a YouTube video is playing in PiP - leaving videos muted");
+        return;
+    }
 
     __block id chosenNode = nil;
     __block AVPlayer *chosenPlayer = nil;
