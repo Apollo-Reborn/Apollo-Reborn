@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+#import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -33,6 +34,7 @@ static char kApolloTabBarOriginalTitleKey;
 static char kApolloTabBarOriginalImageInsetsKey;
 static char kApolloTabBarOriginalAccessibilityLabelKey;
 static char kApolloTabBarGeneratedAccessibilityLabelKey;
+static char kApolloTabBarRevealPendingKey;
 
 // All UIKit mutations below synchronously re-enter the UITabBarItem hooks. A
 // narrow guard distinguishes our apply/restore writes from Apollo's real title
@@ -225,14 +227,17 @@ static BOOL ApolloTabBarLayerHasFilterNamed(CALayer *layer, NSString *name) {
 // at that moment, and never looks again. With Icon-Only on the titles are
 // empty then, so after Icon-Only is turned off the labels stay hidden until
 // the next rotation. A label holder is otherwise always at alpha 1 with no
-// blur, empty title or not, so put back any that the rail left hidden. Only a
-// bar known to be expanded: a minimized or morphing one hides its labels on
-// purpose.
+// blur, empty title or not, so put back any that the rail left hidden. Only
+// the bar's own platter: while the bar opens, the minimized pill (the plain
+// _UITabBarPlatterView next to it) still holds its tab with the label hidden
+// on purpose.
 static NSUInteger ApolloTabBarRevealFadedTitles(UITabBar *tabBar) {
-    BOOL known = NO;
-    if (ApolloTabBarVisualMorphTarget(tabBar, &known) != 0 || !known) return 0;
+    if (!ApolloClassUITabBarItemPlatterView) return 0;
     NSUInteger revealed = 0;
-    NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:tabBar];
+    NSMutableArray<UIView *> *pending = [NSMutableArray array];
+    for (UIView *child in tabBar.subviews) {
+        if ([child isKindOfClass:ApolloClassUITabBarItemPlatterView]) [pending addObject:child];
+    }
     while (pending.count) {
         UIView *view = pending.lastObject;
         [pending removeLastObject];
@@ -249,17 +254,35 @@ static NSUInteger ApolloTabBarRevealFadedTitles(UITabBar *tabBar) {
     return revealed;
 }
 
+// Shows the labels only on a bar known to be expanded. A minimized or morphing
+// one hides its labels on purpose, so remember it and finish when UIKit reports
+// the bar expanded (_handleCurrentMorphTargetChange below).
+static void ApolloTabBarRevealOrDefer(UITabBar *tabBar) {
+    BOOL known = NO;
+    NSInteger morph = ApolloTabBarVisualMorphTarget(tabBar, &known);
+    BOOL defer = known && morph != 0;
+    objc_setAssociatedObject(tabBar, &kApolloTabBarRevealPendingKey,
+                             defer ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (defer) {
+        ApolloLog(@"[TabBarTitles] Bar not expanded (morph target %ld), showing labels when it opens",
+                  (long)morph);
+        return;
+    }
+    if (!known) return;
+    NSUInteger revealed = ApolloTabBarRevealFadedTitles(tabBar);
+    if (revealed > 0) {
+        ApolloLog(@"[TabBarTitles] Showed %lu label(s) UIKit left hidden after the side rail",
+                  (unsigned long)revealed);
+    }
+}
+
 static void ApolloTabBarApplyIconOnlyToBar(UITabBar *tabBar) {
     BOOL restoredTitles = NO;
     for (UITabBarItem *item in tabBar.items) {
         if (ApolloTabBarApplyIconOnlyToItem(item)) restoredTitles = YES;
     }
     if (!restoredTitles) return;
-    NSUInteger revealed = ApolloTabBarRevealFadedTitles(tabBar);
-    if (revealed > 0) {
-        ApolloLog(@"[TabBarTitles] Showed %lu label(s) UIKit left hidden after the side rail",
-                  (unsigned long)revealed);
-    }
+    ApolloTabBarRevealOrDefer(tabBar);
 }
 
 static NSUInteger ApolloTabBarApplyToViewTree(UIView *view) {
@@ -360,7 +383,32 @@ static void ApolloTabBarRefreshVisibleBars(NSString *reason) {
 
 %end
 
+// iOS 26 and later (private): UIKit calls this when the bar starts to minimize
+// or expand.
+%group ApolloTabBarTitlesMorph
+%hook UITabBar
+
+- (void)_handleCurrentMorphTargetChange {
+    %orig;
+    if (!objc_getAssociatedObject(self, &kApolloTabBarRevealPendingKey)) return;
+    if (ApolloTabBarIconOnlyEnabled()) {
+        objc_setAssociatedObject(self, &kApolloTabBarRevealPendingKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    ApolloTabBarRevealOrDefer(self);
+}
+
+%end
+%end
+
 %ctor {
+    %init;
+    if (class_getInstanceMethod(UITabBar.class, @selector(_handleCurrentMorphTargetChange))) {
+        %init(ApolloTabBarTitlesMorph);
+        ApolloLog(@"[TabBarTitles] Morph target hook installed (labels wait for a minimized bar to open)");
+    }
+
     // Fail-soft fallback: the native row is normally hidden after being moved
     // to Interface. If Apollo's table shape changes and the hide matcher stops
     // finding it, keep the duplicate coherent while Icon-Only is active.
