@@ -1,13 +1,12 @@
 #import "ApolloPiPPolicy.h"
 
-// Design doc "Settings" > 1: the card holds the sound only while it is the
-// active card, unmuted, playing, and has an audio track worth protecting (GIFs
+// The card holds the sound only while it is the active card, unmuted, playing, and has an audio track worth protecting (GIFs
 // have none). A muted, paused or finished card lets the feed behave normally.
 BOOL ApolloPiPCardHoldsSound(BOOL active, BOOL muted, BOOL playing, BOOL gifContent) {
     return active && !muted && playing && !gifContent;
 }
 
-// Design doc "Settings" > 1 and "Tapping the speaker on another video...".
+// What another video's request for the sound does, per "When Another Video Gets Sound".
 ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, ApolloPiPSoundRequest request, BOOL cardHoldsSound) {
     switch (mode) {
         case ApolloPiPSoundConflictKeepSound:
@@ -22,13 +21,12 @@ ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, 
         case ApolloPiPSoundConflictClosePiP:
         default:
             // The card closes only when it holds the sound, for every request
-            // kind (design doc: "This only applies while the card holds the
-            // sound"). A muted, paused or finished card stays up.
+            // kind. A muted, paused or finished card stays up.
             return cardHoldsSound ? ApolloPiPConflictActionCloseCard : ApolloPiPConflictActionAllow;
     }
 }
 
-// Design doc "Settings" > 2. GIFs have no sound and no mute button, so never.
+// GIFs have no sound and no mute button, so never.
 BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent) {
     if (gifContent) return NO;
     switch (mode) {
@@ -39,13 +37,12 @@ BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry,
     }
 }
 
-// Design doc "Remember: your taps count...": only feed-origin cards write the
-// feed memory; comments- and fullscreen-origin taps do not.
+// Only feed-origin cards write the feed's "Remember" memory; comments- and fullscreen-origin taps do not.
 BOOL ApolloPiPTapCountsTowardFeedRemember(ApolloPiPCardOrigin origin) {
     return origin == ApolloPiPCardOriginFeed;
 }
 
-// Design doc "Closing the card": 2 Always -> unmuted, 1 Remember from Full
+// 2 Always -> unmuted, 1 Remember from Full
 // Screen -> copy the card's mute state, 0 Default (and anything else) -> muted.
 BOOL ApolloPiPHeaderMutedAfterCardClose(NSInteger unmuteCommentsMode, BOOL cardMuted) {
     switch (unmuteCommentsMode) {
@@ -56,9 +53,8 @@ BOOL ApolloPiPHeaderMutedAfterCardClose(NSInteger unmuteCommentsMode, BOOL cardM
     }
 }
 
-// Design doc "Settings" > 3, "Return Video to Post When Scrolled Back"
-// (docs/pip-sound-and-return-design.md): a comments-header video only counts if it is the
-// card's own home node (tapping into comments moves the video into the header
+// "Return Video to Post": a comments-header video only counts if it is the card's
+// own home node (tapping into comments moves the video into the header
 // with either setting); otherwise a still-visible pinned home always holds, and
 // an unpinned card holds only when not returning to the post.
 BOOL ApolloPiPShouldHoldOverVisibleHome(BOOL returnToPost, BOOL pinnedHomeStillOnScreen, BOOL inCommentsHeader, BOOL isCardsOwnHomeNode) {
@@ -91,13 +87,12 @@ BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nul
     return !owner || [owner isEqualToString:reportKey];
 }
 
-// Design doc "Settings" > 1: stored 0/1 map to their case, anything else
-// (including negatives) falls back to the default, Close PiP.
+// Stored 0/1 map to their case, anything else (including negatives) falls back to the default, Close PiP.
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
     return (stored == 0 || stored == 1) ? (ApolloPiPSoundConflict)stored : ApolloPiPSoundConflictClosePiP;
 }
 
-// Design doc "Settings" > 2: same shape, default is Never.
+// Same shape, default is Never.
 ApolloPiPUnmuteOnOpen ApolloPiPUnmuteOnOpenFromStored(NSInteger stored) {
     return (stored == 0 || stored == 1) ? (ApolloPiPUnmuteOnOpen)stored : ApolloPiPUnmuteOnOpenNever;
 }

@@ -773,8 +773,7 @@ static void ActivatePlaybackAudioSession(void) {
     if (error) ApolloLogError(@"[VideoUnmute] setActive:YES error: %@", error);
 }
 
-// Feed mute-button indicator (design doc, "Feed mute-button indicator",
-// variant A): a small PiP badge on a feed video's mute button while it is
+// Feed mute-button indicator: a small PiP badge on a feed video's mute button while it is
 // silent because the card holds the sound (PiP Keeps Sound). It tells the user
 // why the video is silent; tapping the speaker still takes the sound.
 //
@@ -1079,7 +1078,7 @@ static BOOL UnmuteRichMediaNode(id richMediaNode, id videoNode) {
     // the hold-back gate above already declined the PiP Keeps Sound case.
     ApolloPiP_YieldAudioToPlayer(player, ApolloPiPSoundRequestAutomatic, ApolloPiP_CardHoldsSound());
     // Same for a YouTube video in system PiP: it pauses when an Apollo video
-    // deliberately takes the sound (design doc ruling; no setting).
+    // deliberately takes the sound.
     ApolloYTPiP_PauseForAppAudio(@"an Apollo video is being auto-unmuted");
 
     // Even when the player is already unmuted (e.g. re-entry from feed where
@@ -2596,7 +2595,7 @@ static BOOL PlayerWasDeliberatelyStopped(AVPlayer *player);
     // Whether the PiP card held the sound, read BEFORE %orig: Apollo's native
     // unmute (VideoSharingManager.setActiveAudioPlayer) mutes the card's
     // player inside %orig, so a reading taken afterwards would say the card
-    // never had it (Review Focus 2).
+    // never had it.
     BOOL pipHeldSound = ApolloPiP_CardHoldsSound();
     BOOL isFeedVideo = !ApolloReadBoolIvar(self, "isShownInCommentsHeader", NO);
     BOOL wasMutedAndPaused = playerForResume

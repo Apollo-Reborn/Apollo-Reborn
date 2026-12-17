@@ -53,7 +53,7 @@ static NSString *const kYTPiPMessageName = @"apolloYouTubePiP";
 
 // How long after the window hides to decide whether the video went into PiP.
 // WebKit's presentation-mode event can arrive after the window-hidden
-// notification; the spike measured it landing within this window.
+// notification; on a device it landed within this window.
 static const NSTimeInterval kYTPiPModeSettleDelay = 0.6;
 
 // The video's last reported presentation mode. The message handler cannot see
@@ -88,7 +88,7 @@ static NSString *sYTPiPOwnerKey = nil;
 @end
 
 // Weak controller keys (a controller that goes away drops its entry) to strong
-// entries. At most one per controller, the FIRST kept (the spike's device-proven
+// entries. At most one per controller, the FIRST kept (the device-proven
 // behaviour). Only touched on the main thread.
 static NSMapTable<id, ApolloYTPiPHeldTeardown *> *sYTPiPHeld;
 
@@ -436,7 +436,7 @@ static void ApolloYTPiPNoteHoldChanged(BOOL wasHolding, NSString *why) {
 // (see kYTPiPScript). The request is asynchronous, so the script itself checks
 // at execution time that each video is still in picture-in-picture: a request
 // that lands after PiP ended must not pause a video playing inline or
-// fullscreen again. No setting: the ruling is fixed (design doc).
+// fullscreen again. No setting: the ruling is fixed.
 void ApolloYTPiP_PauseForAppAudio(NSString *why) {
     if (![sYTPiPMode isEqualToString:@"picture-in-picture"]) return;
     WKWebView *webView = sYTPiPCurrentWebView;
@@ -757,7 +757,7 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
     // Register the teardown right away so a new player starting inside the
     // settle window below still finds and runs it. The notification can fire
     // more than once per PiP session: the FIRST entry per controller is kept
-    // (the spike's device-proven behaviour) and later ones are dropped, so the
+    // (the device-proven behaviour) and later ones are dropped, so the
     // teardown runs exactly once.
     ApolloYTPiPHeldTeardown *registeredEntry = nil;
     {

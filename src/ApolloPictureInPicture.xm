@@ -926,8 +926,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // interrupt the user's music for a silent GIF) nor block Apollo's Ambient
 // downgrade; the mute button is hidden for it too.
 @property (nonatomic, assign) BOOL cardIsGifContent;
-// Where the card's video came from (design doc, "Sound rules in detail"): the
-// comments scroll-away (Comments), the feed long-press (Feed), or the
+// Where the card's video came from: the comments scroll-away (Comments), the feed long-press (Feed), or the
 // fullscreen button (Fullscreen for an owned player; a shared player takes
 // the screen the viewer was presented over). Set at every takeover.
 @property (nonatomic, assign) ApolloPiPCardOrigin cardOrigin;
@@ -947,7 +946,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // A fullscreen viewer of a DIFFERENT post is opening (MediaPageViewController
 // viewWillAppear:). The conflict decision waits for the viewer's player
 // (MediaViewerController viewDidLayoutSubviews): a viewer that adopts the
-// card's own player is not "another video" (Review Focus 5).
+// card's own player is not "another video".
 @property (nonatomic, assign) BOOL viewerDecisionPending;
 // -cardHoldsSound when that viewer started opening, before Apollo's
 // fullscreen unmute could mute the card through activeAudioPlayer.
@@ -1075,8 +1074,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // Hide the node's layers drawing the card's player (also called by the back-pop walk
 // for a partly visible cell that gets no hold).
 - (void)hidePinnedLayersOfVideoNode:(id)videoNode richMediaNode:(id)richMediaNode;
-// Design doc "Settings" > 3, Return Video to Post When Scrolled Back: YES while
-// the card holds over a visible home (pinned, or the toggle is OFF), with that
+// Return Video to Post: YES while the card holds over a visible home (pinned, or the toggle is OFF), with that
 // home's inline layers hidden so Apollo's poster shows. Set by each visible
 // event that holds, cleared by the owning handler's offscreen branch, by a
 // reused home cell, and by -unpin. A hold is not a hand-back: the card keeps
@@ -1099,7 +1097,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 - (void)notePinnedHomeOffscreen:(id)videoNode;
 // The held home (homeVisibleUnderCard) is no longer visible: clear the hold.
 - (void)noteHeldHomeOffscreenForVideoNode:(id)videoNode;
-// Design doc, "Settings" > 1: active, unmuted, playing and not GIF content.
+// Active, unmuted, playing and not GIF content.
 - (BOOL)cardHoldsSound;
 // Report a change of -cardHoldsSound to ApolloVideoUnmute (claim at once,
 // release debounced and re-checked; synchronous once the card is gone).
@@ -1932,8 +1930,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     ApolloLog(@"[PiP] Pinned card's home left the screen — scroll-back will restore inline");
 }
 
-// Design doc "Settings" > 3, Return Video to Post When Scrolled Back. YES while
-// the card must keep floating over this visible home video (a feed cell, or a
+// Return Video to Post. YES while the card must keep floating over this visible home video (a feed cell, or a
 // comments header when inCommentsHeader): a pinned card until its home has
 // left the screen once, and any card while the toggle is OFF — except a
 // comments header that is not the card's own home node, which always takes
@@ -1945,7 +1942,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 //
 // No observer for the toggle: the policy reads sPiPReturnToPost on every
 // visible event, so turning it ON mid-hold makes the next event for the held
-// home hand the video back (Review Focus 5); turning it OFF makes the next one
+// home hand the video back; turning it OFF makes the next one
 // hold.
 - (BOOL)holdsVisibleHomeForVideoNode:(id)videoNode richMediaNode:(id)richMediaNode
                     inCommentsHeader:(BOOL)inCommentsHeader {
@@ -2334,7 +2331,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 }
 
 // =============================================================================
-// MARK: Holding the sound (design doc, "Settings" > 1)
+// MARK: Holding the sound
 // =============================================================================
 
 // "Unmuted" means deliberately audible, not raw player.muted: a fresh comments
@@ -3487,8 +3484,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // downgraded the session meanwhile (see the play branch below).
         if ([self cardIsDeliberatelyAudible]) self.sessionClaimedAudibly = YES;
         [player pause];
-        // A paused card does not hold the sound (design doc): release now,
-        // not after the loop-end debounce.
+        // A paused card does not hold the sound: release now, not after the loop-end debounce.
         [self noteExplicitSoundStop:@"paused by the user"];
     } else {
         // With looping off, a finished video is parked at the end; tapping play
@@ -3679,8 +3675,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             [self resumeIfPausedShortlyAfterMute];
         }
     }
-    // Design doc "Remember: your taps count": a speaker tap on a feed-origin
-    // card is the user's choice, in both directions. NoteFeedMuteButtonChoice
+    // "Remember" follows the user's taps: a speaker tap on a feed-origin card is the user's choice, in both directions. NoteFeedMuteButtonChoice
     // is itself gated on Remember mode. Only this tap path writes it.
     if (ApolloPiPTapCountsTowardFeedRemember(self.cardOrigin)) {
         ApolloLog(@"[PiP] Card speaker tap (origin=feed, now %@) - noting it for feed Remember",
@@ -4640,8 +4635,7 @@ BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
     ApolloPiPController *controller = sPiPSharedController;
     if (!controller) return NO;
     // The in-app card blocks the downgrade only while it actually holds the
-    // sound (design doc: "This only applies while the card holds the sound"):
-    // playing, deliberately audible, not GIF content. The live state first;
+    // sound: playing, deliberately audible, not GIF content. The live state first;
     // when it says no, the debounced report still counts until it settles
     // (0.3 s, -noteSoundHoldingChanged): a looping card's rate reads 0 for a
     // moment at the loop end, and another video's mute dance landing in that
@@ -4766,7 +4760,7 @@ void ApolloPiP_NoteInlinePlayerMuted(AVPlayer *player) {
 // BEFORE the request could change it: Apollo's native unmute
 // (VideoSharingManager.setActiveAudioPlayer, sub_1005e6124) has ALREADY muted
 // our player by the time the mute-button hook calls this after %orig, so a
-// reading taken here would say the card never had the sound (Review Focus 2).
+// reading taken here would say the card never had the sound.
 // The close path likewise does not gate on owned.muted, for the same reason.
 // Same content (the PiP's own video / its shared inline counterpart) is the
 // same AVPlayer object and never matches.
@@ -5068,11 +5062,10 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
     NSString *appearReason = !coveredByPush ? @"unknown (treated as back-pop)"
         : backPop ? @"back-pop" : @"modal dismissal or tab switch";
 
-    // Return Video to Post OFF (design doc "Settings" > 3): the walk never
-    // restores the video. With the card's cell visible the card holds over it
+    // Return Video to Post OFF: the walk never restores the video. With the card's cell visible the card holds over it
     // (poster inline, card keeps playing); without it the card stays up as it
     // is. The non-shareable dismissal and the not-on-screen dismissal below
-    // are skipped too (Review Focus 3): with the toggle OFF only the user
+    // are skipped too: with the toggle OFF only the user
     // closes the card. A pinned card whose home is still on screen returned
     // above. viewDidAppear:, not a visibility tick, so walking visibleCells is
     // safe here.
@@ -5499,7 +5492,7 @@ static void PiPScheduleFullscreenFixup(AVPlayer *player, BOOL wasMuted, BOOL was
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         fixup(YES);
-        // Drop the F2 shield after the first fixup has had its chance to claim
+        // Drop the audible-handoff shield after the first fixup has had its chance to claim
         // Playback. Clear even when fixup returned early (card gone) — otherwise
         // a stale YES would keep blocking Ambient forever for this token.
         if (sFSPiPRequestToken == handoffToken) sFSPiPAudibleHandoff = NO;
@@ -5576,7 +5569,7 @@ static void PiPResolveFullscreenPiPRequest(void) {
         }
         wasMuted = PiPFullscreenWasMutedAfterUnmuteOnOpen(controller, player, wasMuted, wasPlaying);
         // "Unmute When Opened" can turn a muted tap into an audible card, or
-        // the reverse — recompute the F2 shield from the post-preference state.
+        // the reverse — recompute the audible-handoff shield from the post-preference state.
         sFSPiPAudibleHandoff = !wasMuted && wasPlaying;
         if (sFSPiPAudibleHandoff) {
             ApolloLog(@"[PiP] Fullscreen PiP: audible handoff — holding the audio session through the dismissal until the card claims it");
@@ -5596,7 +5589,7 @@ static void PiPResolveFullscreenPiPRequest(void) {
     }
     wasMuted = PiPFullscreenWasMutedAfterUnmuteOnOpen(controller, player, wasMuted, wasPlaying);
     // "Unmute When Opened" can turn a muted tap into an audible card, or
-    // the reverse — recompute the F2 shield from the post-preference state.
+    // the reverse — recompute the audible-handoff shield from the post-preference state.
     sFSPiPAudibleHandoff = !wasMuted && wasPlaying;
     if (sFSPiPAudibleHandoff) {
         ApolloLog(@"[PiP] Fullscreen PiP: audible handoff — holding the audio session through the dismissal until the card claims it");
@@ -6037,7 +6030,7 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
     // post (armed by MediaPageViewController viewWillAppear:). Decided only now
     // that the viewer's player is known: a viewer that adopted the card's own
     // player (a nil-link card's own video) is not another video, and pausing
-    // it here would open fullscreen stopped (Review Focus 5). The branches
+    // it here would open fullscreen stopped. The branches
     // above run first, so an adopted or same-content card is already gone
     // (teardown clears the flag) and never reaches the decision.
     UIViewController *soundPager = PiPMediaPageVCForChild((UIViewController *)self);
@@ -6090,8 +6083,7 @@ static char kPiPPagerAppearedKey;
 }
 
 // "When Another Video Gets Sound": a fullscreen viewer of a DIFFERENT post is
-// another video getting the sound (operator's decision; design doc, "Tapping
-// the speaker on another video..."). Record whether the card holds the sound
+// another video getting the sound. Record whether the card holds the sound
 // now, before the viewer's player exists and Apollo's fullscreen unmute
 // (VideoSharingManager.activeAudioPlayer) can mute the card; the decision
 // itself waits for MediaViewerController viewDidLayoutSubviews, where the
@@ -6252,7 +6244,7 @@ static char kPiPPagerAppearedKey;
 %end
 
 // ---------------------------------------------------------------------------
-// Feed long-press → "Picture in Picture" (explicit entry, E2). A large feed
+// Feed long-press → "Picture in Picture" (explicit entry). A large feed
 // cell's context menu (PostCellActionTaker) gains a first item when the press
 // lands on a playing inline video; choosing it pins the card over the visible
 // cell (see `pinned`). Comments headers keep their own media menu

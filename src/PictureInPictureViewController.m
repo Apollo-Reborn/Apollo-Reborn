@@ -163,8 +163,8 @@ static NSArray<NSString *> *PiPUnmuteOnOpenTitles(void) {
 
     ApolloSettingsRow *returnToPost =
         [self switchRowWithID:@"returnToPost"
-                        title:@"Return Video to Post When Scrolled Back"
-                  description:@"When off, the miniplayer keeps playing until you close it."
+                        title:@"Return Video to Post"
+                  description:@"When you scroll back to it. Otherwise it plays until you close it."
                          isOn:^BOOL { return sPiPReturnToPost; }
                       enabled:inAppEnabled
                        action:@selector(returnToPostChanged:)];
@@ -282,7 +282,7 @@ static NSArray<NSString *> *PiPUnmuteOnOpenTitles(void) {
                                          footer:nil
                                            rows:@[ skipButtons, skipSeconds, progressBar ]],
         [ApolloSettingsSection sectionWithTitle:@"System PiP"
-                                         footer:@"This doesn't apply to fullscreen videos, which Apollo already supports. "
+                                         footer:@"Also lets YouTube videos play in PiP. Other fullscreen videos already can. "
                                                 @"In feeds, only unmuted videos can trigger it."
                                            rows:@[ nativeEnabled ]],
         [ApolloSettingsSection sectionWithTitle:@"Global Options"

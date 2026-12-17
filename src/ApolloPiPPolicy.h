@@ -1,8 +1,6 @@
 // ApolloPiPPolicy: every sound decision the in-app PiP card makes, as pure
 // functions. Foundation only (no UIKit, no Apollo headers) so the logic compiles
 // into the host-side harness: tests/run_pip_policy_tests.sh.
-//
-// Design reference: docs/pip-sound-and-return-design.md.
 
 #import <Foundation/Foundation.h>
 
@@ -47,22 +45,22 @@ typedef NS_ENUM(NSInteger, ApolloPiPConflictAction) {
     ApolloPiPConflictActionCloseCard = 4,  // card closes
 };
 
-// Design doc, "Settings" > 1. "When Another Video Gets Sound": a card holds the
-// sound when it is active, unmuted, playing and not GIF content.
+// "When Another Video Gets Sound": a card holds the sound when it is active, unmuted,
+// playing and not GIF content.
 FOUNDATION_EXPORT BOOL ApolloPiPCardHoldsSound(BOOL active, BOOL muted, BOOL playing, BOOL gifContent);
 
-// Design doc, "Settings" > 1 and "Sound rules in detail" > "Tapping the speaker
-// on another video while the card has sound": the action for a request.
+// "When Another Video Gets Sound": what happens to the card, and to the other
+// video's request for the sound.
 FOUNDATION_EXPORT ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, ApolloPiPSoundRequest request, BOOL cardHoldsSound);
 
-// Design doc, "Settings" > 2. "Unmute When Opened".
+// "Unmute When Opened".
 FOUNDATION_EXPORT BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent);
 
-// Design doc, "Sound rules in detail" > "Remember: your taps count, automatic
-// changes don't".
+// "Remember" follows the user's taps, never an automatic change: whether a tap on
+// this card counts.
 FOUNDATION_EXPORT BOOL ApolloPiPTapCountsTowardFeedRemember(ApolloPiPCardOrigin origin);
 
-// Design doc, "Sound rules in detail" > "Closing the card" (comments-origin).
+// A comments card closed: whether its header ends up muted.
 // unmuteCommentsMode is sUnmuteCommentsVideos: 0 Default, 1 Remember from Full
 // Screen, 2 Always.
 FOUNDATION_EXPORT BOOL ApolloPiPHeaderMutedAfterCardClose(NSInteger unmuteCommentsMode, BOOL cardMuted);
@@ -95,7 +93,7 @@ FOUNDATION_EXPORT NSString *_Nullable ApolloPiPYouTubeOwnerAfterModeReport(NSStr
 // report does; with one, only the owner's. A nil key with an owner set is NO.
 FOUNDATION_EXPORT BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey);
 
-// Design doc, "Settings" > 1 and 2: stored value -> enum, out of range -> default (2).
+// Stored value -> enum, out of range -> default (2).
 FOUNDATION_EXPORT ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored);
 FOUNDATION_EXPORT ApolloPiPUnmuteOnOpen ApolloPiPUnmuteOnOpenFromStored(NSInteger stored);
 
