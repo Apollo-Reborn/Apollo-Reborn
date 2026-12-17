@@ -317,9 +317,15 @@ static NSArray<UITableView *> *ApolloDuoFoldAnchorTables(UITabBarController *tab
 static void ApolloDuoCaptureFoldAnchor(UITableView *table) {
     if (!table.window || table.indexPathsForVisibleRows.count == 0) return;
     CGFloat visibleTop = table.contentOffset.y + table.adjustedContentInset.top;
-    for (NSIndexPath *path in table.indexPathsForVisibleRows) {
+    NSArray<NSIndexPath *> *paths = table.indexPathsForVisibleRows;
+    // A table at its top stays there. Its first row can be hidden (the thread's
+    // media row beside the Post & Comments column has no height), and the next
+    // one would come back scrolled up to the edge.
+    BOOL atTop = visibleTop <= 0.5 && [table numberOfRowsInSection:0] > 0;
+    if (atTop) paths = @[[NSIndexPath indexPathForRow:0 inSection:0]];
+    for (NSIndexPath *path in paths) {
         CGRect rect = [table rectForRowAtIndexPath:path];
-        if (CGRectGetMaxY(rect) <= visibleTop) continue;
+        if (!atTop && CGRectGetMaxY(rect) <= visibleTop) continue;
         // Store the offset as a fraction of the row so a row that rewraps to
         // a different height keeps the same part on screen. A grouped table
         // can also rest on the header above its first row: keep that lead-in.
@@ -355,8 +361,8 @@ static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
     [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
 }
 
-// The same anchor for a table another module re-hosts on a fold (the Settings
-// pages, ApolloDuoSplitView).
+// The same anchor for a table another module re-hosts on a fold (an open thread
+// and the Settings pages, ApolloDuoSplitView).
 //
 // An unfold can reach the app as a safe-area change one layout pass before the
 // size change (it does in the Duo simulator), and UITableView drops its
@@ -423,6 +429,20 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
     UIViewController *active = sApolloDuoActiveComments;
     if (active != owner) ApolloDuoCoverAdjustJumpButton(active);
     sApolloDuoClampingFloatingButton = NO;
+}
+
+// Apollo's ASTableViewController scrolls its list to the top once, in the first
+// viewDidLayoutSubviews that finds a top safe area (isFirstRealLayoutPass). A
+// push onto the cover lays the page out again when that safe area arrives. On
+// the unfolded display the thread is laid out once, before it is in the window
+// and has one, so the scroll stayed due and the first fold or rotation sent the
+// reader back to the top of the thread. Ask for that layout as the page opens.
+static void ApolloDuoFinishFirstCommentsLayout(UIViewController *comments) {
+    static char finishedKey;
+    UIView *view = comments.viewIfLoaded;
+    if (view.safeAreaInsets.top <= 0.0 || objc_getAssociatedObject(comments, &finishedKey)) return;
+    objc_setAssociatedObject(comments, &finishedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [view setNeedsLayout];
 }
 
 %group ApolloDuoRailTabs
@@ -668,6 +688,7 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
 - (void)viewSafeAreaInsetsDidChange {
     %orig;
     ApolloDuoCoverAdjustJumpButton((UIViewController *)self);
+    ApolloDuoFinishFirstCommentsLayout((UIViewController *)self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
