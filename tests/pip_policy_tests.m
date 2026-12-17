@@ -120,6 +120,28 @@ static void TestHandoffShouldBeAudible(void) {
     CHECK(ApolloPiPHandoffShouldBeAudible(NO, YES, YES), "audible decided since, was muted: audible");
 }
 
+// YouTube PiP ownership: the reviewer's two-<video> scenario.
+static void TestYouTubePiPOwnership(void) {
+    NSString *owner = nil;
+    CHECK(ApolloPiPYouTubeReportIsFromOwner(owner, @"A"), "no owner: A's play counts");
+    owner = ApolloPiPYouTubeOwnerAfterModeReport(owner, @"A", @"picture-in-picture");
+    CHECK([owner isEqualToString:@"A"], "A enters PiP: A owns");
+    CHECK(!ApolloPiPYouTubeReportIsFromOwner(owner, @"B"), "B's pause rejected");
+    CHECK(ApolloPiPYouTubeReportIsFromOwner(owner, @"A"), "A's pause accepted");
+    owner = ApolloPiPYouTubeOwnerAfterModeReport(owner, @"B", @"inline");
+    CHECK([owner isEqualToString:@"A"], "B inline: owner stays A");
+    owner = ApolloPiPYouTubeOwnerAfterModeReport(owner, @"A", @"fullscreen");
+    CHECK([owner isEqualToString:@"A"], "A restored to fullscreen: owner stays A");
+    owner = ApolloPiPYouTubeOwnerAfterModeReport(owner, @"A", @"inline");
+    CHECK(owner == nil, "A inline: owner cleared");
+    CHECK(ApolloPiPYouTubeReportIsFromOwner(owner, @"B"), "owner cleared: B's reports accepted");
+
+    owner = ApolloPiPYouTubeOwnerAfterModeReport(@"A", @"B", @"picture-in-picture");
+    CHECK([owner isEqualToString:@"B"], "B enters PiP while A owns: B owns");
+    CHECK(!ApolloPiPYouTubeReportIsFromOwner(@"A", nil), "nil key with an owner rejected");
+    CHECK(ApolloPiPYouTubeReportIsFromOwner(nil, nil), "nil key without an owner accepted");
+}
+
 int main(void) {
     @autoreleasepool {
         TestShouldHoldOverVisibleHome();
@@ -131,6 +153,7 @@ int main(void) {
         TestStoredValues();
         TestHandoffShouldPlay();
         TestHandoffShouldBeAudible();
+        TestYouTubePiPOwnership();
     }
     if (sFailures) {
         fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);

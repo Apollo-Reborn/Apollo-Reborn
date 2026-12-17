@@ -79,6 +79,18 @@ BOOL ApolloPiPHandoffShouldBeAudible(BOOL wasAudible, BOOL soundDecidedSince, BO
     return soundDecidedSince ? latestSoundDecisionIsAudible : wasAudible;
 }
 
+// YouTube PiP ownership: see the header. A nil reportKey never becomes owner.
+NSString *_Nullable ApolloPiPYouTubeOwnerAfterModeReport(NSString *_Nullable owner, NSString *_Nullable reportKey, NSString *mode) {
+    if ([mode isEqualToString:@"picture-in-picture"]) return reportKey ?: owner;
+    if (!ApolloPiPYouTubeReportIsFromOwner(owner, reportKey)) return owner;
+    if (owner && [mode isEqualToString:@"fullscreen"]) return owner;
+    return nil;
+}
+
+BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey) {
+    return !owner || [owner isEqualToString:reportKey];
+}
+
 // Design doc "Settings" > 1: stored 0/1 map to their case, anything else
 // (including negatives) falls back to the default, Close PiP.
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
