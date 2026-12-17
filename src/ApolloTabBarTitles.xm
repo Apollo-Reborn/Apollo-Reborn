@@ -10,6 +10,11 @@
 // Pre-Liquid-Glass tab bars need the traditional six-point image adjustment to
 // center an icon in the space formerly shared with its label. iOS 26 performs
 // that centering itself, so its original image insets are left untouched.
+//
+// An iPad's top tabs keep their titles: ApolloUserAvatars draws each tab's icon
+// over its name, with Liquid Glass on or off. UIKit's own icon-only top tabs
+// crop the icons to circles. Only a tab bar docked at the bottom with Liquid
+// Glass off (a narrow window, or iPadOS before top tabs) clears them there.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -23,11 +28,7 @@
 // shared definitions in UserDefaultConstants.h (UDKeyNativeHideUsernameOnTabBar)
 // — the Interface settings screen mirrors the same key.
 
-static BOOL ApolloTabBarIconOnlyEnabled(void) {
-    return sHideTabBarTitles && !(IsLiquidGlass() &&
-        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-}
-
+static char kApolloTabBarItemDockedKey;
 static char kApolloTabBarTitleStateCapturedKey;
 static char kApolloTabBarOriginalTitleKey;
 static char kApolloTabBarOriginalImageInsetsKey;
@@ -38,6 +39,22 @@ static char kApolloTabBarGeneratedAccessibilityLabelKey;
 // narrow guard distinguishes our apply/restore writes from Apollo's real title
 // and inset updates, which must be remembered even while the labels are hidden.
 static BOOL sApolloTabBarTitlesMutating = NO;
+
+static BOOL ApolloTabBarIsPad(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+}
+
+// Icon-Only suspends Hide Username, except on iPad, where the name stays laid
+// out under the icon.
+static BOOL ApolloTabBarIconOnlySuspendsHideUsername(void) {
+    return sHideTabBarTitles && !ApolloTabBarIsPad();
+}
+
+static BOOL ApolloTabBarIconOnlyClearsTitle(UITabBarItem *item) {
+    if (!sHideTabBarTitles) return NO;
+    if (!ApolloTabBarIsPad()) return YES;
+    return !IsLiquidGlass() && [objc_getAssociatedObject(item, &kApolloTabBarItemDockedKey) boolValue];
+}
 
 static void ApolloTabBarConfigureNativeUsernameSubviews(UIView *view, BOOL enabled) {
     if ([view isKindOfClass:UISwitch.class]) {
@@ -56,7 +73,7 @@ static void ApolloTabBarConfigureNativeUsernameSubviews(UIView *view, BOOL enabl
 
 static void ApolloTabBarConfigureNativeUsernameCell(UITableViewCell *cell) {
     if (!cell) return;
-    BOOL enabled = !ApolloTabBarIconOnlyEnabled();
+    BOOL enabled = !ApolloTabBarIconOnlySuspendsHideUsername();
     ApolloTabBarConfigureNativeUsernameSubviews(cell.contentView, enabled);
     if (cell.accessoryView && ![cell.accessoryView isDescendantOfView:cell.contentView]) {
         ApolloTabBarConfigureNativeUsernameSubviews(cell.accessoryView, enabled);
@@ -81,7 +98,7 @@ static void ApolloSetNativeHideUsernamePreference(BOOL enabled) {
 }
 
 void ApolloNormalizeNativeHideUsernameForIconOnlyTabBar(void) {
-    if (!ApolloTabBarIconOnlyEnabled()) return;
+    if (!ApolloTabBarIconOnlySuspendsHideUsername()) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (!ApolloRememberedHideUsernamePreference()) {
         [defaults setBool:[defaults boolForKey:UDKeyNativeHideUsernameOnTabBar]
@@ -169,7 +186,7 @@ static void ApolloTabBarPreserveAccessibilityName(UITabBarItem *item, NSString *
 static void ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
     if (!item) return;
 
-    if (!ApolloTabBarIconOnlyEnabled()) {
+    if (!ApolloTabBarIconOnlyClearsTitle(item)) {
         if (!ApolloTabBarTitleStateWasCaptured(item)) return;
 
         NSString *storedTitle = ApolloTabBarStoredTitle(item);
@@ -212,7 +229,11 @@ static void ApolloTabBarApplyIconOnlyToItem(UITabBarItem *item) {
 }
 
 static void ApolloTabBarApplyIconOnlyToBar(UITabBar *tabBar) {
+    // While an iPad shows its tabs at the top, the tab bar that owns the items
+    // isn't in a window.
+    NSNumber *docked = tabBar.window ? @YES : nil;
     for (UITabBarItem *item in tabBar.items) {
+        objc_setAssociatedObject(item, &kApolloTabBarItemDockedKey, docked, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloTabBarApplyIconOnlyToItem(item);
     }
 }
@@ -253,7 +274,7 @@ static void ApolloTabBarRefreshVisibleBars(NSString *reason) {
         return;
     }
 
-    if (!ApolloTabBarIconOnlyEnabled()) {
+    if (!ApolloTabBarIconOnlyClearsTitle(self)) {
         // An off-screen item may have missed the live window walk. Restore its
         // other state before accepting Apollo's newest title.
         if (ApolloTabBarTitleStateWasCaptured(self)) {
@@ -285,7 +306,7 @@ static void ApolloTabBarRefreshVisibleBars(NSString *reason) {
         return;
     }
 
-    if (!ApolloTabBarIconOnlyEnabled()) {
+    if (!ApolloTabBarIconOnlyClearsTitle(self)) {
         if (ApolloTabBarTitleStateWasCaptured(self)) {
             ApolloTabBarApplyIconOnlyToItem(self);
         }
