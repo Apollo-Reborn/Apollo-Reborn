@@ -3,13 +3,8 @@
 #import "ApolloNativeActionMenus.h"
 #import <objc/runtime.h>
 
-// A tap and a hold end in the same open menu, so the hold can be brief. It still
-// outlasts a slow tap, which must not slide onto the first row (Upvote in a post).
-static const NSTimeInterval kMenuHoldDuration = 0.25;
 // A tap on a collapsed ••• expands the pill instead; leave room for a slow one.
 static const NSTimeInterval kMenuHoldCollapsedDuration = 0.4;
-// UIKit's menu buttons let the finger start sliding right away.
-static const CGFloat kMenuHoldAllowableMovement = 60.0;
 
 static char kMenuHoldKey;
 
@@ -45,6 +40,10 @@ static BOOL ApolloMenuHoldButtonOpensMenu(UIButton *button) {
     return NO;
 }
 
+BOOL ApolloIsNavigationBarHold(UIGestureRecognizer *gesture) {
+    return [gesture isKindOfClass:UILongPressGestureRecognizer.class] && [gesture.view isKindOfClass:UINavigationBar.class];
+}
+
 @interface ApolloNavigationMenuHold : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIControl *control;
 @property (nonatomic, weak) UIBarButtonItem *item;
@@ -76,15 +75,12 @@ static BOOL ApolloMenuHoldButtonOpensMenu(UIButton *button) {
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     BOOL tapOpensIt = YES;
     if (![self openerTapOpensIt:&tapOpensIt]) return NO;
-    ((UILongPressGestureRecognizer *)gesture).minimumPressDuration = tapOpensIt ? kMenuHoldDuration : kMenuHoldCollapsedDuration;
+    ((UILongPressGestureRecognizer *)gesture).minimumPressDuration = tapOpensIt ? ApolloNavigationMenuHoldDuration : kMenuHoldCollapsedDuration;
     return YES;
 }
 
-// Apollo's own 0.25 s hold on the whole navigation bar (longPressedNavigationBar:,
-// which switches light and dark) would win this press and cancel ours. It still
-// gets every hold that isn't on a menu button.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    return [other isKindOfClass:UILongPressGestureRecognizer.class] && [other.view isKindOfClass:UINavigationBar.class];
+    return ApolloIsNavigationBarHold(other);
 }
 
 - (void)held:(UILongPressGestureRecognizer *)gesture {
@@ -106,7 +102,7 @@ static ApolloNavigationMenuHold *ApolloMenuHoldInstall(UIControl *control) {
     hold.control = control;
     UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:hold action:@selector(held:)];
     press.name = @"ApolloReborn.navigation-menu-hold";
-    press.allowableMovement = kMenuHoldAllowableMovement;
+    press.allowableMovement = ApolloNavigationMenuHoldAllowableMovement;
     press.delegate = hold;
     [control addGestureRecognizer:press];
     objc_setAssociatedObject(control, &kMenuHoldKey, hold, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -399,6 +399,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloJumpBarSuggestionTint.xm \
     $(SRC_DIR)/ApolloJumpBarTitle.xm \
     $(SRC_DIR)/ApolloSubredditSwitcherSheet.xm \
+    $(SRC_DIR)/ApolloSubredditSwitcherHold.xm \
     $(SRC_DIR)/ApolloSearchHeaderOverlapFix.xm \
     $(SRC_DIR)/ApolloSearchTabFixes.xm \
     $(SRC_DIR)/ApolloSearchLandingViewController.m \
