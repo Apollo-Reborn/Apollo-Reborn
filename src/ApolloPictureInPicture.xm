@@ -1056,6 +1056,10 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // teardownKeepPlaying:) unpins and unhides it.
 @property (nonatomic, assign) BOOL pinned;
 @property (nonatomic, assign) BOOL pinnedHomeLeftScreen;
+// The scene's size as the home was last judged, and YES while a new one settles
+// (-notePinnedHomeOffscreen:).
+@property (nonatomic, assign) CGSize pinnedSceneSize;
+@property (nonatomic, assign) BOOL pinnedHomeSettling;
 // Every inline layer hidden under the card, by a pinned takeover or by a hold
 // over a visible home (-holdsVisibleHomeForVideoNode:...). Created on first
 // use; -unpin unhides and empties it.
@@ -1092,7 +1096,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
                      videoNode:(id)videoNode player:(AVPlayer *)player
                    inlineLayer:(AVPlayerLayer *)inlineLayer
                         origin:(ApolloPiPCardOrigin)origin;
-- (void)notePinnedHomeOffscreen;
+- (void)notePinnedHomeOffscreen:(id)videoNode;
 // The held home (homeVisibleUnderCard) is no longer visible: clear the hold.
 - (void)noteHeldHomeOffscreenForVideoNode:(id)videoNode;
 // Design doc, "Settings" > 1: active, unmuted, playing and not GIF content.
@@ -1342,7 +1346,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             [self restoreInline];
             return NO;
         }
-        [self notePinnedHomeOffscreen];
+        [self notePinnedHomeOffscreen:videoNode];
         [self noteHeldHomeOffscreenForVideoNode:videoNode];
         return YES; // still scrolled away: suppress Apollo's pause
     }
@@ -1718,6 +1722,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     if (!self.active || self.player != player) return;
     self.pinned = YES;
     self.pinnedHomeLeftScreen = NO;
+    self.pinnedHomeSettling = NO;
+    self.pinnedSceneSize = [self sceneSize];
     if (!self.pinnedHiddenLayers) self.pinnedHiddenLayers = [NSHashTable weakObjectsHashTable];
     [self hidePinnedInlineLayer:inlineLayer home:videoNode];
     [self hidePinnedLayersOfVideoNode:videoNode richMediaNode:richMediaNode];
@@ -1885,13 +1891,43 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     });
 }
 
+// The scene's size, which changes with a rotation or an iPhone Duo fold.
+- (CGSize)sceneSize {
+    return self.window.windowScene.coordinateSpace.bounds.size;
+}
+
 // The pinned card's home scrolled off screen: from now on a visible home means
 // the user scrolled BACK to it, so the ordinary hand-back applies. Ignores
 // background churn and back-swipes (their spurious events aren't real scrolls).
-- (void)notePinnedHomeOffscreen {
+- (void)notePinnedHomeOffscreen:(id)videoNode {
     if (!self.pinned || self.pinnedHomeLeftScreen) return;
     if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
     if (ApolloVideoUnmute_IsNavigatingBack()) return;
+    // Folding an iPhone Duo (or rotating) takes the home out of the window and
+    // puts it back in the new layout: no scroll either. Judge it once the new
+    // layout is in.
+    CGSize size = [self sceneSize];
+    if (!CGSizeEqualToSize(size, self.pinnedSceneSize)) {
+        ApolloLog(@"[PiP] Pinned card's home left the screen as it changed size (%@ -> %@) — checking again once it settles",
+                  NSStringFromCGSize(self.pinnedSceneSize), NSStringFromCGSize(size));
+        self.pinnedSceneSize = size;
+        self.pinnedHomeSettling = YES;
+        NSUInteger generation = self.generation;
+        __weak __typeof(self) weakSelf = self;
+        __weak id weakVideoNode = videoNode;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            __typeof(self) strongSelf = weakSelf;
+            if (!strongSelf.active || strongSelf.generation != generation) return;
+            strongSelf.pinnedHomeSettling = NO;
+            id settledNode = weakVideoNode;
+            if (settledNode && !strongSelf.homeVisibleUnderCard && !PiPIsVideoMidpointVisible(settledNode, nil)) {
+                [strongSelf notePinnedHomeOffscreen:settledNode];
+            }
+        });
+        return;
+    }
+    if (self.pinnedHomeSettling) return;
     self.pinnedHomeLeftScreen = YES;
     ApolloLog(@"[PiP] Pinned card's home left the screen — scroll-back will restore inline");
 }
@@ -4956,7 +4992,7 @@ static BOOL PiPHandleFeedVisibilityEvent(id cellNode, unsigned long long event) 
         [controller restoreInline];
         return NO; // %orig's [player play] is harmless
     }
-    [controller notePinnedHomeOffscreen];
+    [controller notePinnedHomeOffscreen:videoNode];
     [controller noteHeldHomeOffscreenForVideoNode:videoNode];
     return YES; // suppress the feed handler's pause of our player
 }
