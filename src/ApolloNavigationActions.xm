@@ -2,6 +2,7 @@
 #import "ApolloDuoUIKitCompatibility.h"
 #import "ApolloNavigationActions.h"
 #import "ApolloNavigationActionsDiscovery.h"
+#import "ApolloNavigationMenuHold.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloActionMenu.h"
 #import "ApolloTranslation.h"
@@ -509,6 +510,11 @@ UIView *ApolloNavigationActionsMenuSourceView(UIView *action) {
     self.widthConstraint = [self.widthAnchor constraintEqualToConstant:44];
     self.widthConstraint.active = YES;
     [self addTarget:self action:@selector(reveal:) forControlEvents:UIControlEventTouchUpInside];
+    __weak typeof(self) weakSelf = self;
+    ApolloNavigationMenuHoldPreparePill(self, ^UIButton *{
+        ApolloNavigationActionsStrip *strip = weakSelf;
+        return strip.expanded || strip.owner.animator ? nil : strip.more;
+    });
     self.accessibilityLabel = @"Show navigation actions";
     self.accessibilityHint = @"Expands the page's buttons. Scrolling closes them.";
     [self remeasure];
@@ -1869,6 +1875,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
         UIView *source = ApolloNavigationActionsContentView(item);
         if (moderatorSlotWidth > 0.0) ApolloActionsPrepareModeratorButtons(source, moderatorSlotWidth);
         ApolloActionsApplyChromeToView(source, blueDone);
+        ApolloNavigationMenuHoldPrepareContent(source);
         ApolloNavigationActionsStrip *strip = [item.customView isKindOfClass:ApolloNavigationActionsStrip.class]
             ? (id)item.customView : nil;
         UIButton *more = strip.more ?: ApolloActionsFindMore(source);
@@ -2697,6 +2704,7 @@ static void ApolloActionsUpdateBarButtonAccents(void) {
     if (!back) ApolloActionsAccentSystemItem(item);
     %orig(item, delegate, back, breadcrumb);
     objc_setAssociatedObject(self, &kActionsBackButtonKey, back ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloNavigationMenuHoldPrepareBarButton((UIControl *)self, item);
     ApolloActionsUpdateBackAccent((UIView *)self);
 }
 - (void)willMoveToWindow:(UIWindow *)window {
