@@ -1134,6 +1134,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 - (BOOL)holdsVisibleHomeForVideoNode:(id)videoNode richMediaNode:(id)richMediaNode
                     inCommentsHeader:(BOOL)inCommentsHeader;
 - (void)releasePinnedLayerOfVideoNode:(id)videoNode;
+- (void)holdCommentsHeaderShowingLayer:(__weak AVPlayerLayer *)weakLayer
+                            generation:(NSUInteger)generation attempts:(NSUInteger)attempts;
 // Hide a layer under the card, recorded under homeVideoNode when one is known.
 - (void)hidePinnedInlineLayer:(AVPlayerLayer *)layer home:(id)homeVideoNode;
 // Unhide every layer hidden under this home that no longer draws the card's
@@ -1828,6 +1830,36 @@ static BOOL sPiPSessionHandbackInProgress = NO;
               (int)wasPinned, (int)wasHolding);
 }
 
+// A card pinned from the fullscreen button over a comments header adopted the
+// shared player and knows no home. Hold over that header right away, as its next
+// visible event would: until then it is an empty box (no poster), and closing
+// the card can't tell that its video is on screen. The dismissal may hand the
+// layer back a moment later, hence the retries.
+- (void)holdCommentsHeaderShowingLayer:(__weak AVPlayerLayer *)weakLayer
+                            generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
+    if (!self.active || self.restoring || self.generation != generation) return;
+    if (!self.pinned || self.pinnedHomeLeftScreen || self.homeVisibleUnderCard) return; // an event got there first
+    AVPlayerLayer *layer = weakLayer;
+    id videoNode = ApolloSendObject(layer.superlayer, @selector(asyncdisplaykit_node));
+    id richMediaNode = ApolloSendObject(videoNode, @selector(supernode));
+    id cellNode = richMediaNode;
+    while (cellNode && ![cellNode isKindOfClass:ApolloClassRichMediaHeaderCellNode]
+           && ![cellNode isKindOfClass:ApolloClassCommentsHeaderCellNode]) {
+        cellNode = ApolloSendObject(cellNode, @selector(supernode));
+    }
+    if (cellNode && PiPVideoNodeFromRichMedia(richMediaNode) == videoNode
+        && PiPIsVideoMidpointVisible(videoNode, cellNode)) {
+        [self holdsVisibleHomeForVideoNode:videoNode richMediaNode:richMediaNode inCommentsHeader:YES];
+        return;
+    }
+    if (attempts <= 1) return;
+    __weak __typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf holdCommentsHeaderShowingLayer:weakLayer generation:generation attempts:attempts - 1];
+    });
+}
+
 // The pinned card's home scrolled off screen: from now on a visible home means
 // the user scrolled BACK to it, so the ordinary hand-back applies. Ignores
 // background churn and back-swipes (their spurious events aren't real scrolls).
@@ -2053,7 +2085,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 // state Apollo expects for a scrolled-away video: paused + muted + Ambient.
 - (void)teardownKeepPlaying:(BOOL)keepPlaying {
     AVPlayer *player = self.player;
-    id richMediaNode = self.richMediaNode;
+    // A card pinned from the fullscreen button over a comments header has no
+    // node of its own; the header it is held over stands in, so its sound and
+    // mute icon are settled too. Read before -unpin drops the hold.
+    id richMediaNode = self.richMediaNode ?: (self.heldHomeIsCommentsHeader ? self.heldHomeRichMediaNode : nil);
     // The card's post, for the comments-origin close below: richMediaNode is
     // weak and can be gone by now, and self.link is cleared further down.
     id cardLink = self.link;
@@ -5479,6 +5514,9 @@ static void PiPResolveFullscreenPiPRequest(void) {
         if (controller.active && controller.player == player) {
             controller.ownedNonShareable = NO; // nil node reads as non-shareable
             if (!controller.link && link) controller.link = link;
+            if (fromComments) {
+                [controller holdCommentsHeaderShowingLayer:sharedLayer generation:controller.generation attempts:8];
+            }
         }
         wasMuted = PiPFullscreenWasMutedAfterUnmuteOnOpen(controller, player, wasMuted, wasPlaying);
         // "Unmute When Opened" can turn a muted tap into an audible card, or
