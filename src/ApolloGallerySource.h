@@ -31,5 +31,9 @@ BOOL ApolloGallerySeedFeedFromSource(ApolloGalleryFeed *feed, UIViewController *
 // a link built without a captured response (an archived or restored model).
 NSDictionary * _Nullable ApolloGallerySourcePostForLink(id link);
 
+// The posts `sourceViewController` (a posts feed) has loaded, as RDKLinks. nil
+// when none are loaded or the list can't be read safely. Main thread.
+NSArray * _Nullable ApolloGallerySourceLinks(UIViewController *sourceViewController);
+
 __END_DECLS
 NS_ASSUME_NONNULL_END

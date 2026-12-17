@@ -39,6 +39,17 @@
 //     so ASDK's batch fetching can't turn one failure into a retry storm.
 //   * A 429 on the HTML stops all For You HTML reads until x-ratelimit-reset.
 //
+// ============================ Filtered subreddits ===========================
+// Apollo applies Filters & Blocks > Subreddits only to r/all, r/popular, mod,
+// friends and combined feeds (0x10059c0a4 tests the feed's PostsType). Home is
+// exempt because it only holds subscriptions, but For You also recommends other
+// subreddits, so it follows the list here (#1889):
+//   * Each page leaves out those posts when it is handed to Apollo. The session
+//     keeps them, so a list edited later applies to a replay too.
+//   * When the list changes, r/all drops the posts already loaded, so Home does
+//     the same while it shows For You.
+// Keyword filters and the tweak's Post Filters already run on every posts feed.
+//
 // Signed-out accounts, and accounts with no Reddit web session, keep the
 // normal Home feed. Choosing For You on an OAuth account without a web session
 // runs the same targeted web sign-in Polls use
@@ -53,6 +64,8 @@
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloForYouFeedModel.h"
+#import "ApolloGalleryFilters.h"
+#import "ApolloGallerySource.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloWebJSON.h"
@@ -110,6 +123,7 @@ static BOOL ApolloForYouFeedEnabled(void) {
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *items;   // hydrated t3 children, feed order
 @property (nonatomic, strong) NSMutableArray<NSString *> *pendingIDs;  // parsed from HTML, not hydrated yet
 @property (nonatomic, strong) NSMutableSet<NSString *> *seenIDs;
+@property (nonatomic, copy) NSSet<NSString *> *filteredSubreddits; // the account's filter list, lowercased
 @property (nonatomic, copy) NSString *lastFullname;  // last post ID read from HTML: the next page's cursor
 @property (nonatomic) BOOL htmlStarted;
 @property (nonatomic) BOOL htmlExhausted;
@@ -153,6 +167,11 @@ static NSString *ApolloFYClientUsername(RDKClient *client) {
     id user = ApolloSendObject(client, @selector(currentUser));
     id username = ApolloSendObject(user, @selector(username));
     return [username isKindOfClass:[NSString class]] ? [username lowercaseString] : nil;
+}
+
+// Main thread: Apollo replaces these lists there.
+static NSSet<NSString *> *ApolloFYFilteredSubreddits(RDKClient *client) {
+    return ApolloFilteredSubredditNames(ApolloSendObject(client, @selector(currentUser)));
 }
 
 // Called off sApolloFYQueue. A replacement cookie can be used immediately,
@@ -363,7 +382,9 @@ static void ApolloFYMaybeReadAhead(ApolloFYSession *session) {
 }
 
 // Serve items [index, index + pageSize) of `session`, fetching only what's
-// missing. Runs on sApolloFYQueue; `completion` is called exactly once.
+// missing and leaving out filtered subreddits. When that leaves nothing, the next
+// page is served instead: an empty one would look like the end of the feed.
+// Runs on sApolloFYQueue; `completion` is called exactly once.
 static void ApolloFYServe(ApolloFYSession *session, RDKClient *client, NSUInteger index, ApolloFYPageCompletion completion) {
     if (session.busy) {
         // The session owns its waiting list, so the waiter holds it weakly. The
@@ -389,10 +410,16 @@ static void ApolloFYServe(ApolloFYSession *session, RDKClient *client, NSUIntege
         NSUInteger next = index + count;
         BOOL more = session.items.count > next || canGrow;
         NSString *after = more && count > 0 ? ApolloForYouFeedToken(session.identifier, next) : nil;
-        ApolloLog(@"[ForYou] serve index=%lu count=%lu more=%d (items=%lu pending=%lu html=%lu hydrate=%lu)",
-                  (unsigned long)index, (unsigned long)count, more, (unsigned long)session.items.count,
+        page = ApolloForYouFeedChildrenExcludingSubreddits(page, session.filteredSubreddits);
+        ApolloLog(@"[ForYou] serve index=%lu count=%lu filtered=%lu more=%d (items=%lu pending=%lu html=%lu hydrate=%lu)",
+                  (unsigned long)index, (unsigned long)count, (unsigned long)(count - page.count), more,
+                  (unsigned long)session.items.count,
                   (unsigned long)session.pendingIDs.count, (unsigned long)session.htmlRequests,
                   (unsigned long)session.hydrateRequests);
+        if (page.count == 0 && after) {
+            ApolloFYServe(session, client, next, completion);
+            return;
+        }
         completion(ApolloForYouFeedListing(page, after), nil);
         ApolloFYMaybeReadAhead(session);
         return;
@@ -579,6 +606,40 @@ static void ApolloFYActivate(UIViewController *owner) {
     [owner presentViewController:nav animated:YES completion:nil];
 }
 
+#pragma mark - Filter list changes
+
+// The filter list changed: take its posts out of a For You feed that is already
+// loaded, as Apollo does for r/all. Apollo's own handler for a post the user just
+// hid removes one from the controller's list and animates it away; its
+// notification carries the post under "link" (0x1005b7c40). Main thread.
+static void ApolloFYRemoveFilteredPosts(void) {
+    if (!ApolloFYActiveForHome()) return;
+    RDKClient *client = ApolloActiveAccountClient();
+    NSString *username = ApolloFYClientUsername(client);
+    // During an account switch Home is about to reload for the other account.
+    if (![username isEqualToString:ApolloFYHomeUsername()]) return;
+    NSSet<NSString *> *filtered = ApolloFYFilteredSubreddits(client);
+    // A page still loading was asked for with the old list.
+    dispatch_async(sApolloFYQueue, ^{
+        if ([sApolloFYCurrent.username isEqualToString:username]) sApolloFYCurrent.filteredSubreddits = filtered;
+    });
+    if (filtered.count == 0) return;
+    NSUInteger removed = 0;
+    for (UIViewController *vc in sApolloFYHomeControllers.allObjects) {
+        if (!ApolloFYHomeOwner(vc) || ![vc respondsToSelector:@selector(linkHiddenWithNotification:)]) continue;
+        for (id link in ApolloGallerySourceLinks(vc)) {
+            id subreddit = ApolloSendObject(link, @selector(subreddit));
+            if (![subreddit isKindOfClass:[NSString class]] ||
+                ![filtered containsObject:[subreddit lowercaseString]]) continue;
+            NSNotification *hidden = [NSNotification notificationWithName:@"ApolloForYouFilteredPost" object:nil
+                                                                 userInfo:@{ @"link": link }];
+            ((void (*)(id, SEL, id))objc_msgSend)(vc, @selector(linkHiddenWithNotification:), hidden);
+            removed++;
+        }
+    }
+    if (removed > 0) ApolloLog(@"[ForYou] filter list changed: removed %lu loaded posts", (unsigned long)removed);
+}
+
 #pragma mark - Sort menu row
 
 // The Home controller whose sort button was just tapped, claimed once by the
@@ -681,6 +742,7 @@ static void ApolloFYPerformFromMenu(id actionController) {
         return %orig;
     }
     RDKClient *client = (RDKClient *)self;
+    NSSet<NSString *> *filtered = ApolloFYFilteredSubreddits(client);
     NSURLSessionDataTask *placeholder = ApolloFYPlaceholderTask();
     ApolloFYPageCompletion deliver = ^(NSDictionary *listing, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -722,9 +784,26 @@ static void ApolloFYPerformFromMenu(id actionController) {
                 ApolloLog(@"[ForYou] new feed %@ (refresh=%d)", session.identifier, forceNew);
             }
         }
+        session.filteredSubreddits = filtered;
         ApolloFYServe(session, client, index, deliver);
     });
     return placeholder;
+}
+
+%end
+
+// Every change to the account's filter list is stored here: an edit in Apollo, and
+// Reddit's copy, which arrives a moment after launch and posts no notification.
+%hook RDKUser
+
+- (void)setFilteredSubreddits:(NSArray *)subreddits {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloFYRemoveFilteredPosts(); });
+}
+
+- (void)setLocallyFilteredSubreddits:(NSArray *)subreddits {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloFYRemoveFilteredPosts(); });
 }
 
 %end
