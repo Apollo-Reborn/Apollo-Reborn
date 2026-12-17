@@ -5,11 +5,12 @@
 // The snowfall is one touch-through view per app window, raised with a large
 // zPosition so presented screens (added later as window subviews) stay under
 // it without re-ordering subviews. It pauses while fullscreen media or a
-// system picker or share sheet is up, in Low Power Mode and, inside
-// ApolloSnow, with Reduce Motion on.
+// screen another process draws (pickers, share sheet, Mail, Safari) is up, in
+// Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <SafariServices/SafariServices.h>
 #import <objc/runtime.h>
 #import "ApolloCommon.h"
 #import "ApolloHolidaySnow.h"
@@ -47,14 +48,15 @@ static Class sApolloHolidaySnowPlatterClass;
 // iOS 27's floating tab rail (the iPhone Duo's sidebar tabs) draws its capsule
 // here, outside the UITabBar.
 static Class sApolloHolidaySnowRailPlatterClass;
-// MediaViewerControllers, system pickers and share sheets on screen; weak so
-// a leaked count can't pin snow off.
+// MediaViewerControllers and screens another process draws, while they're up;
+// weak so a leaked count can't pin snow off.
 static NSHashTable *sApolloHolidaySnowPausingScreens;
 
 static BOOL ApolloHolidaySnowShouldFall(void) {
     if (!sHolidaySnowfallEnabled) return NO;
     if (NSProcessInfo.processInfo.isLowPowerModeEnabled) return NO;
-    return sApolloHolidaySnowPausingScreens.count == 0;
+    // Not count: a weak table still counts a screen that went away unannounced.
+    return sApolloHolidaySnowPausingScreens.anyObject == nil;
 }
 
 // App content windows only: no keyboard, text-effects or alert windows.
@@ -1172,12 +1174,30 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 // The photo picker, the Files picker (Backup Settings' export, #1911) and the
 // share sheet (Messages and other share extensions, #1910) draw in another
 // process, and on device (seen on iOS 27.3) they ignore taps while any of the
-// app's layers sits over them, even one that takes no touches. Each inherits
-// both methods from UIViewController.
+// app's layers sits over them, even one that takes no touches. The other
+// screens here draw the same way. All of them reach UIViewController's
+// versions of both methods.
+//
+// Listed by class on purpose. The view controller UIKit hosts the other process
+// in (_UISceneHostingViewController) looks like one test for them all, but the
+// keyboard's suggestion bar uses it too and doesn't report disappearing when the
+// keyboard closes, so typing once would leave the snow off.
 static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
-    return [controller isKindOfClass:PHPickerViewController.class] ||
-           [controller isKindOfClass:UIDocumentPickerViewController.class] ||
-           [controller isKindOfClass:UIActivityViewController.class];
+    if ([controller isKindOfClass:PHPickerViewController.class] ||
+        [controller isKindOfClass:UIDocumentPickerViewController.class] ||
+        [controller isKindOfClass:UIActivityViewController.class] ||
+        [controller isKindOfClass:UIImagePickerController.class] ||
+        [controller isKindOfClass:UIColorPickerViewController.class] ||
+        [controller isKindOfClass:UIReferenceLibraryViewController.class] ||
+        // Also the system sign-in page, a subclass.
+        [controller isKindOfClass:SFSafariViewController.class] ||
+        // Mail, which Apollo's own settings screens also open directly, and Messages.
+        ApolloIsSystemShareComposeController(controller)) return YES;
+    // Look Up and Translate in the text selection menu. Looked up each time:
+    // iOS loads their frameworks on first use.
+    Class lookUp = objc_getClass("DDParsecCollectionViewController");
+    Class translate = objc_getClass("LTUITranslationViewController");
+    return (lookUp && [controller isKindOfClass:lookUp]) || (translate && [controller isKindOfClass:translate]);
 }
 
 %group ApolloHolidaySnowPicker
@@ -1186,15 +1206,17 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens addObject:self];
+    if (!sHolidaySnowfallEnabled) return;
     ApolloLog(@"[HolidaySnow] Paused for %@", NSStringFromClass([self class]));
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    ApolloHolidaySnowSyncAllWindows();
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens removeObject:self];
+    if (!sHolidaySnowfallEnabled) return;
     ApolloLog(@"[HolidaySnow] Resumed after %@", NSStringFromClass([self class]));
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    ApolloHolidaySnowSyncAllWindows();
 }
 %end
 %end
