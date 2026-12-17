@@ -3734,7 +3734,9 @@ static void ReapplyCommentsHeaderAfterPiPRelease(void) {
         // consumes it (ConsumePiPPendingCommentsHeader) — its applied mark
         // would otherwise stop that event from unmuting it. Leaving the post
         // clears the record.
-        if (!NodeViewIsInWindow(node)) {
+        // So does a header the open iPhone Duo folded away (still in a window,
+        // but paused and silent).
+        if (!NodeViewIsInWindow(node) || ApolloDuoPostSplitSilencesHeader(node)) {
             ApolloLog(@"[VideoUnmute] PiP released the sound - the comments header is off screen, it stays pending for its next visible event");
             return;
         }
@@ -4046,6 +4048,20 @@ void ApolloVideoUnmute_FeedVideoClosedOverFromPiP(id richMediaNode, id videoNode
     MuteFeedVideoHandedBackFromPiP(node, vNode, player, YES);
 }
 
+// YES while a card's comments header is on screen: `richMediaNode` when the card
+// has one, else the tracked header showing its player or its post (a card opened
+// from the fullscreen button adopted the player and has no node of its own).
+// A header the open iPhone Duo folded away keeps its row in the window, but it is
+// silenced there, so it doesn't count.
+BOOL ApolloVideoUnmute_CommentsHeaderIsOnScreen(id richMediaNode, AVPlayer *player, id cardLink) {
+    id node = richMediaNode;
+    if (!node && (RichMediaNodeContainsPlayer(sCommentsRichMediaNode, player)
+                  || (cardLink && ObjectsMatch(ApolloObjectIvar(sCommentsRichMediaNode, "link"), cardLink)))) {
+        node = sCommentsRichMediaNode;
+    }
+    return node && NodeViewIsInWindow(node) && !ApolloDuoPostSplitSilencesHeader(node);
+}
+
 // A comments-origin card closed (not handed back): "Unmute Videos in Comments"
 // decides whether its header gets the sound (ApolloPiPHeaderMutedAfterCardClose:
 // Always → yes; Remember from Full Screen → follows the card; Default → no).
@@ -4115,12 +4131,8 @@ void ApolloVideoUnmute_CommentsHeaderAfterPiPClose(id richMediaNode, AVPlayer *p
         return;
     }
 
-    UIView *view = nil;
-    if ([richMediaNode respondsToSelector:@selector(isNodeLoaded)]
-        && ((BOOL (*)(id, SEL))objc_msgSend)(richMediaNode, @selector(isNodeLoaded))) {
-        view = ((UIView *(*)(id, SEL))objc_msgSend)(richMediaNode, @selector(view));
-    }
-    if (headerPlayer && view.window && sPresentedMediaPageVC == nil) {
+    if (headerPlayer && sPresentedMediaPageVC == nil
+        && ApolloVideoUnmute_CommentsHeaderIsOnScreen(richMediaNode, headerPlayer, cardLink)) {
         ApolloLog(@"[PiP] Comments card closed - header is on screen, it gets the sound now (mode=%ld, cardMuted=%d)",
                   (long)sUnmuteCommentsVideos, (int)cardMuted);
         ClearHeaderUnmuteAfterPiPClose();

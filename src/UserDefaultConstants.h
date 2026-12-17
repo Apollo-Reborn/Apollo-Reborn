@@ -671,8 +671,8 @@ static NSString *const UDKeyPictureInPictureProgressBar = @"PictureInPictureProg
 // 0–3 = fixed corner (TL/TR/BL/BR), 4 = remember last position (ApolloPiPStartPosition).
 static NSString *const UDKeyPictureInPictureStartPosition = @"PictureInPictureStartPosition";
 // What the in-app PiP card does when another video gets sound (ApolloPiPSoundConflict):
-// 0 = PiP keeps sound, 1 = the other video takes the sound, 2 = close PiP (default,
-// the pre-setting behaviour). Out-of-range falls back to 2.
+// 0 = PiP keeps sound, 1 = the other video takes the sound, 2 = close PiP (default;
+// a card without the sound stays). Out-of-range falls back to 2.
 static NSString *const UDKeyPictureInPictureSoundConflict = @"PictureInPictureSoundConflict";
 // Whether the in-app PiP card unmutes the video as it opens (ApolloPiPUnmuteOnOpen):
 // 0 = always, 1 = only when the user opened it explicitly, 2 = never (default).

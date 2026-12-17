@@ -47,6 +47,7 @@
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "ApolloPiPPolicy.h"
+#import "ApolloSwiftRuntime.h"
 
 static NSString *const kYTPiPMessageName = @"apolloYouTubePiP";
 
@@ -324,12 +325,26 @@ static void ApolloYTPiPYieldSession(NSString *reason) {
 
 #pragma mark - Held teardown bookkeeping
 
+// Apollo has one YouTubePlayerController. While its isCurrentlyActive is set,
+// opening a YouTube video only shows the "YouTube Already Active" alert, and
+// the teardown held here is the one thing that clears it. So the flag is cleared
+// as soon as a teardown is held: opening another video then ends the PiP (the
+// WKWebView hook below) instead of being refused.
+static void ApolloYTPiPSetControllerActive(id controller, BOOL active) {
+    ptrdiff_t offset = controller ? ApolloIvarOffset(object_getClass(controller), "isCurrentlyActive") : -1;
+    if (offset < 0) return;
+    *((uint8_t *)(__bridge void *)controller + offset) = active ? 1 : 0;
+}
+
 // Removes held teardowns, and runs them when `run` is YES. `decidedOnly` limits
 // it to entries the settle delay confirmed as in PiP (what the inline event and
 // a fullscreen entered from somewhere other than PiP act on); a PiP restored to
 // fullscreen and a new player flush everything, pending entries included.
 // Each entry is taken out of the map before any block runs, so a block runs at
 // most once however the entry points interleave. Returns how many were flushed.
+//
+// A dropped teardown means its player is on screen again, so its controller
+// counts as open again (ApolloYTPiPSetControllerActive).
 static NSUInteger ApolloYTPiPFlushHeld(BOOL run, BOOL decidedOnly, NSString *reason) {
     NSMutableArray<id> *keys = [NSMutableArray array];
     NSMutableArray<dispatch_block_t> *blocks = [NSMutableArray array];
@@ -344,6 +359,8 @@ static NSUInteger ApolloYTPiPFlushHeld(BOOL run, BOOL decidedOnly, NSString *rea
     ApolloLog(@"[YTPiP] %@ — %@ %lu held teardown(s)", reason, run ? @"running" : @"dropping", (unsigned long)keys.count);
     if (run) {
         for (dispatch_block_t block in blocks) block();
+    } else {
+        for (id key in keys) ApolloYTPiPSetControllerActive(key, YES);
     }
     return keys.count;
 }
@@ -509,6 +526,14 @@ static void ApolloYTPiPOwnerGone(NSString *why) {
     ApolloYTPiPApplyMode(@"inline", YES, wasHolding);
 }
 
+// Apollo's teardown ran: the player and its web view are gone, so nothing can be
+// in PiP or playing. Its last reports can be lost with the web view, and a PiP
+// left recorded as playing would keep Apollo's videos silent.
+static void ApolloYTPiPPlayerTornDown(void) {
+    if (!sYTPiPOwnerKey && !sYTPiPPlaying && [sYTPiPMode isEqualToString:@"inline"]) return;
+    ApolloYTPiPOwnerGone(@"Apollo closed the player");
+}
+
 // WebKit tells the navigation delegate when the web content process dies, and no
 // pagehide runs then. YouTubePlayerController does not adopt WKNavigationDelegate,
 // so the web view's delegate is free: the tweak installs this one, implementing
@@ -630,7 +655,12 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
     // A new player starts: a previous player still in PiP has to be torn down
     // first. Done regardless of the setting, since it only ever acts on a
     // teardown we held earlier.
-    ApolloYTPiPFlushHeld(YES, NO, @"new YouTube player — ending the previous PiP");
+    // Apollo has already marked the controller open for the new video, and the old
+    // teardown clears that mark: put it back.
+    NSArray *previousControllers = sYTPiPHeld.keyEnumerator.allObjects;
+    if (ApolloYTPiPFlushHeld(YES, NO, @"new YouTube player — ending the previous PiP") > 0) {
+        for (id controller in previousControllers) ApolloYTPiPSetControllerActive(controller, YES);
+    }
 
     // A new player starts inline, whatever the setting: a stale mode from the
     // previous player must not survive turning the setting off.
@@ -693,8 +723,11 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
 %hook _TtC6Apollo23YouTubePlayerController
 
 - (void)windowBecameHiddenNotificationWithNotification:(NSNotification *)notification {
-    if (!sPiPNativeEnabled) {
+    // The setting off: Apollo's own path. Unless a teardown is already held: the
+    // video is still in PiP, so turning the setting off lets it finish there.
+    if (!sPiPNativeEnabled && ![sYTPiPHeld objectForKey:self]) {
         %orig;
+        ApolloYTPiPPlayerTornDown();
         return;
     }
     id notificationObject = notification.object;
@@ -718,6 +751,7 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
         id self = strongController;
         ApolloLog(@"[YTPiP] running Apollo's window-hidden handler");
         %orig(capturedNotification);
+        ApolloYTPiPPlayerTornDown();
     };
 
     // Register the teardown right away so a new player starting inside the
@@ -743,6 +777,7 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
         registeredEntry = [ApolloYTPiPHeldTeardown new];
         registeredEntry.block = teardown;
         [sYTPiPHeld setObject:registeredEntry forKey:controllerNow];
+        ApolloYTPiPSetControllerActive(controllerNow, NO);
         ApolloLog(@"[YTPiP] teardown registered, deciding in %.1fs (object=%@ %p)", kYTPiPModeSettleDelay,
                   NSStringFromClass([notificationObject class]), notificationObject);
     }

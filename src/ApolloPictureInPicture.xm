@@ -84,6 +84,7 @@ extern void ApolloVideoUnmute_PiPReleasedSound(void);
 extern void ApolloVideoUnmute_HeaderAdoptedPiPVideo(id visibilityOwner, id richMediaNode, id videoNode, BOOL audible);
 extern void ApolloVideoUnmute_FeedAdoptedPiPVideo(id richMediaNode, id videoNode, BOOL audible);
 extern void ApolloVideoUnmute_CommentsHeaderAfterPiPClose(id richMediaNode, AVPlayer *player, id cardLink, BOOL cardMuted);
+extern BOOL ApolloVideoUnmute_CommentsHeaderIsOnScreen(id richMediaNode, AVPlayer *player, id cardLink);
 // A pinned card closed over its still-visible feed home (keep-playing close):
 // mute the video it hands back and let the release re-apply the feed setting.
 extern void ApolloVideoUnmute_FeedVideoClosedOverFromPiP(id richMediaNode, id videoNode, AVPlayer *player);
@@ -523,6 +524,7 @@ static const void *kPiPArmRetryPendingKey = &kPiPArmRetryPendingKey;
 // older card left on a reused cell must not suppress the new card's recheck,
 // so a marker from another generation reads as absent.
 static const void *kPiPSameLinkRecheckKey = &kPiPSameLinkRecheckKey;
+static const void *kPiPHeaderPlayerWaitKey = &kPiPHeaderPlayerWaitKey;
 
 // =============================================================================
 // MARK: Fullscreen → PiP entry point state (issue #528)
@@ -1286,13 +1288,25 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             // Fullscreen-origin cards legitimately float over their own post's
             // static poster (autoplay off) — for THEM a playerless same-link
             // cell is fine, and the deferred recheck below covers the fresh
-            // player attaching asynchronously. Every other card keeps the
-            // shipped behavior: close on any same-link sighting (the fresh
-            // player often attaches ~500ms after the event, with no event of
-            // its own — waiting for it would double-play).
-            if (sameLink && (player || !self.cardFromFullscreen)) {
+            // player attaching asynchronously. Every other card waits briefly
+            // for the header's player, which attaches up to ~500ms after the
+            // event with no event of its own: usually it is the card's own
+            // shared player (the user tapped into the post), and the video
+            // moves into the header. Closing at once instead left that player
+            // paused and muted in the post.
+            // A header on its way out is not the post being opened again: Back
+            // moves the shared player to the feed cell before this header goes
+            // away, so a card opened from its fullscreen viewer (no node of its
+            // own) sees a playerless header of its post. It floats on.
+            if (sameLink && !player && (event == 2 || ApolloVideoUnmute_IsNavigatingBack())) {
+                [self releasePinnedLayerOfVideoNode:videoNode];
+                return NO;
+            }
+            if (sameLink && player) {
                 ApolloLog(@"[PiP] Same post re-entered with a new player — closing stale PiP");
                 [self teardownKeepPlaying:NO];
+            } else if (sameLink && !self.cardFromFullscreen) {
+                [self awaitHeaderPlayerForCell:cellNode richMediaNode:richMediaNode];
             } else if (sameLink) {
                 [self scheduleSameLinkRecheckForCell:cellNode
                                        richMediaNode:richMediaNode
@@ -1471,6 +1485,55 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // for the owned player (didExitVisibleState hook), so it sticks.
     if (self.active && self.player == player) [self unmuteOnOpenIfWantedForExplicitEntry:NO];
     return YES;
+}
+
+// The card's post was opened and its header has no player yet. Look for one
+// every 0.1 s: the visibility handler then decides as if the event had come
+// with the player (the card's own moves into the header, another one closes
+// the card). A header still without a player after a second closes the card.
+- (void)awaitHeaderPlayerForCell:(id)cellNode richMediaNode:(id)richMediaNode {
+    if (!cellNode) return;
+    NSNumber *marker = objc_getAssociatedObject(cellNode, kPiPHeaderPlayerWaitKey);
+    if (marker && [marker unsignedIntegerValue] == self.generation) return; // already waiting
+    objc_setAssociatedObject(cellNode, kPiPHeaderPlayerWaitKey, @(self.generation),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloLog(@"[PiP] The card's own post opened, header has no player yet — waiting for it");
+    [self awaitHeaderPlayerForCell:cellNode richMediaNode:richMediaNode
+                        generation:self.generation attempts:10];
+}
+
+- (void)awaitHeaderPlayerForCell:(__weak id)weakCell richMediaNode:(__weak id)weakRich
+                      generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
+    __weak __typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __typeof(self) strongSelf = weakSelf;
+        id cell = weakCell;
+        id rich = weakRich;
+        if (!strongSelf || !cell) return;
+        BOOL current = strongSelf.active && !strongSelf.restoring && strongSelf.generation == generation;
+        // Left again before the player came: the card stays with the user.
+        if (current && rich && !ApolloVideoUnmute_IsNavigatingBack()) {
+            id videoNode = PiPVideoNodeFromRichMedia(rich); // the node can be recreated
+            if (videoNode && ApolloVideoUnmute_GetPlayerFromVideoNode(videoNode)) {
+                objc_setAssociatedObject(cell, kPiPHeaderPlayerWaitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [strongSelf handleVisibilityEventForCell:cell richMediaNode:rich event:1];
+                return;
+            }
+            if (attempts > 1) {
+                [strongSelf awaitHeaderPlayerForCell:cell richMediaNode:rich
+                                          generation:generation attempts:attempts - 1];
+                return;
+            }
+            ApolloLog(@"[PiP] The card's own post has no player of its own — closing the card");
+            [strongSelf teardownKeepPlaying:NO];
+        }
+        // Only this generation's marker (see the same-link recheck below).
+        NSNumber *marker = objc_getAssociatedObject(cell, kPiPHeaderPlayerWaitKey);
+        if (marker && [marker unsignedIntegerValue] == generation) {
+            objc_setAssociatedObject(cell, kPiPHeaderPlayerWaitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    });
 }
 
 // Deferred arm of the same-link stale-card guard above: the cell's fresh
@@ -3543,6 +3606,18 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // -unpin unhides the home's layers.
     BOOL pinnedOverHome = self.pinned && !self.pinnedHomeLeftScreen;
     BOOL keepPlaying = pinnedOverHome || self.homeVisibleUnderCard;
+    // A comments header is only a home while it is on screen. Going back to the
+    // feed leaves the pin and the hold set (the card floats on), and playing on
+    // from there would be sound with no video anywhere.
+    BOOL overCommentsHeader = self.homeVisibleUnderCard ? self.heldHomeIsCommentsHeader
+                                                        : (self.cardOrigin == ApolloPiPCardOriginComments);
+    if (keepPlaying && overCommentsHeader) {
+        id header = self.homeVisibleUnderCard ? self.heldHomeRichMediaNode : self.richMediaNode;
+        if (!ApolloVideoUnmute_CommentsHeaderIsOnScreen(header, self.player, self.link)) {
+            ApolloLog(@"[PiP] Closing a comments card whose header is no longer on screen - stopping its video");
+            keepPlaying = NO;
+        }
+    }
     // Which home the video goes back to. A hold recorded it; a pinned card
     // with no visible event since its takeover is over the home it was pinned
     // from, which its origin names.
@@ -4759,19 +4834,21 @@ static BOOL PiPHandleFeedVisibilityEvent(id cellNode, unsigned long long event) 
     if (!player || player != controller.player) {
         // Same-post dedupe: a feed cell playing a DIFFERENT live player for the
         // post our card holds would double-render — close the card, the inline
-        // cell wins. Scoped to fullscreen-origin cards (the only cards that
-        // float over feeds with no identity home; comments-origin cards defer
-        // to the appeared-walk on back-pop). The immediate teardown defers
-        // through interactive back-swipes — these events fire mid-gesture even
-        // when the gesture is cancelled, mirroring the owned path's deferral
-        // below.
+        // cell wins. Scoped to fullscreen-origin cards (they float over feeds
+        // with no identity home) and cards opened from the feed, whose cell
+        // gets a fresh player when it is rebuilt (a refresh, or a long scroll
+        // away and back); comments-origin cards defer to the appeared-walk on
+        // back-pop. The immediate teardown defers through interactive
+        // back-swipes — these events fire mid-gesture even when the gesture is
+        // cancelled, mirroring the owned path's deferral below.
         // Return Video to Post OFF widens it to every card: the card stays up
         // over its post (feed- and comments-origin alike), so a recreated
         // player for that post in a feed cell would render (and could sound)
         // alongside it. OFF never leaves two players: the stale card closes,
         // as the ON back-pop closes it. No visibleCells walk: this tick only
         // reads the cell it was given.
-        if ((controller.cardFromFullscreen || !sPiPReturnToPost)
+        if ((controller.cardFromFullscreen || !sPiPReturnToPost
+             || controller.cardOrigin == ApolloPiPCardOriginFeed)
             && !controller.restoring && controller.link) {
             id cellLink = ApolloObjectIvar(richMediaNode, "link");
             BOOL sameLink = cellLink
@@ -5015,7 +5092,12 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
     // back-pop there is no inline home to restore into; dismiss it (it would
     // otherwise float forever). Shareable (large-thumbnail) cards fall through to
     // the restore walk below.
-    if (controller.active && controller.ownedNonShareable) {
+    //
+    // Neither dismissal below is for a card opened from the feed: opening some
+    // other post and coming back doesn't end it. The walk still hands it back
+    // when its cell is on screen.
+    BOOL openedFromFeed = controller.cardOrigin == ApolloPiPCardOriginFeed;
+    if (controller.active && controller.ownedNonShareable && !openedFromFeed) {
         // Diagnostics for the operator's device pass: the flag is set from the
         // takeover's node, so log the live node's shareability too (a v.redd.it
         // card reading ownedNonShareable=YES here is the misfire to chase).
@@ -5076,9 +5158,9 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
     // to its feed-cell paused/muted state and re-autoplays when the cell scrolls
     // back on screen, matching normal feed behavior.
     if (controller.active) {
-        if (!backPop) {
-            ApolloLog(@"[PiP] Feed appeared (%@), our video's cell not on screen — not a back-pop, card stays",
-                      appearReason);
+        if (!backPop || openedFromFeed) {
+            ApolloLog(@"[PiP] Feed appeared (%@), our video's cell not on screen — %@, card stays",
+                      appearReason, openedFromFeed ? @"opened from the feed" : @"not a back-pop");
             return;
         }
         ApolloLog(@"[PiP] Back-pop to feed, our video's cell not on screen — dismissing card (reason=%@)",
@@ -5693,6 +5775,20 @@ static void PiPNotePagerPageChangeStarting(UIViewController *pager) {
     state.pageChangeReadingTaken = YES;
 }
 
+// The fullscreen page on screen; nil when the pager can't say.
+static UIViewController *PiPPagerCurrentViewer(UIViewController *pager) {
+    if (![pager respondsToSelector:@selector(viewControllers)]) return nil;
+    return [[(UIPageViewController *)pager viewControllers] firstObject];
+}
+
+// A GIF, or a clip known to have no audio: opening one fullscreen is not another
+// video getting the sound. Until a clip has loaded the answer is NO (it may have
+// audio), so PiPNodeIsGifContent, which answers YES then, does not fit here.
+static BOOL PiPFullscreenPlayerIsSilentClip(AVPlayer *player) {
+    if (PiPNodeURLIsGif(nil, player)) return YES;
+    return player.currentItem.status == AVPlayerItemStatusReadyToPlay && !PiPVideoHasAudio(player);
+}
+
 // The sound decision for the pager's CURRENT page, the per-page counterpart of
 // the first-appearance decision in MediaViewerController viewDidLayoutSubviews.
 // Returns NO only when the current page has no player yet (an image page, or a
@@ -5703,10 +5799,7 @@ static BOOL PiPDecideFullscreenPageSound(UIViewController *pager, UIViewControll
     if (!state) return YES;
     // Only the page on screen: a neighbour laid out mid-swipe may never become
     // current (a cancelled swipe), and viewControllers updates on completion.
-    if (![pager respondsToSelector:@selector(viewControllers)]
-        || [[(UIPageViewController *)pager viewControllers] firstObject] != viewer) {
-        return YES;
-    }
+    if (PiPPagerCurrentViewer(pager) != viewer) return YES;
     if (!player) return NO;
     if (player == state.decidedPlayer) return YES;
     ApolloPiPController *controller = sPiPSharedController;
@@ -5739,6 +5832,10 @@ static BOOL PiPDecideFullscreenPageSound(UIViewController *pager, UIViewControll
         ApolloLog(@"[PiP] Fullscreen page adopted the card's player — no sound decision");
         return YES;
     }
+    if (PiPFullscreenPlayerIsSilentClip(player)) {
+        ApolloLog(@"[PiP] Fullscreen viewer paged to a GIF or silent clip — no sound decision");
+        return YES;
+    }
     ApolloLog(@"[PiP] Fullscreen viewer paged to another video, player %p (card held the sound when the page changed: %d)",
               player, (int)held);
     ApolloPiP_YieldAudioToPlayer(player, ApolloPiPSoundRequestFullscreen, held);
@@ -5751,8 +5848,8 @@ static BOOL PiPDecideFullscreenPageSound(UIViewController *pager, UIViewControll
 // layout pass, when the player materializes, decides too; whichever is first
 // wins and the other sees decidedPlayer).
 static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger attempts) {
-    if (!PiPPagerSoundState(pager) || ![pager respondsToSelector:@selector(viewControllers)]) return;
-    UIViewController *viewer = [[(UIPageViewController *)pager viewControllers] firstObject];
+    if (!PiPPagerSoundState(pager)) return;
+    UIViewController *viewer = PiPPagerCurrentViewer(pager);
     // Only MediaViewerController pages can hold a player.
     if (!viewer || (sPiPMediaViewerClass && ![viewer isMemberOfClass:sPiPMediaViewerClass])) return;
     if (PiPDecideFullscreenPageSound(pager, viewer, PiPFullscreenViewerPlayer(viewer))) return;
@@ -5850,14 +5947,18 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
     // above run first, so an adopted or same-content card is already gone
     // (teardown clears the flag) and never reaches the decision.
     UIViewController *soundPager = PiPMediaPageVCForChild((UIViewController *)self);
-    if (controller.viewerDecisionPending) {
+    // Only the page on screen decides: a neighbour laid out mid-swipe may never
+    // become current (a cancelled swipe).
+    if (controller.viewerDecisionPending && PiPPagerCurrentViewer(soundPager) == (UIViewController *)self) {
         controller.viewerDecisionPending = NO;
         // Later page swipes compare against this player and take their own
         // reading (PiPDecideFullscreenPageSound).
         ApolloPiPPagerSoundState *pagerSound = PiPPagerSoundState(soundPager);
         pagerSound.decidedPlayer = fullscreenPlayer;
         pagerSound.pageChangeReadingTaken = NO;
-        if (controller.active && fullscreenPlayer != controller.player) {
+        if (controller.active && PiPFullscreenPlayerIsSilentClip(fullscreenPlayer)) {
+            ApolloLog(@"[PiP] Fullscreen viewer opened a GIF or silent clip — no sound decision");
+        } else if (controller.active && fullscreenPlayer != controller.player) {
             ApolloLog(@"[PiP] Fullscreen viewer of another video has its player %p (card held the sound when it opened: %d)",
                       fullscreenPlayer, (int)controller.soundHeldWhenViewerOpened);
             ApolloPiP_YieldAudioToPlayer(fullscreenPlayer, ApolloPiPSoundRequestFullscreen,
@@ -6011,7 +6112,10 @@ static char kPiPPagerAppearedKey;
     sFSPiPShared = shared;
     sFSPiPSharedLayer = sharedLayer;
     // Read now: the presenting chain is gone by the time the dismissal resolves.
-    sFSPiPFromComments = PiPViewerPresentedOverComments((UIViewController *)self);
+    // Split layouts (the open iPhone Duo) put their own container on top, so the
+    // post's header being on screen counts too.
+    sFSPiPFromComments = PiPViewerPresentedOverComments((UIViewController *)self)
+        || ApolloVideoUnmute_CommentsHeaderIsOnScreen(nil, player, ApolloObjectIvar(self, "link"));
     // Deliberate audibility, NOT raw player.muted: a preference-muted
     // fullscreen player reads muted == NO under an Ambient session, and
     // restoring "unmuted" from that would claim the exclusive Playback session
@@ -6359,7 +6463,7 @@ UIMenu *ApolloPiP_MenuAddingLongPressItem(UIMenu *menu, id press) {
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        if ([note.object isKindOfClass:[AVPlayerItem class]]) {
+        if (sPiPEnabled && [note.object isKindOfClass:[AVPlayerItem class]]) {
             PiPNoteItemPlayedToEnd((AVPlayerItem *)note.object);
         }
     }];
