@@ -1,4 +1,14 @@
-// Touch ID & Passcode lock: start the relaunch prompt once the scene is active.
+// Touch ID & Passcode lock: cover the app switcher snapshot, and start the
+// relaunch prompt once the scene is active.
+//
+// Snapshot (#1522): when the scene goes to the background Apollo adds its
+// Padlock blur to the window (sub_1001003dc, from sceneDidEnterBackground:) but
+// never sizes it there. Only the locking path of sceneWillEnterForeground: gives
+// it a frame. So after the lock is turned on in Settings, the first trip to the
+// background adds a 0x0 blur, the system snapshot shows the feed in full, and
+// reopening the app shows that snapshot before the lock covers it. A window that
+// changed size while unlocked (rotation, iPad resizing, folding a Duo) leaves the
+// same blur with a stale frame. After Apollo adds it, size it to the window.
 //
 // With the lock on, Apollo's sceneWillEnterForeground: blurs the window and
 // asks for Touch ID right away (Padlock, sub_1000ffea4 in 1.15.11). The scene
@@ -28,6 +38,28 @@ static LAPolicy sPendingPolicy = LAPolicyDeviceOwnerAuthentication;
 static NSString *sPendingReason = nil;
 static void (^sPendingReply)(BOOL, NSError *) = nil;
 static id sPendingObserver = nil;
+
+// Size Apollo's Padlock blur to its window, so the snapshot taken after
+// sceneDidEnterBackground: shows the blur over the whole screen.
+static void ApolloPasscodeLockFitSnapshotBlur(UIScene *scene) {
+    static Class padlockBlurClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ padlockBlurClass = objc_getClass("_TtC6Apollo15PadlockBlurView"); });
+    if (!padlockBlurClass || ![scene isKindOfClass:[UIWindowScene class]]) return;
+
+    for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+        for (UIView *subview in window.subviews) {
+            if (![subview isKindOfClass:padlockBlurClass]) continue;
+            CGRect before = subview.frame;
+            subview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            subview.frame = window.bounds;
+            if (!CGRectEqualToRect(before, window.bounds)) {
+                ApolloLog(@"[PasscodePrompt] sized the lock blur for the background snapshot: %@ -> %@",
+                          NSStringFromCGRect(before), NSStringFromCGRect(window.bounds));
+            }
+        }
+    }
+}
 
 static void ApolloPasscodePromptClearPending(void) {
     if (sPendingObserver) [[NSNotificationCenter defaultCenter] removeObserver:sPendingObserver];
@@ -100,12 +132,34 @@ static void ApolloPasscodePromptRunPending(NSString *why) {
 
 %end
 
+%group ApolloPasscodeLockSnapshotHooks
+
+%hook ApolloSceneDelegate
+
+// Apollo adds the blur inside %orig (only while the lock is on), and the
+// system takes the snapshot after this returns.
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    %orig;
+    ApolloPasscodeLockFitSnapshotBlur(scene);
+}
+
+%end
+
+%end
+
 %ctor {
     Class sceneDelegateClass = objc_getClass("_TtC6Apollo13SceneDelegate");
-    if (!class_getInstanceMethod(sceneDelegateClass, @selector(sceneWillEnterForeground:))) {
-        ApolloLog(@"[PasscodePrompt] SceneDelegate changed shape; hook NOT installed");
-        return;
+    if (class_getInstanceMethod(sceneDelegateClass, @selector(sceneWillEnterForeground:))) {
+        %init(ApolloPasscodeLockPromptHooks, ApolloSceneDelegate = sceneDelegateClass);
+        ApolloLog(@"[PasscodePrompt] lock prompt deferral hook installed");
+    } else {
+        ApolloLog(@"[PasscodePrompt] SceneDelegate changed shape; prompt deferral hook NOT installed");
     }
-    %init(ApolloPasscodeLockPromptHooks, ApolloSceneDelegate = sceneDelegateClass);
-    ApolloLog(@"[PasscodePrompt] lock prompt deferral hook installed");
+    if (class_getInstanceMethod(sceneDelegateClass, @selector(sceneDidEnterBackground:)) &&
+        objc_getClass("_TtC6Apollo15PadlockBlurView")) {
+        %init(ApolloPasscodeLockSnapshotHooks, ApolloSceneDelegate = sceneDelegateClass);
+        ApolloLog(@"[PasscodePrompt] snapshot blur sizing hook installed");
+    } else {
+        ApolloLog(@"[PasscodePrompt] SceneDelegate or PadlockBlurView changed shape; snapshot blur hook NOT installed");
+    }
 }
