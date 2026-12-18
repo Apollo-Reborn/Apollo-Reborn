@@ -1,4 +1,5 @@
-// Holiday Snow (Interface > Special): light snowfall over the whole app and a
+// Holiday Snow (Theme Manager > Reborn Themes > Holiday): light snowfall over
+// the whole app, as much of it as the page's slider asks for, and a
 // cap of snow on the tab bar (on the Duo, on the side rail's tabs), drawn by
 // ApolloSnow. Each has its own toggle, both default OFF.
 //

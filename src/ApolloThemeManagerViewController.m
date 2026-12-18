@@ -11,6 +11,7 @@
 #import "ApolloThemeShareImage.h"
 #import "ApolloThemeQRScanViewController.h"
 #import "ApolloRebornThemes.h"
+#import "settings/ApolloNewSettings.h"
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "ApolloTabBarStyle.h"
@@ -977,6 +978,9 @@ static NSString *SpacedThemeName(NSString *raw) {
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
     [self applyThemeToCell:cell atIndexPath:(self.editingThemeID ? ip : [self listKindPath:ip])];
+    // The hub only: a new Reborn Theme's row gets the "new setting" dot (this
+    // override skips the base class, which draws it on every other screen).
+    if (!self.editingThemeID) ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsScreenTitle(self));
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
