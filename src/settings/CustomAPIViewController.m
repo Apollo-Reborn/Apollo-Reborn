@@ -40,8 +40,7 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
-#import "ApolloHolidaySnow.h"
-#import "ApolloHolidayTabIcons.h"
+#import "ApolloRebornThemes.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -301,7 +300,7 @@ static ApolloFeedShortcutsPreviewState *ApolloFeedShortcutsCurrentPreviewState(
     CGFloat availableWidth) {
     ApolloFeedShortcutsPreviewState *state = [ApolloFeedShortcutsPreviewState new];
     state.visibleIndexes = ApolloFeedShortcutVisibleIndexes();
-    state.iconStyle = (ApolloSubredditFeedIconStyle)sSubredditFeedIconStyle;
+    state.iconStyle = ApolloFeedShortcutActiveIconStyle();
     state.traitCollection = traitCollection;
     state.layout = ApolloFeedShortcutEffectiveLayout(sSubredditFeedLayout,
                                                        state.visibleIndexes.count,
@@ -2406,29 +2405,6 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
 }
 
-// Interface → Special: seasonal extras, off by default.
-- (ApolloSettingsSection *)buildInterfaceSpecialSection {
-    ApolloSettingsRow *snowfall =
-        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
-                                     title:@"Snowfall"
-                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
-                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
-    ApolloSettingsRow *cap =
-        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
-                                     title:@"Snow on Tab Bar"
-                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
-                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
-    ApolloSettingsRow *tabIcons =
-        [ApolloSettingsRow switchRowWithID:@"interface.holidayTabIcons"
-                                     title:@"Holiday Tab Icons"
-                                      isOn:^BOOL { return sHolidayTabIconsEnabled; }
-                                  onToggle:^(UISwitch *sender) { ApolloHolidayTabIconsSetEnabled(sender.isOn); }];
-    return [ApolloSettingsSection
-        sectionWithTitle:@"Special"
-        footer:nil
-        rows:@[ snowfall, cap, tabIcons ]];
-}
-
 // Interface → Menus: the ••• menus' item order and visibility live on their own
 // screen (ApolloActionMenuSettingsViewController).
 - (ApolloSettingsSection *)buildInterfaceMenusSection {
@@ -3496,13 +3472,16 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 }
 
 - (NSString *)subredditFeedIconStyleText {
+    // A Reborn Theme's Subreddit List Icons (Theme Manager) draw over the
+    // picked style: name what shows. Picking a style here takes them off.
+    ApolloRebornTheme *themed = ApolloRebornThemesSlotOwner(ApolloRebornThemeSlotListIcons);
+    if (themed) return [themed.title stringByAppendingString:@" Theme"];
     switch (sSubredditFeedIconStyle) {
         case ApolloSubredditFeedIconStyleCircle: return @"Circle";
         case ApolloSubredditFeedIconStyleTinted: return @"Tinted";
         case ApolloSubredditFeedIconStyleSoftTile: return @"Soft Tile";
         case ApolloSubredditFeedIconStyleSolidTile: return @"Solid Tile";
         case ApolloSubredditFeedIconStyleMonochrome: return @"Monochrome";
-        case ApolloSubredditFeedIconStyleHoliday: return @"Holiday";
         default: return @"Classic";
     }
 }
@@ -3518,11 +3497,14 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 - (void)setSubredditFeedIconStyle:(NSInteger)iconStyle {
     if (iconStyle < ApolloSubredditFeedIconStyleClassic ||
-        iconStyle > ApolloSubredditFeedIconStyleHoliday) {
+        iconStyle > ApolloSubredditFeedIconStyleMonochrome) {
         iconStyle = ApolloSubredditFeedIconStyleClassic;
     }
     sSubredditFeedIconStyle = iconStyle;
     [[NSUserDefaults standardUserDefaults] setInteger:iconStyle forKey:UDKeySubredditFeedIconStyle];
+    // A picked style is the newest choice for these icons: a Reborn Theme
+    // drawing its own over them switches that off.
+    ApolloRebornThemesClaimSlot(ApolloRebornThemeSlotListIcons, nil);
     [self reloadRowWithID:@"sub.feedIconStyle"];
     [self apollo_refreshFeedShortcutsPreviewAnimated:YES];
     [[NSNotificationCenter defaultCenter] postNotificationName:ApolloFeedShortcutsChangedNotification object:nil];
@@ -3544,8 +3526,9 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 - (void)presentSubredditFeedIconStylePickerFromSourceView:(UIView *)sourceView {
     __weak typeof(self) weakSelf = self;
     ApolloSettingsPresentPicker(self, sourceView, @"Icon Style",
-                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome", @"Holiday"],
-                                sSubredditFeedIconStyle,
+                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome"],
+                                // No "(Current)" mark while a theme's icons show instead of the picked style.
+                                ApolloRebornThemesSlotOwner(ApolloRebornThemeSlotListIcons) ? NSNotFound : sSubredditFeedIconStyle,
                                 ^(NSInteger pickedIndex) {
         [weakSelf setSubredditFeedIconStyle:pickedIndex];
     });
@@ -6360,8 +6343,7 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection],
-              [self buildInterfaceSpecialSection] ];
+              [self buildInterfaceMenusSection] ];
 }
 @end
 

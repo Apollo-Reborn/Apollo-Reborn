@@ -83,6 +83,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNewChristmas.m \
     $(SRC_DIR)/ApolloSnow.m \
     $(SRC_DIR)/ApolloHolidaySnow.xm \
+    $(SRC_DIR)/ApolloRebornThemes.m \
+    $(SRC_DIR)/ApolloHolidayTheme.m \
+    $(SRC_DIR)/settings/ApolloHolidayThemeViewController.m \
+    $(SRC_DIR)/settings/ApolloSettingsSlider.m \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloCommon.m \

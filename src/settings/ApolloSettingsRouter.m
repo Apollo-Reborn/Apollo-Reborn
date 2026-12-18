@@ -9,6 +9,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloThemeManagerViewController.h"
+#import "ApolloRebornThemes.h"
 #import "PictureInPictureViewController.h"
 #import "TagFiltersViewController.h"
 #import "settings/ApolloAISettingsViewController.h"
@@ -125,6 +126,13 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         add(@"theme-manager", @"Theme Manager", @"Appearance", ^UIViewController *{
             return [[ApolloThemeManagerViewController alloc] init]; // default init = hub/list mode
         });
+        // The Reborn Themes' own pages ("holiday-theme", ...): themes register
+        // at load, before anything can ask for a route.
+        for (ApolloRebornTheme *theme in ApolloRebornThemesAll()) {
+            UIViewController * (^makePage)(void) = theme.makePage;
+            add(ApolloRebornThemeRouteID(theme), theme.title, @"Appearance → Theme Manager → Reborn Themes",
+                ^UIViewController *{ return makePage(); });
+        }
 
         sRouteAliases = @{ @"pip": @"picture-in-picture", @"ai": @"apollo-ai", @"profiles": @"user-profiles" };
         [sRouteAliases enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *canonical, BOOL *stop) {

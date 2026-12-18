@@ -22,7 +22,10 @@
 NSString *const ApolloHolidaySnowChangedNotification = @"ApolloHolidaySnowChangedNotification";
 
 // Sparser than the What's New sheet: it sits over content people are reading.
+// This is the density at the amount Snowfall shipped with, the slider's middle.
 static const CGFloat kApolloHolidaySnowDensity = 0.1;
+// The slider's top, as a multiple of the middle.
+static const CGFloat kApolloHolidaySnowHeaviest = 4.0;
 static const uint32_t kApolloHolidaySnowCapSeed = 1225;
 
 static char kApolloHolidaySnowfallKey;
@@ -59,6 +62,18 @@ static BOOL ApolloHolidaySnowShouldFall(void) {
     return sApolloHolidaySnowPausingScreens.anyObject == nil;
 }
 
+// The amount (0...1) as a birth-rate multiplier. The lower half is a straight
+// line from nothing to the shipped density, so the slider's bottom fades out
+// rather than stopping short; the upper half bends upward so the top is a real
+// snowfall and the steps just above the middle stay small.
+static CGFloat ApolloHolidaySnowDensity(void) {
+    CGFloat amount = MIN(1.0, MAX(0.0, sHolidaySnowfallAmount));
+    CGFloat scale = amount <= 0.5
+        ? amount / 0.5
+        : 1.0 + (kApolloHolidaySnowHeaviest - 1.0) * pow((amount - 0.5) / 0.5, 1.5);
+    return kApolloHolidaySnowDensity * scale;
+}
+
 // App content windows only: no keyboard, text-effects or alert windows.
 static BOOL ApolloHolidaySnowWindowEligible(UIWindow *window) {
     if (!window || window.hidden || !window.rootViewController) return NO;
@@ -82,7 +97,7 @@ static void ApolloHolidaySnowSyncWindow(UIWindow *window) {
         snow.frame = window.bounds;
         snow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         snow.layer.zPosition = 10000;
-        ApolloSnowSetSnowfallDensity(snow, kApolloHolidaySnowDensity);
+        ApolloSnowSetSnowfallDensity(snow, ApolloHolidaySnowDensity());
         [window addSubview:snow];
         objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, snow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloLog(@"[HolidaySnow] Snowfall added to %@", NSStringFromClass(window.class));
@@ -990,6 +1005,24 @@ void ApolloHolidaySnowSetSnowfallEnabled(BOOL enabled) {
     sHolidaySnowfallEnabled = enabled;
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:UDKeyHolidaySnowfallEnabled];
     [NSNotificationCenter.defaultCenter postNotificationName:ApolloHolidaySnowChangedNotification object:nil];
+}
+
+void ApolloHolidaySnowSetSnowfallAmount(CGFloat amount, BOOL settled) {
+    amount = MIN(1.0, MAX(0.0, amount));
+    sHolidaySnowfallAmount = amount;
+    // 0 is the slider's "off": the caller switches Snowfall off for it, and
+    // the last real amount stays saved for when it is switched back on.
+    if (settled && amount > 0.0) {
+        [NSUserDefaults.standardUserDefaults setDouble:amount forKey:UDKeyHolidaySnowfallAmount];
+    }
+    CGFloat density = ApolloHolidaySnowDensity();
+    for (UIWindow *window in ApolloAllWindows()) {
+        UIView *snow = objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey);
+        if (!snow) continue;
+        ApolloSnowSetSnowfallDensity(snow, density);
+        if (settled) ApolloSnowRefillSnowfall(snow);
+    }
+    if (settled) ApolloLog(@"[HolidaySnow] Snowfall amount %.2f (density x%.3f)", amount, density);
 }
 
 void ApolloHolidaySnowSetCapEnabled(BOOL enabled) {
