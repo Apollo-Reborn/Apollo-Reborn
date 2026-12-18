@@ -327,6 +327,19 @@ static BOOL FGFieldArrowsShown(UIView *field) {
     return FGFieldCoversNavigator(arrows.commentsVC);
 }
 
+// On iOS 26.5 the bar can hand an arrow a tap on the clear button: a point
+// the bar's platter misses goes to its subviews unconverted, and a morph
+// transform the platter keeps moves it ~30pt left. A touch's own location
+// goes through the real transforms, so the arrows check it at touch-down. A
+// tap with no touch-down (VoiceOver) still counts.
+static const void *kFGArrowTouchMissedKey = &kFGArrowTouchMissedKey;   // arrow button -> @YES
+
+static BOOL FGArrowTouchMissed(UIButton *button) {
+    BOOL missed = objc_getAssociatedObject(button, kFGArrowTouchMissedKey) != nil;
+    objc_setAssociatedObject(button, kFGArrowTouchMissedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return missed;
+}
+
 // Width the count (and the arrows beside it) take out of the text rect, 0 when
 // nothing is shown.
 static CGFloat FGCountReservedWidth(UIView *field) {
@@ -517,8 +530,11 @@ static UIColor *FGAccent(UIViewController *vc) {
     if (!arrows) {
         arrows = [[ApolloFindGlassFieldArrows alloc] initWithSlot:kFGFieldArrowSlot inset:0.0
                                                            height:kFGFieldArrowHeight pointSize:14.0];
-        [arrows.previousButton addTarget:self action:@selector(previousTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [arrows.nextButton addTarget:self action:@selector(nextTapped:) forControlEvents:UIControlEventTouchUpInside];
+        for (UIButton *button in @[ arrows.previousButton, arrows.nextButton ]) {
+            [button addTarget:self action:@selector(fieldArrowTouchDown:forEvent:) forControlEvents:UIControlEventTouchDown];
+        }
+        [arrows.previousButton addTarget:self action:@selector(fieldPreviousTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [arrows.nextButton addTarget:self action:@selector(fieldNextTapped:) forControlEvents:UIControlEventTouchUpInside];
         arrows.hidden = YES;
         objc_setAssociatedObject(field, kFGFieldArrowsKey, arrows, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -527,6 +543,25 @@ static UIColor *FGAccent(UIViewController *vc) {
         [field addSubview:arrows];
         [field setNeedsLayout];
     }
+}
+
+// Only a touch that starts on the arrow counts (FGArrowTouchMissed).
+- (void)fieldArrowTouchDown:(UIButton *)sender forEvent:(UIEvent *)event {
+    UITouch *touch = [event touchesForView:sender].anyObject ?: event.allTouches.anyObject;
+    BOOL missed = touch && !CGRectContainsPoint(CGRectInset(sender.bounds, -1.0, -1.0), [touch locationInView:sender]);
+    objc_setAssociatedObject(sender, kFGArrowTouchMissedKey, missed ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (missed) {
+        ApolloLog(@"[FindGlass] field arrow: ignoring a touch outside it at %@",
+                  NSStringFromCGPoint([touch locationInView:sender]));
+    }
+}
+
+- (void)fieldPreviousTapped:(UIButton *)sender {
+    if (!FGArrowTouchMissed(sender)) [self previousTapped:sender];
+}
+
+- (void)fieldNextTapped:(UIButton *)sender {
+    if (!FGArrowTouchMissed(sender)) [self nextTapped:sender];
 }
 
 - (NSArray<UIBarButtonItem *> *)navigatorItems {
