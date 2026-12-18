@@ -410,8 +410,49 @@ void ApolloHoustonForgetForActiveAccount(NSArray<NSString *> *fullnames) {
     // before. ApolloActiveWebSessionUsername alone is the active account of
     // any kind; ApolloHoustonForget checks for an API-Key-Free session.
     if (ApolloHoustonForget(ApolloActiveWebSessionUsername(), fullnames)) {
-        ApolloLog(@"[Houston] forgot %@ for the active account", [fullnames componentsJoinedByString:@","]);
+        ApolloLog(@"[Houston] forgot %lu thing(s) for the active account", (unsigned long)fullnames.count);
     }
+}
+
+// Subreddit fullnames by lowercased name, from the subreddits Houston has
+// answered for. /api/subscribe can name subreddits by `sr_name` instead of
+// `sr`, and Houston only forgets by fullname. Only a subreddit Houston has
+// answered can be in its store, so this holds every one it could need to
+// forget. Capped; emptied when full.
+static NSMutableDictionary<NSString *, NSString *> *ApolloHoustonSubredditFullnames(void) {
+    static NSMutableDictionary *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ names = [NSMutableDictionary dictionary]; });
+    return names;
+}
+
+static void ApolloHoustonNoteSubreddit(id thing) {
+    if (![thing isKindOfClass:[NSDictionary class]] || ![thing[@"kind"] isEqual:@"t5"]) return;
+    NSDictionary *data = [thing[@"data"] isKindOfClass:[NSDictionary class]] ? thing[@"data"] : nil;
+    NSString *name = data[@"display_name"], *fullname = data[@"name"];
+    if (![name isKindOfClass:[NSString class]] || ![fullname isKindOfClass:[NSString class]] ||
+        name.length == 0 || ![fullname hasPrefix:@"t5_"]) return;
+    NSMutableDictionary *names = ApolloHoustonSubredditFullnames();
+    @synchronized (names) {
+        if (names.count >= 1000) [names removeAllObjects];
+        names[name.lowercaseString] = fullname;
+    }
+}
+
+// Notes the subreddits in a reply to /r/<sub>/about.json (one t5 thing) or
+// /api/info.json (a listing that may hold t5 things).
+static void ApolloHoustonNoteSubreddits(NSString *endpoint, NSData *body) {
+    BOOL about = [endpoint isEqualToString:@"/r/<sub>/about.json"];
+    if (!about && ![endpoint isEqualToString:kApolloHoustonInfoEndpoint]) return;
+    id json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
+    if (![json isKindOfClass:[NSDictionary class]]) return;
+    if (about) {
+        ApolloHoustonNoteSubreddit(json);
+        return;
+    }
+    NSDictionary *data = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+    NSArray *children = [data[@"children"] isKindOfClass:[NSArray class]] ? data[@"children"] : nil;
+    for (id child in children) ApolloHoustonNoteSubreddit(child);
 }
 
 // Votes, saves, hides, edits, replies and subscriptions still go out on the
@@ -437,11 +478,22 @@ static void ApolloHoustonNoteWrite(NSURLRequest *request) {
     });
     // `id`: vote, save, unsave, hide, unhide, del and the mod actions;
     // `thing_id`: editusertext, and comment (a reply changes its post's
-    // comment count); `sr`: subscribe. Some take a comma-separated list.
+    // comment count); `sr`: subscribe (or `sr_name`, below). Some take a
+    // comma-separated list.
     NSMutableOrderedSet<NSString *> *named = [NSMutableOrderedSet orderedSet];
     for (NSString *key in @[@"id", @"thing_id", @"sr"]) {
         for (NSString *one in [form[key] ?: @"" componentsSeparatedByString:@","]) {
             if ([fullname numberOfMatchesInString:one options:0 range:NSMakeRange(0, one.length)] == 1) [named addObject:one];
+        }
+    }
+    // `sr_name`: subscribe by name. Only names Houston has answered for map.
+    if (form[@"sr_name"].length) {
+        NSMutableDictionary *names = ApolloHoustonSubredditFullnames();
+        @synchronized (names) {
+            for (NSString *one in [form[@"sr_name"] componentsSeparatedByString:@","]) {
+                NSString *fullname = names[[one stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].lowercaseString];
+                if (fullname) [named addObject:fullname];
+            }
         }
     }
     if (named.count == 0) return;
@@ -810,6 +862,8 @@ static NSArray<NSDictionary *> *ApolloHoustonSendSteps(NSArray<NSDictionary *> *
 // and a declined request needs it back to go out on the usual route.
 @property (nonatomic, copy) NSData *formBody;
 @property (atomic, strong) ApolloHoustonRun *run;
+// Whether a "load more" request has had its one retry after a `failed` decline.
+@property (nonatomic) BOOL retriedAfterFailure;
 - (void)runAnsweredWithStatus:(NSInteger)status body:(NSData *)body;
 - (void)runDeclinedWithCode:(NSString *)code reason:(NSString *)reason;
 @end
@@ -1056,6 +1110,7 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
             // Only a page of posts counts as an answer (a reply with an
             // error status would be the listing failing).
             ApolloHoustonNoteListing(run.username, run.legacyPath, status.integerValue < 300 ? nil : @"status");
+            if (status.integerValue < 300) ApolloHoustonNoteSubreddits(endpoint, body);
             NSArray<ApolloHoustonProtocol *> *waiting = ApolloHoustonFinishRun(run);
             ApolloLog(@"[Houston] %@: reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", label, status,
                       (long)round, (unsigned long)body.length, (CFAbsoluteTimeGetCurrent() - started) * 1000,
@@ -1068,8 +1123,10 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
 
         if ([kind isEqualToString:@"decline"]) {
             NSString *code = output[@"code"];
+            // The reason as the status screen shows it: Houston's reasons can
+            // quote Reddit's error text and name the thing declined.
             ApolloLog(@"[Houston] %@: declined %@ (%@) after %ld round(s); using the usual route", label, code,
-                      output[@"reason"], (long)round);
+                      ApolloHoustonDisplayReason(output[@"reason"]), (long)round);
             if ([code isEqualToString:@"rate-limited"]) {
                 sHoustonPausedUntil = CFAbsoluteTimeGetCurrent() + kApolloHoustonRateLimitPause;
             } else if ([code isEqualToString:@"stale-hash"]) {
@@ -1196,6 +1253,18 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
     }
     ApolloHoustonRecordDecline(endpoint, code, reason);
     if ([endpoint isEqualToString:kApolloHoustonMoreChildrenEndpoint]) {
+        // A `failed` decline is a network error, an HTTP error or a reply
+        // without the data: often gone on a second try. With no usual route
+        // to fall back on, try once more before failing the row. Other codes
+        // would decline again (`rate-limited` pauses Houston).
+        if ([code isEqual:@"failed"] && !self.retriedAfterFailure && !self.stopped &&
+            self.deadline - CFAbsoluteTimeGetCurrent() >= 1 && ApolloHoustonAccountForRequest(self.request, NO)) {
+            self.retriedAfterFailure = YES;
+            ApolloLog(@"[Houston] %@: declined failed; trying once more", endpoint);
+            ApolloHoustonRecordCount(endpoint, @"retried");
+            ApolloHoustonJoinOrStartRun(self, self.deadline);
+            return;
+        }
         // Only Houston's own stubs get here (ApolloHoustonAccountForRequest),
         // and they have no usual route: Reddit answers HTTP 400 for an ID it
         // never issued, RedditKit hands Apollo an empty result, and Apollo
