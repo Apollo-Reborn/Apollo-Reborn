@@ -9,6 +9,7 @@
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
 #import "ApolloDuoSplitView.h"
+#import "ApolloGalleryImageViewer.h"
 
 // =============================================================================
 // MARK: - Overview
@@ -1315,6 +1316,13 @@ static void RestoreInlineVideoSilencedForViewer(id viewer, BOOL handedToPiP) {
 // audible feed video, resuming a force-paused video, PiP audio hand-off). No
 // second unmute path with its own rules.
 //
+// Gallery View's viewer (and the Duo post column, which embeds it) plays its
+// own AVPlayer with its own mute button, outside any table, so the walk below
+// asks each viewer on screen for its page's video too, and unmutes it the way
+// that button does (ApolloGalleryImageViewer -unmuteForVolumeButton). Like
+// Apollo's viewer, a paused video there counts: the press turns its sound on
+// and leaves it paused.
+//
 // It stays out of the way when:
 //   - the change isn't a button press (Reason != ExplicitVolumeChange), the
 //     app isn't active, or a fullscreen viewer is up (its listener owns it);
@@ -1358,16 +1366,23 @@ static UIViewController *VolumeUnmuteTopViewController(UIWindow *window) {
 }
 
 // Every visible table under view (feed, comments, profile, search results, and
-// both columns of a split screen). Tab and navigation containers only keep
-// their current child's view in the hierarchy, so a hidden tab or a screen
-// under a push is not walked.
-static void CollectVisibleTableViews(UIView *view, NSMutableArray<UITableView *> *tables) {
+// both columns of a split screen), and every Gallery View viewer (presented
+// from Gallery View, or embedded in the Duo's post column). Tab and navigation
+// containers only keep their current child's view in the hierarchy, so a
+// hidden tab or a screen under a push is not walked.
+static void CollectVisibleVideoHosts(UIView *view, NSMutableArray<UITableView *> *tables,
+                                     NSMutableArray<ApolloGalleryImageViewer *> *galleryViewers) {
     if (!view || view.hidden || view.alpha < 0.01) return;
+    // A view controller's own view answers to it first.
+    if ([view.nextResponder isKindOfClass:[ApolloGalleryImageViewer class]]) {
+        [galleryViewers addObject:(ApolloGalleryImageViewer *)view.nextResponder];
+        return;
+    }
     if ([view isKindOfClass:[UITableView class]]) {
         [tables addObject:(UITableView *)view];
         return;
     }
-    for (UIView *subview in view.subviews) CollectVisibleTableViews(subview, tables);
+    for (UIView *subview in view.subviews) CollectVisibleVideoHosts(subview, tables, galleryViewers);
 }
 
 // Area of the layer's picture inside its window (0 when off screen).
@@ -1401,6 +1416,7 @@ static void UnmuteInlineVideoForVolumeButton(void) {
     }
 
     __block id chosenNode = nil;
+    __block ApolloGalleryImageViewer *chosenGalleryViewer = nil;
     __block AVPlayer *chosenPlayer = nil;
     __block CGFloat chosenArea = 0;
     __block BOOL videoAlreadyAudible = NO;
@@ -1410,7 +1426,26 @@ static void UnmuteInlineVideoForVolumeButton(void) {
         if (window.windowScene.activationState != UISceneActivationStateForegroundActive) continue;
 
         NSMutableArray<UITableView *> *tables = [NSMutableArray array];
-        CollectVisibleTableViews(VolumeUnmuteTopViewController(window).view, tables);
+        NSMutableArray<ApolloGalleryImageViewer *> *galleryViewers = [NSMutableArray array];
+        CollectVisibleVideoHosts(VolumeUnmuteTopViewController(window).view, tables, galleryViewers);
+
+        for (ApolloGalleryImageViewer *viewer in galleryViewers) {
+            AVPlayerLayer *playerLayer = [viewer volumeButtonPlayerLayer];
+            AVPlayer *player = playerLayer.player;
+            if (!player || ApolloPiP_IsOwnedPlayer(player)) continue;
+            if (!ApolloVideoSwipeFix_LayerIsOnScreen(playerLayer)) continue;
+            if (![player isMuted]) {
+                videoAlreadyAudible = YES;
+                continue;
+            }
+            CGFloat area = VisibleAreaOfLayerInWindow(playerLayer, window);
+            if (area > chosenArea) {
+                chosenArea = area;
+                chosenGalleryViewer = viewer;
+                chosenNode = nil;
+                chosenPlayer = player;
+            }
+        }
 
         for (UITableView *tableView in tables) {
             EnumerateVisibleRichMediaNodes(tableView, ^(id richMediaNode) {
@@ -1444,6 +1479,7 @@ static void UnmuteInlineVideoForVolumeButton(void) {
                 if (area > chosenArea) {
                     chosenArea = area;
                     chosenNode = richMediaNode;
+                    chosenGalleryViewer = nil;
                     chosenPlayer = player;
                 }
             });
@@ -1452,6 +1488,11 @@ static void UnmuteInlineVideoForVolumeButton(void) {
 
     if (videoAlreadyAudible) {
         ApolloLog(@"[VideoUnmute] Volume button: a video on screen already has sound - just a volume change");
+        return;
+    }
+    if (chosenGalleryViewer) {
+        ApolloLog(@"[VideoUnmute] Volume button: unmuting the gallery viewer's video on screen (player %p)", chosenPlayer);
+        [chosenGalleryViewer unmuteForVolumeButton];
         return;
     }
     if (!chosenNode) {
