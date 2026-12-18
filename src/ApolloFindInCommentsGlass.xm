@@ -41,7 +41,9 @@
 //     highlight move and the scroll stay native (and ApolloFindInComments.xm's
 //     scroll watchdog + comma multi-term search keep wrapping those calls).
 //     The "n/m" count lives in the search field, at its trailing end beside
-//     the clear button, the way Safari's find shows its count. The title needs
+//     the clear button, the way Safari's find shows its count; where the open
+//     field covers the navigator (in the navigation bar, compact width) the
+//     field shows its own chevrons beside the count. The title needs
 //     no help: #1035's presentation centres it on the bar and only trims a
 //     title that would collide with the trailing content, and two chevrons
 //     stay well clear of any comments title;
@@ -160,15 +162,28 @@ static const CGFloat kFGNavigatorInset  = 4.0;   // breathing room inside the ca
 @interface ApolloFindGlassNavigatorView : UIView
 @property (nonatomic, strong) UIButton *previousButton;
 @property (nonatomic, strong) UIButton *nextButton;
+- (instancetype)initWithSlot:(CGFloat)slot inset:(CGFloat)inset height:(CGFloat)height pointSize:(CGFloat)pointSize;
+- (void)setStepEnabled:(BOOL)enabled tint:(UIColor *)tint;
 @end
 
-@implementation ApolloFindGlassNavigatorView
+@implementation ApolloFindGlassNavigatorView {
+    CGFloat _slot;
+    CGFloat _inset;
+    CGFloat _height;
+}
 
 - (instancetype)init {
+    return [self initWithSlot:kFGNavigatorSlot inset:kFGNavigatorInset height:kFGNavigatorHeight pointSize:15.0];
+}
+
+- (instancetype)initWithSlot:(CGFloat)slot inset:(CGFloat)inset height:(CGFloat)height pointSize:(CGFloat)pointSize {
     self = [super initWithFrame:CGRectZero];
     if (!self) return nil;
+    _slot = slot;
+    _inset = inset;
+    _height = height;
     UIImageSymbolConfiguration *cfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+        [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:UIImageSymbolWeightSemibold];
 
     _previousButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_previousButton setImage:[UIImage systemImageNamed:@"chevron.up" withConfiguration:cfg]
@@ -187,7 +202,7 @@ static const CGFloat kFGNavigatorInset  = 4.0;   // breathing room inside the ca
 }
 
 - (CGSize)intrinsicContentSize {
-    return CGSizeMake(kFGNavigatorInset * 2.0 + kFGNavigatorSlot * 2.0, kFGNavigatorHeight);
+    return CGSizeMake(_inset * 2.0 + _slot * 2.0, _height);
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
@@ -197,8 +212,15 @@ static const CGFloat kFGNavigatorInset  = 4.0;   // breathing room inside the ca
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat height = CGRectGetHeight(self.bounds);
-    self.previousButton.frame = CGRectMake(kFGNavigatorInset, 0.0, kFGNavigatorSlot, height);
-    self.nextButton.frame = CGRectMake(kFGNavigatorInset + kFGNavigatorSlot, 0.0, kFGNavigatorSlot, height);
+    self.previousButton.frame = CGRectMake(_inset, 0.0, _slot, height);
+    self.nextButton.frame = CGRectMake(_inset + _slot, 0.0, _slot, height);
+}
+
+- (void)setStepEnabled:(BOOL)enabled tint:(UIColor *)tint {
+    for (UIButton *button in @[ self.previousButton, self.nextButton ]) {
+        if (button.enabled != enabled) button.enabled = enabled;
+        button.tintColor = tint;
+    }
 }
 
 @end
@@ -255,11 +277,77 @@ static void FGSetCountText(UITextField *field, NSString *text) {
     [field setNeedsLayout];
 }
 
-// Width the count takes out of the text rect (0 when nothing is shown).
+// MARK: - Arrows in the search field
+//
+// With the field in the navigation bar in a compact width (a collapsed iPad
+// pane), UIKit stretches the open field across the bar and hides the bar's
+// other items, the navigator with them. The field then shows its own [^ v]
+// between the count and the clear button.
+
+static const void *kFGFieldArrowsKey = &kFGFieldArrowsKey;   // UISearchTextField -> our arrows
+static const CGFloat kFGFieldArrowSlot = 30.0;
+static const CGFloat kFGFieldArrowHeight = 30.0;
+
+@interface ApolloFindGlassFieldArrows : ApolloFindGlassNavigatorView
+@property (nonatomic, weak) UIViewController *commentsVC;
+@end
+
+@implementation ApolloFindGlassFieldArrows
+@end
+
+static ApolloFindGlassFieldArrows *FGFieldArrowsForField(UIView *field) {
+    return objc_getAssociatedObject(field, kFGFieldArrowsKey);
+}
+
+static void FGRemoveFieldArrows(UITextField *field) {
+    ApolloFindGlassFieldArrows *arrows = FGFieldArrowsForField(field);
+    if (!arrows) return;
+    [arrows removeFromSuperview];
+    objc_setAssociatedObject(field, kFGFieldArrowsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [field setNeedsLayout];
+}
+
+// The open field covers the navigator: it is in the navigation bar, in a
+// compact width.
+static BOOL FGFieldCoversNavigator(UIViewController *vc) {
+    if (!vc) return NO;
+    if (@available(iOS 16.0, *)) {
+        if (vc.navigationItem.searchBarPlacement == UINavigationItemSearchBarPlacementStacked) return NO;
+        return vc.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
+    }
+    return NO;
+}
+
+// Shown with the count, while the navigator is out of sight.
+static BOOL FGFieldArrowsShown(UIView *field) {
+    ApolloFindGlassFieldArrows *arrows = FGFieldArrowsForField(field);
+    if (!arrows || arrows.superview != field) return NO;
+    UILabel *label = FGCountLabelForField(field);
+    if (!label || label.hidden || label.superview != field) return NO;
+    return FGFieldCoversNavigator(arrows.commentsVC);
+}
+
+// On iOS 26.5 the bar can hand an arrow a tap on the clear button: a point
+// the bar's platter misses goes to its subviews unconverted, and a morph
+// transform the platter keeps moves it ~30pt left. A touch's own location
+// goes through the real transforms, so the arrows check it at touch-down. A
+// tap with no touch-down (VoiceOver) still counts.
+static const void *kFGArrowTouchMissedKey = &kFGArrowTouchMissedKey;   // arrow button -> @YES
+
+static BOOL FGArrowTouchMissed(UIButton *button) {
+    BOOL missed = objc_getAssociatedObject(button, kFGArrowTouchMissedKey) != nil;
+    objc_setAssociatedObject(button, kFGArrowTouchMissedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return missed;
+}
+
+// Width the count (and the arrows beside it) take out of the text rect, 0 when
+// nothing is shown.
 static CGFloat FGCountReservedWidth(UIView *field) {
     UILabel *label = FGCountLabelForField(field);
     if (!label || label.hidden || label.superview != field) return 0.0;
-    return CGRectGetWidth(label.bounds) + kFGCountGap;
+    CGFloat width = CGRectGetWidth(label.bounds) + kFGCountGap;
+    if (FGFieldArrowsShown(field)) width += CGRectGetWidth(FGFieldArrowsForField(field).bounds) + kFGCountGap;
+    return width;
 }
 
 %hook UISearchTextField
@@ -281,12 +369,26 @@ static CGFloat FGCountReservedWidth(UIView *field) {
 - (void)layoutSubviews {
     %orig;
     UILabel *label = FGCountLabelForField(self);
-    if (!label || label.hidden || label.superview != self) return;
+    if (!label) return;
+    ApolloFindGlassFieldArrows *arrows = FGFieldArrowsForField(self);
+    BOOL showArrows = FGFieldArrowsShown(self);
+    if (arrows && arrows.hidden == showArrows) {
+        arrows.hidden = !showArrows;
+        ApolloLog(@"[FindGlass] field arrows %@", showArrows ? @"shown (navigator covered)" : @"hidden");
+    }
+    if (label.hidden || label.superview != self) return;
     // Against the clear button's slot (present whenever the field has text,
     // which it always does while a count shows), vertically on the text line.
     CGRect clear = [self clearButtonRectForBounds:self.bounds];
     CGFloat right = CGRectGetWidth(clear) > 0.0 ? CGRectGetMinX(clear) - kFGCountGap
                                                 : CGRectGetWidth(self.bounds) - 12.0;
+    if (showArrows) {
+        CGSize arrowsSize = arrows.bounds.size;
+        arrows.frame = CGRectMake(round(right - arrowsSize.width),
+                                  round((CGRectGetHeight(self.bounds) - arrowsSize.height) / 2.0),
+                                  arrowsSize.width, arrowsSize.height);
+        right = CGRectGetMinX(arrows.frame) - kFGCountGap;
+    }
     CGSize size = label.bounds.size;
     label.frame = CGRectMake(round(right - size.width),
                              round((CGRectGetHeight(self.bounds) - size.height) / 2.0),
@@ -297,6 +399,7 @@ static CGFloat FGCountReservedWidth(UIView *field) {
     UIView *text = self.textInputView;
     CGFloat alpha = text ? text.alpha : 1.0;
     if (label.alpha != alpha) label.alpha = alpha;
+    if (showArrows && arrows.alpha != alpha) arrows.alpha = alpha;
 }
 
 %end
@@ -417,6 +520,50 @@ static UIColor *FGAccent(UIViewController *vc) {
     self.navigatorItem = [[UIBarButtonItem alloc] initWithCustomView:view];
 }
 
+// The field's own arrows ("Arrows in the search field"); the field shows them
+// only while the navigator is covered.
+- (void)attachFieldArrows {
+    UIViewController *vc = self.commentsVC;
+    UITextField *field = vc.navigationItem.searchController.searchBar.searchTextField;
+    if (!field) return;
+    ApolloFindGlassFieldArrows *arrows = FGFieldArrowsForField(field);
+    if (!arrows) {
+        arrows = [[ApolloFindGlassFieldArrows alloc] initWithSlot:kFGFieldArrowSlot inset:0.0
+                                                           height:kFGFieldArrowHeight pointSize:14.0];
+        for (UIButton *button in @[ arrows.previousButton, arrows.nextButton ]) {
+            [button addTarget:self action:@selector(fieldArrowTouchDown:forEvent:) forControlEvents:UIControlEventTouchDown];
+        }
+        [arrows.previousButton addTarget:self action:@selector(fieldPreviousTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [arrows.nextButton addTarget:self action:@selector(fieldNextTapped:) forControlEvents:UIControlEventTouchUpInside];
+        arrows.hidden = YES;
+        objc_setAssociatedObject(field, kFGFieldArrowsKey, arrows, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    arrows.commentsVC = vc;
+    if (arrows.superview != field) {
+        [field addSubview:arrows];
+        [field setNeedsLayout];
+    }
+}
+
+// Only a touch that starts on the arrow counts (FGArrowTouchMissed).
+- (void)fieldArrowTouchDown:(UIButton *)sender forEvent:(UIEvent *)event {
+    UITouch *touch = [event touchesForView:sender].anyObject ?: event.allTouches.anyObject;
+    BOOL missed = touch && !CGRectContainsPoint(CGRectInset(sender.bounds, -1.0, -1.0), [touch locationInView:sender]);
+    objc_setAssociatedObject(sender, kFGArrowTouchMissedKey, missed ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (missed) {
+        ApolloLog(@"[FindGlass] field arrow: ignoring a touch outside it at %@",
+                  NSStringFromCGPoint([touch locationInView:sender]));
+    }
+}
+
+- (void)fieldPreviousTapped:(UIButton *)sender {
+    if (!FGArrowTouchMissed(sender)) [self previousTapped:sender];
+}
+
+- (void)fieldNextTapped:(UIButton *)sender {
+    if (!FGArrowTouchMissed(sender)) [self nextTapped:sender];
+}
+
 - (NSArray<UIBarButtonItem *> *)navigatorItems {
     [self buildItemsIfNeeded];
     return @[self.navigatorItem];
@@ -440,13 +587,13 @@ static UIColor *FGAccent(UIViewController *vc) {
     BOOL active = FGReadMatchState(vc, &index, &count);
     NSString *text = @"";
     if (active) text = count > 0 ? [NSString stringWithFormat:@"%ld/%ld", (long)(index + 1), (long)count] : @"0/0";
-    FGSetCountText(vc.navigationItem.searchController.searchBar.searchTextField, text);
+    UITextField *searchField = vc.navigationItem.searchController.searchBar.searchTextField;
+    FGSetCountText(searchField, text);
+    if (self.navigatorInstalled) [self attachFieldArrows];
     BOOL enable = active && count > 0;
-    if (self.navigatorView.nextButton.enabled != enable) self.navigatorView.nextButton.enabled = enable;
-    if (self.navigatorView.previousButton.enabled != enable) self.navigatorView.previousButton.enabled = enable;
     UIColor *accent = FGAccent(vc);
-    self.navigatorView.nextButton.tintColor = accent;
-    self.navigatorView.previousButton.tintColor = accent;
+    [self.navigatorView setStepEnabled:enable tint:accent];
+    [FGFieldArrowsForField(searchField) setStepEnabled:enable tint:accent];
 }
 
 // The modern bar cross-fades an animated trailing-item change on iOS 26, but
@@ -599,6 +746,7 @@ static NSArray<UIView *> *FGCustomViews(NSArray<UIBarButtonItem *> *items) {
     }
     self.savedRightItems = nil;
     FGRemoveCountLabel(vc.navigationItem.searchController.searchBar.searchTextField);
+    FGRemoveFieldArrows(vc.navigationItem.searchController.searchBar.searchTextField);
     UIView *jump = FGJumpButton(vc);
     if (jump && self.savedJumpButtonAlpha) jump.alpha = self.savedJumpButtonAlpha.doubleValue;
     self.savedJumpButtonAlpha = nil;
@@ -709,6 +857,14 @@ static NSArray<UIView *> *FGCustomViews(NSArray<UIBarButtonItem *> *items) {
 - (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
     if (searchBar.text.length > 0) searchBar.text = @"";
     [self endSearch];
+}
+
+// MARK: UISearchControllerDelegate
+
+- (void)didDismissSearchController:(UISearchController *)searchController {
+    // A push deactivates the search UI too; the search comes back with the screen.
+    if (self.transitioning || !self.commentsVC) return;
+    ApolloNativeFeedSearchEndIdleFindSearch(self.commentsVC);
 }
 
 // MARK: - Highlight bookkeeping
@@ -935,9 +1091,12 @@ void ApolloFindInCommentsGlassApolloFieldFocusRequested(UIViewController *vc) {
 // runs its dock-to-keyboard presentation without going through the delegate.
 // With the native bar attached, route it to the palette instead.
 - (void)searchCommentsKeyCommandSelected {
+    // Search Bars Off: the shortcut gets a Find search, as the menu row does.
+    ApolloNativeFeedSearchAttachFindSearch(self);
     ApolloFindInCommentsGlassBridge *bridge = FGBridge(self, NO);
     if (bridge && self.navigationItem.searchController) {
         [bridge beginSearch];
+        ApolloNativeFeedSearchEndIdleFindSearch(self);
         return;
     }
     %orig;
