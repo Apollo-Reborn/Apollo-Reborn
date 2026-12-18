@@ -309,17 +309,26 @@ static NSArray *APMergePage(NSArray *sfwChildren, NSURL *url, NSString *owner, N
     double b = sAllPlusNSFWBoost;
 
     // Native keys (in DOM order, for placement) + the admission floor. The floor
-    // is the weakest REAL native (score > 0): a score-0 native collapses to
-    // hotRank 0 (sign(0) zeroes the time term) and would peg the floor at 0,
-    // admitting everything. Placement still counts against ALL natives.
+    // comes from the REAL natives only (score > 0, not ads): a score-0 native
+    // collapses to hotRank 0 (sign(0) zeroes the time term) and an ad's hot
+    // says nothing about the page. It is their lower quartile, not the weakest
+    // one (ApolloAPAdmissionFloor): r/all isn't hot-ordered, and #1783's page 3
+    // had one native half a point below the rest (a page usually steps ~0.1),
+    // which let 39 buffered NSFW posts into that one page, 29 of them in a row.
+    // Candidates below the floor stay buffered for the later pages they rank
+    // on. Placement still counts against ALL natives.
     NSMutableArray<NSNumber *> *nativeKeys = [NSMutableArray arrayWithCapacity:sfwChildren.count];
-    double floorVal = INFINITY;
+    NSMutableArray<NSNumber *> *realKeys = [NSMutableArray arrayWithCapacity:sfwChildren.count];
+    double weakest = INFINITY;   // logged next to the floor, to spot outlier pages in reports
     for (NSDictionary *n in sfwChildren) {
         double k = ApolloAPSortKey(n, sort);
         [nativeKeys addObject:@(k)];
-        if (ApolloAPNumFromData(n, @"score") > 0 && !IsPromoted(n) && k < floorVal) floorVal = k;
+        if (ApolloAPNumFromData(n, @"score") > 0 && !IsPromoted(n)) {
+            [realKeys addObject:@(k)];
+            weakest = MIN(weakest, k);
+        }
     }
-    if (!isfinite(floorVal)) floorVal = -INFINITY;   // no real natives -> admit all
+    double floorVal = ApolloAPAdmissionFloor(realKeys);   // -INFINITY with no real natives -> admit all
 
     // Eligible = buffered candidates whose boosted key clears the floor. NO cap:
     // the per-page count emerges from ranking. Sort hottest-first.
@@ -336,8 +345,8 @@ static NSArray *APMergePage(NSArray *sfwChildren, NSURL *url, NSString *owner, N
     }];
 
     if (eligible.count == 0) {
-        ApolloLog(@"[AllPlus] sort=%@ B=%.2f floor=%.3f buffered=%lu eligible=0 injected=0",
-                  sort, b, floorVal, (unsigned long)sAPBuffer.count);
+        ApolloLog(@"[AllPlus] sort=%@ B=%.2f floor=%.3f weakest=%.3f natives=%lu buffered=%lu eligible=0 injected=0",
+                  sort, b, floorVal, weakest, (unsigned long)realKeys.count, (unsigned long)sAPBuffer.count);
         APRefillIfNeeded(token);
         return nil;   // nothing ranks on this page yet; leave r/all stock
     }
@@ -383,8 +392,8 @@ static NSArray *APMergePage(NSArray *sfwChildren, NSURL *url, NSString *owner, N
     NSUInteger injected = eligible.count;
     double density = (sfwChildren.count + injected) > 0
         ? (double)injected / (double)(sfwChildren.count + injected) : 0.0;
-    ApolloLog(@"[AllPlus] sort=%@ B=%.2f floor=%.3f buffered=%lu eligible=%lu injected=%lu density=%.3f",
-              sort, b, floorVal, (unsigned long)(sAPBuffer.count + injected),
+    ApolloLog(@"[AllPlus] sort=%@ B=%.2f floor=%.3f weakest=%.3f natives=%lu buffered=%lu eligible=%lu injected=%lu density=%.3f",
+              sort, b, floorVal, weakest, (unsigned long)realKeys.count, (unsigned long)(sAPBuffer.count + injected),
               (unsigned long)eligible.count, (unsigned long)injected, density);
     APRefillIfNeeded(token);   // drained below the target: top it up for later pages
     return emit;

@@ -30,6 +30,15 @@ double ApolloAPSortKey(NSDictionary *child, NSString *sort);
 // being hot-ordered (measured reality of r/all).
 NSUInteger ApolloAPSlotFor(NSArray<NSNumber *> *nativeHots, double candHot, double B);
 
+// Admission floor for one page, from the keys of its REAL natives (score > 0,
+// not ads): a candidate joins the page only when its boosted key is at least
+// this. It is the lower-quartile key -- the (n/4)-th weakest, counting from 0
+// -- not the weakest, because r/all isn't hot-ordered: one native far below
+// the rest of its page would otherwise lower the bar for the whole page and
+// let every buffered candidate above it in at once (#1783). Fewer than four
+// natives -> the weakest; none -> -INFINITY (admit all).
+double ApolloAPAdmissionFloor(NSArray<NSNumber *> *realNativeKeys);
+
 #ifdef __cplusplus
 }
 #endif

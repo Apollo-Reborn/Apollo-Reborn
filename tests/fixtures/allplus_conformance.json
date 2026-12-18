@@ -79,5 +79,32 @@
       "boost": 0,
       "expected": 0
     }
+  ],
+  "floor": [
+    {
+      "note": "no real natives: null means -Infinity, so every candidate clears it.",
+      "realNativeKeys": [],
+      "expected": null
+    },
+    {
+      "note": "fewer than four real natives: the weakest one, as before #1783.",
+      "realNativeKeys": [14453.06, 14452.43, 14452.91],
+      "expected": 14452.43
+    },
+    {
+      "note": "four real natives, unsorted: index 4/4 = 1 of the ascending keys, the second weakest.",
+      "realNativeKeys": [14452.91, 14452.43, 14453.06, 14452.70],
+      "expected": 14452.70
+    },
+    {
+      "note": "#1783: 24 natives plus one half a point below the rest (r/all's usual page step is about 0.1). The floor is index 25/4 = 6 of the ascending keys, inside the page's own range, not the outlier.",
+      "realNativeKeys": [14703.17, 14703.16, 14703.15, 14703.14, 14703.13, 14703.12, 14703.11, 14703.10, 14703.09, 14703.08, 14703.075, 14703.07, 14703.065, 14703.06, 14703.058, 14703.056, 14703.054, 14703.052, 14703.05, 14703.05, 14702.678, 14703.12, 14703.11, 14703.10, 14703.09],
+      "expected": 14703.058
+    },
+    {
+      "note": "more than a quarter of the page low is the page being weak, not an outlier: the floor follows it down (index 8/4 = 2).",
+      "realNativeKeys": [10, 10, 10, 10, 1, 1, 1, 1],
+      "expected": 1
+    }
   ]
 }
