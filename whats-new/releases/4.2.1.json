@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "version": "4.2.1",
+  "headline": "What's New in Apollo Reborn",
+  "items": [
+    { "icon": "square.stack.3d.up.fill", "title": "Two Builds, Same Sources", "subtitle": "Two builds replace six. On iOS 26 and later, turn off Liquid Glass in Interface → Appearance for the classic look." },
+    { "icon": "gift.fill", "title": "Holiday Extras", "subtitle": "Snowfall, Snow on Tab Bar and Holiday Tab Icons in Interface → Special, plus a Holiday icon style for Feed Shortcuts." },
+    { "icon": "sparkles", "title": "What's New Any Time", "subtitle": "Reopen these highlights from Settings, and tap Release Notes for the full changelog." },
+    { "icon": "chart.bar.fill", "title": "Vote in Polls Right Away", "subtitle": "Tap a poll with Polls off and Apollo offers to turn them on, so you vote in the app instead of the browser." },
+    { "icon": "ipad", "title": "iPad Tabs Catch Up", "subtitle": "Profile picture and Icon-Only tabs on iPad, tabs that hide on scroll, and GIFs and videos that play in iPad Layout." },
+    { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Comment videos autoplay, volume buttons unmute, and fixes for crashes, GraphQL feeds, Gallery View and the Duo." }
+  ]
+}

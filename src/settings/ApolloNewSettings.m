@@ -19,6 +19,8 @@
 static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
+
+        // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Landscape Layout" ]
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
