@@ -3353,6 +3353,41 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
     });
 }
 
+// MARK: - Host of Apollo's latest upload (the "Unable to Upload to Imgur" alert)
+//
+// Apollo words a failed post upload as an Imgur failure whichever host the
+// tweak sent it to. ComposePostViewController dismisses its progress alert and
+// only then builds "Unable to Upload to Imgur", so the failure and the alert
+// are a dismissal apart, and the upload hooks below can't reach the composer.
+// They note where Apollo's latest upload went instead (nil = Imgur, Apollo's
+// own path), and the UIAlertController hook further down names that host. The
+// Media Upload Host setting can't stand in for it: an API-Key-Free image goes
+// to Reddit whatever the setting says, and Image Chest falls back to Imgur for
+// a video or without a token. It is noted when the upload starts, not when it
+// fails, so the order Apollo uploads a gallery's images in doesn't matter.
+static NSString *sApolloLatestUploadHostName = nil;
+
+static NSObject *ApolloLatestUploadHostLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ lock = [NSObject new]; });
+    return lock;
+}
+
+// Written on whichever thread Apollo creates its upload task, read on the main
+// thread when Apollo builds the alert.
+static void ApolloSetLatestUploadHostName(NSString *hostName) {
+    @synchronized(ApolloLatestUploadHostLock()) {
+        sApolloLatestUploadHostName = [hostName copy];
+    }
+}
+
+static NSString *ApolloLatestUploadHostName(void) {
+    @synchronized(ApolloLatestUploadHostLock()) {
+        return sApolloLatestUploadHostName;
+    }
+}
+
 // MARK: - Hooks (token capture + upload interception)
 
 %hook NSMutableURLRequest
@@ -3377,6 +3412,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
     ApolloRedditCaptureBearerTokenFromRequest(request, @"NSURLSession uploadTaskWithRequest:fromData:");
+    // A new upload from Apollo: Imgur's, until a branch below sends it elsewhere.
+    if (ApolloIsImgurImageUploadRequest(request)) ApolloSetLatestUploadHostName(nil);
 
     // Camera-roll GIF (#1663): Apollo flattened it to a JPEG of its first frame
     // before building this request. Re-issue the upload with the original GIF so
@@ -3450,6 +3487,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
                       !ApolloImgChestUploadAvailable() ? @"no ImgChest API key" : @"video uploads not supported by ImgChest");
             return %orig;
         }
+        // Past the Imgur fallback above: this upload is Image Chest's.
+        ApolloSetLatestUploadHostName(@"Image Chest");
         NSString *chestExtension = ApolloRedditUploadExtensionForMIMEType(chestMIMEType);
         NSString *chestFilename = [@"apollo-upload" stringByAppendingPathExtension:chestExtension];
         NSData *chestData = bodyData ?: [NSData data];
@@ -3531,6 +3570,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
         ApolloLog(@"[RedditUpload] No captured Reddit bearer token yet; using Imgur upload");
         return %orig;
     }
+    // Past the last Imgur fallback: this upload is Reddit's.
+    ApolloSetLatestUploadHostName(@"Reddit");
 
     NSString *mimeType = ApolloUploadMIMETypeForBody(request, bodyData);
     NSString *extension = ApolloRedditUploadExtensionForMIMEType(mimeType);
@@ -3595,6 +3636,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
     ApolloRedditCaptureBearerTokenFromRequest(request, @"NSURLSession uploadTaskWithRequest:fromFile:");
+    // A new upload from Apollo: Imgur's, until a branch below sends it elsewhere.
+    if (ApolloIsImgurImageUploadRequest(request)) ApolloSetLatestUploadHostName(nil);
 
     // Camera-roll GIF (#1663): see the fromData: hook. The kept copy is a .gif
     // file, so the filename-based MIME type below reads image/gif.
@@ -3674,6 +3717,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
                           : (chestFileSize.unsignedLongLongValue == 0 ? @"missing or empty file" : @"video uploads not supported by ImgChest"));
             return %orig;
         }
+        // Past the Imgur fallback above: this upload is Image Chest's.
+        ApolloSetLatestUploadHostName(@"Image Chest");
         NSURL *requestURL = request.URL;
         ApolloLog(@"[ImgChestUpload] Intercepting Imgur file upload (%@ bytes, %@)", chestFileSize, chestFilename);
         __block __weak NSURLSessionUploadTask *proxyTask = nil;
@@ -3742,6 +3787,8 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
         ApolloLog(@"[RedditUpload] No captured Reddit bearer token yet; using Imgur upload");
         return %orig;
     }
+    // Past the last Imgur fallback: this upload is Reddit's.
+    ApolloSetLatestUploadHostName(@"Reddit");
 
     __block NSString *filename = fileURL.lastPathComponent.length > 0 ? fileURL.lastPathComponent : @"apollo-upload.jpg";
     __block NSString *mimeType = ApolloMediaMIMETypeForFilename(filename, [request valueForHTTPHeaderField:@"Content-Type"]);
@@ -3817,6 +3864,32 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
     NSURL *keptGIF = objc_getAssociatedObject(self, &kApolloOriginalGIFTaskFileKey);
     if (keptGIF) ApolloUploadOriginalGIFReleaseFile(keptGIF);
     %orig;
+}
+
+%end
+
+// MARK: - Upload failure alert names the host the upload went to
+
+static NSString *const kApolloImgurUploadFailedTitle = @"Unable to Upload to Imgur";
+static NSString *const kApolloImgurUploadFailedLead = @"There was an issue uploading to Imgur.";
+
+// ApolloCommentSubmitFailure.xm and ApolloSubredditIndexPolish.xm hook this
+// factory too; the three match disjoint alerts, so their order doesn't matter.
+%hook UIAlertController
+
++ (id)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)preferredStyle {
+    // Process-wide: bail first for every alert but Apollo's failed post upload.
+    if (![title isEqualToString:kApolloImgurUploadFailedTitle]) return %orig;
+    NSString *hostName = ApolloLatestUploadHostName();
+    if (!hostName) return %orig;   // the upload went to Imgur: Apollo's wording is right
+    NSString *hostTitle = [@"Unable to Upload to " stringByAppendingString:hostName];
+    NSString *hostMessage = message;
+    if ([message hasPrefix:kApolloImgurUploadFailedLead]) {
+        hostMessage = [NSString stringWithFormat:@"There was an issue uploading to %@.%@", hostName,
+                       [message substringFromIndex:kApolloImgurUploadFailedLead.length]];
+    }
+    ApolloLog(@"[UploadAlert] Apollo's \"%@\" alert now names %@", title, hostName);
+    return %orig(hostTitle, hostMessage, preferredStyle);
 }
 
 %end

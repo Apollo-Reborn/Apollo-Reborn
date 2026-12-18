@@ -29,8 +29,8 @@ static void ApolloLogRefusedRedditLease(NSString *lease, NSURLResponse *response
 
 static NSError *ApolloRedditUploadLeaseRefusedError(NSInteger statusCode) {
     NSString *message = statusCode > 0
-        ? [NSString stringWithFormat:@"Reddit did not provide upload fields (HTTP %ld)", (long)statusCode]
-        : @"Reddit did not provide upload fields";
+        ? [NSString stringWithFormat:@"Reddit refused the upload (HTTP %ld)", (long)statusCode]
+        : @"Reddit refused the upload";
     return ApolloRedditUploadError(statusCode ?: 20, message);
 }
 
