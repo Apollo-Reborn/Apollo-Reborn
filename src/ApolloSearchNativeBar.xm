@@ -325,9 +325,10 @@ static BOOL NSBSearchInUse(UIViewController *vc) {
 // MARK: - Find search
 //
 // With Search Bars Off, ••• Find in Comments and Cmd-F attach a bar for one
-// search, in the navigation bar. While attached it owns the item's search
-// placement (NSBUpdateSearchPlacement and the iPad pane leave it alone); the
-// values it changes are saved and put back when it comes off.
+// search: under the title on an iPhone (the Duo too), in the navigation bar on
+// an iPad. While attached it owns the item's search placement
+// (NSBUpdateSearchPlacement and the iPad pane leave it alone); the values it
+// changes are saved and put back when it comes off.
 //
 // VC -> @YES while a Find search is attached.
 static const void *kNSBFindSearchKey = &kNSBFindSearchKey;
@@ -352,8 +353,13 @@ static void NSBApplyFindSearchPlacement(UINavigationItem *item) {
         }
         if (item.searchBarPlacementAllowsExternalIntegration) item.searchBarPlacementAllowsExternalIntegration = NO;
         if (item.searchBarPlacementAllowsToolbarIntegration) item.searchBarPlacementAllowsToolbarIntegration = NO;
-        if (item.preferredSearchBarPlacement != UINavigationItemSearchBarPlacementIntegratedButton)
-            item.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementIntegratedButton;
+        // An open field in an iPhone's navigation bar covers the match arrows,
+        // so it goes under the title there, like the bar On shows.
+        UINavigationItemSearchBarPlacement placement =
+            [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad
+                ? UINavigationItemSearchBarPlacementIntegratedButton
+                : UINavigationItemSearchBarPlacementStacked;
+        if (item.preferredSearchBarPlacement != placement) item.preferredSearchBarPlacement = placement;
     }
 }
 
@@ -2455,6 +2461,8 @@ BOOL ApolloNativeFeedSearchAttachFindSearch(UIViewController *vc) {
     // Saved before the attach writes anything to the item.
     NSBApplyFindSearchPlacement(navItem);
     NSBAttachNativeSearch(vc);
+    // The bar can only take focus once it is laid out.
+    [vc.navigationController.view layoutIfNeeded];
     ApolloLog(@"[NativeSearch] Search Bars off: attached a Find search to %s", object_getClassName(vc));
     return navItem.searchController != nil;
 }
