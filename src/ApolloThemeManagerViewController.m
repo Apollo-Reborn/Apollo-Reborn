@@ -931,7 +931,7 @@ static NSString *SpacedThemeName(NSString *raw) {
     if (self.editingThemeID && section == ESApply)
         return @"Applying selects this theme and enables custom theming.";
     if (!self.editingThemeID && [self listSectionKind:section] == HSReborn)
-        return @"Themes with extras of their own. Each has its own options.";
+        return @"Themes with their own extras and options.";
     if (!self.editingThemeID && [self listSectionKind:section] == HSOptions)
         return @"Light/dark switching applies to all themes. Pure black affects Apollo themes only — custom themes control their own dark background.";
     return nil;
