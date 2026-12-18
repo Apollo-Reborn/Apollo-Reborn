@@ -825,6 +825,21 @@ static const CGFloat kPullRevealStart = 6.0;
 
 static char kApolloSettingsSearchAttachedKey;
 static char kApolloSettingsSearchPullKey;
+static char kApolloSettingsSearchScrollAwayKey;
+static char kApolloSettingsSearchHiddenKey;   // the Search Bars mode the bar is set up for
+
+// Every Settings root with a search bar, for a Search Bars change.
+static NSHashTable<UIViewController *> *sApolloSettingsSearchRoots;
+static void ApolloSettingsSearchObserveFolds(void);
+
+// Search Bars Hidden, or Off: Off doesn't remove this bar, since it's the only
+// way to search Settings (and to find the Search Bars row again).
+static BOOL ApolloSettingsSearchKeptHidden(void) {
+    if (@available(iOS 26.0, *)) {
+        return IsLiquidGlass() && sSearchBarMode != ApolloSearchBarModeOn;
+    }
+    return NO;
+}
 
 void ApolloSettingsSearchAttach(UIViewController *settingsVC) {
     if (!settingsVC || objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey)) return;
@@ -846,7 +861,14 @@ void ApolloSettingsSearchAttach(UIViewController *settingsVC) {
     // the start UIKit parks the bar off-screen until you pull down — the search
     // field is then invisible on arrival). ApolloSettingsSearchEnableScrollAway
     // flips this to the native scroll-away behavior once the screen is up.
-    settingsVC.navigationItem.hidesSearchBarWhenScrolling = NO;
+    // Search Bars Hidden wants exactly that parked bar, so it starts with
+    // scroll-away on.
+    BOOL hidden = ApolloSettingsSearchKeptHidden();
+    settingsVC.navigationItem.hidesSearchBarWhenScrolling = hidden;
+    objc_setAssociatedObject(settingsVC, &kApolloSettingsSearchHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!sApolloSettingsSearchRoots) sApolloSettingsSearchRoots = [NSHashTable weakObjectsHashTable];
+    [sApolloSettingsSearchRoots addObject:settingsVC];
+    if (ApolloDeviceIsDuo()) ApolloSettingsSearchObserveFolds();
     settingsVC.definesPresentationContext = YES;
     // Liquid Glass: keep the navigation bar up while the search is active,
     // the same treatment the feed search bar gets (ApolloSearchNativeBar.xm).
@@ -856,6 +878,13 @@ void ApolloSettingsSearchAttach(UIViewController *settingsVC) {
     // moved on activation. With the bar kept, the field stays in the palette
     // and just gains its cancel button. Non-glass keeps the stock presentation.
     if (IsLiquidGlass()) searchController.hidesNavigationBarDuringPresentation = NO;
+    // Duo: under the title in every pose, like the feed's bar. Unfolded, UIKit
+    // would put it beside the title, where it can't scroll away for Hidden.
+    if (@available(iOS 16.0, *)) {
+        if (IsLiquidGlass() && ApolloDeviceIsDuo()) {
+            settingsVC.navigationItem.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementStacked;
+        }
+    }
 
     objc_setAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey, searchController, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
@@ -869,14 +898,114 @@ void ApolloSettingsSearchAttach(UIViewController *settingsVC) {
         objc_setAssociatedObject(settingsVC, &kApolloSettingsSearchPullKey, pull, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
-    ApolloLog(@"[SettingsSearch] attached to %@ (nav bar kept during search: %d)", settingsVC,
-              !searchController.hidesNavigationBarDuringPresentation);
+    ApolloLog(@"[SettingsSearch] attached to %@ (nav bar kept during search: %d, hidden: %d)", settingsVC,
+              !searchController.hidesNavigationBarDuringPresentation, hidden);
 }
 
-static char kApolloSettingsSearchScrollAwayKey;
+// Hidden: an open field at the top of the list is scrolled away the way a
+// user would when Settings appears or its tab is tapped again, then the list
+// is pinned back to the top. A list that fits on screen (the open Duo) can't
+// scroll it away itself. Lower down it's left for the user to scroll away.
+static BOOL ApolloSettingsSearchTuckBar(UIViewController *settingsVC) {
+    if (!ApolloSettingsSearchKeptHidden()) return NO;
+    UISearchController *sc = objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey);
+    UITableView *table = ApolloSearchTableInViewController(settingsVC);
+    if (!sc || sc.active || !table.window || table.isTracking || table.isDecelerating) return NO;
+
+    CGFloat barHeight = CGRectGetHeight(sc.searchBar.bounds);
+    CGFloat x = table.contentOffset.x;
+    CGFloat restY = table.contentOffset.y;
+    if (barHeight <= 1.0 || !settingsVC.navigationItem.hidesSearchBarWhenScrolling ||
+        fabs(restY + table.adjustedContentInset.top) > 2.0) return NO;
+    __block BOOL collapsed = NO;
+    [UIView performWithoutAnimation:^{
+        UIView *navigationView = settingsVC.navigationController.view;
+        [table setContentOffset:CGPointMake(x, restY + barHeight) animated:NO];
+        [navigationView layoutIfNeeded];
+        // The collapse shrinks the inset and UIKit shifts the offset again.
+        collapsed = CGRectGetHeight(sc.searchBar.bounds) <= 1.0;
+        CGFloat y = collapsed ? -table.adjustedContentInset.top : restY;
+        [table setContentOffset:CGPointMake(x, y) animated:NO];
+        [navigationView layoutIfNeeded];
+    }];
+    ApolloLog(@"[SettingsSearch] Search Bars hidden: tucked the field away: %d", collapsed);
+    return collapsed;
+}
+
+// A Duo fold can lay the field out open again as Settings moves to the other
+// display, and nothing scrolls afterward, so recheck while it settles: every
+// 0.15s for 2s, at most 3 tucks so it never fights UIKit. A newer fold takes over.
+static NSUInteger sApolloSettingsSearchFoldGeneration;
+
+static void ApolloSettingsSearchRecheckAfterFold(UIViewController *settingsVC, NSUInteger generation,
+                                                 NSUInteger step, NSUInteger tucks) {
+    if (step >= 14 || tucks >= 3) return;
+    __weak UIViewController *weakVC = settingsVC;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *strongVC = weakVC;
+        if (!strongVC || generation != sApolloSettingsSearchFoldGeneration) return;
+        BOOL tucked = ApolloSettingsSearchTuckBar(strongVC);
+        ApolloSettingsSearchRecheckAfterFold(strongVC, generation, step + 1, tucks + (tucked ? 1 : 0));
+    });
+}
+
+static void ApolloSettingsSearchObserveFolds(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:ApolloDuoHingeStatusDidChangeNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(__unused NSNotification *note) {
+            if (!ApolloSettingsSearchKeptHidden()) return;
+            NSUInteger generation = ++sApolloSettingsSearchFoldGeneration;
+            for (UIViewController *settingsVC in sApolloSettingsSearchRoots.allObjects) {
+                ApolloSettingsSearchRecheckAfterFold(settingsVC, generation, 0, 0);
+            }
+        }];
+    });
+}
+
+static void ApolloSettingsSearchApplySearchBarMode(UIViewController *settingsVC, BOOL onScreenNow) {
+    UISearchController *sc = settingsVC ? objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey) : nil;
+    // A search in use keeps its bar; the change applies when Settings next appears.
+    if (!sc || sc.active) return;
+    BOOL hidden = ApolloSettingsSearchKeptHidden();
+    if ([objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchHiddenKey) boolValue] == hidden) return;
+    objc_setAssociatedObject(settingsVC, &kApolloSettingsSearchHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    UINavigationItem *item = settingsVC.navigationItem;
+    if (hidden) {
+        item.hidesSearchBarWhenScrolling = YES;
+        if (onScreenNow) ApolloSettingsSearchTuckBar(settingsVC);
+        return;
+    }
+
+    // Back to On: show the field as it shows on arrival, then let it scroll away.
+    item.hidesSearchBarWhenScrolling = NO;
+    UIWindow *window = onScreenNow ? settingsVC.viewIfLoaded.window : nil;
+    if (window) {
+        [window layoutIfNeeded];
+        item.hidesSearchBarWhenScrolling = YES;
+    } else {
+        // The next -viewDidAppear: hands it back to scroll-away.
+        objc_setAssociatedObject(settingsVC, &kApolloSettingsSearchScrollAwayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+void ApolloSettingsSearchSyncSearchBarMode(UIViewController *settingsVC) {
+    // From -viewWillAppear:, mid-transition: no layout here, -viewDidAppear: tucks.
+    ApolloSettingsSearchApplySearchBarMode(settingsVC, NO);
+}
+
+void ApolloSettingsSearchSearchBarModeDidChange(void) {
+    for (UIViewController *settingsVC in sApolloSettingsSearchRoots.allObjects) {
+        ApolloSettingsSearchApplySearchBarMode(settingsVC, settingsVC.viewIfLoaded.window != nil);
+    }
+}
 
 void ApolloSettingsSearchEnableScrollAway(UIViewController *settingsVC) {
     if (!settingsVC || !objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey)) return;
+    ApolloSettingsSearchTuckBar(settingsVC);
     // Once only, and only after the first appearance: hand the bar over to the
     // system's scroll-away behavior with it already on screen, so it collapses
     // as the list scrolls up and comes back on a scroll to the top. Re-running
@@ -902,6 +1031,8 @@ void ApolloSettingsSearchPrepareForScrollToTop(UIViewController *settingsVC) {
     if (!settingsVC || !objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey)) return;
     // Still pinned (before the first -viewDidAppear:): nothing has scrolled away.
     if (!objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchScrollAwayKey)) return;
+    // Search Bars Hidden: back to the top with the field still out of sight.
+    if (ApolloSettingsSearchKeptHidden()) return;
 
     settingsVC.navigationItem.hidesSearchBarWhenScrolling = NO;
     [settingsVC.view.window layoutIfNeeded];
@@ -910,6 +1041,10 @@ void ApolloSettingsSearchPrepareForScrollToTop(UIViewController *settingsVC) {
 void ApolloSettingsSearchFinishScrollToTop(UIViewController *settingsVC) {
     if (!settingsVC || !objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchAttachedKey)) return;
     if (!objc_getAssociatedObject(settingsVC, &kApolloSettingsSearchScrollAwayKey)) return;
+    if (ApolloSettingsSearchKeptHidden()) {
+        ApolloSettingsSearchTuckBar(settingsVC);
+        return;
+    }
 
     settingsVC.navigationItem.hidesSearchBarWhenScrolling = YES;
 }

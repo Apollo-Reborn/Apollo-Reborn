@@ -29,6 +29,11 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snowfall" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snow on Tab Bar" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Holiday Tab Icons" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
+                              available:^BOOL {
+                                  if (@available(iOS 26.0, *)) return IsLiquidGlass();
+                                  return NO;
+                              }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Subreddits", @"Feed Shortcuts", @"Icon Style" ]],
         // App icons: each one's pack screen lists it by name.
         [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]

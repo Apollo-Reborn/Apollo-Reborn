@@ -339,6 +339,7 @@ static UITableView *ApolloRootSettingsTableInView(UIView *view) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     ApolloRemoveLegacySettingsExportButton((UIViewController *)self);
+    ApolloSettingsSearchSyncSearchBarMode((UIViewController *)self);
 
     // Apollo's Settings root takes all of its group spacing from the headers of
     // sections AFTER the first: section 0's header measures 0pt, so the first
