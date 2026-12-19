@@ -35,6 +35,13 @@ double ApolloAPSortKey(NSDictionary *child, NSString *sort) {
 // through unchanged.
 static double NumOr0(double x) { return isnan(x) ? 0.0 : x; }
 
+double ApolloAPAdmissionFloor(NSArray<NSNumber *> *realNativeKeys) {
+    NSUInteger n = realNativeKeys.count;
+    if (n == 0) return -INFINITY;
+    NSArray<NSNumber *> *ascending = [realNativeKeys sortedArrayUsingSelector:@selector(compare:)];
+    return [ascending[n / 4] doubleValue];
+}
+
 NSUInteger ApolloAPSlotFor(NSArray<NSNumber *> *nativeHots, double candHot, double B) {
     double h = candHot + NumOr0(B);
     NSUInteger n = 0;
