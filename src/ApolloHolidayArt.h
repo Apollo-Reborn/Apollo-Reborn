@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, ApolloHolidayIcon) {
     ApolloHolidayIconReply,     // Apollo's reply arrow, in candy cane stripes
     ApolloHolidayIconShare,     // arrow rising from a gift tray
     ApolloHolidayIconComments,  // snowy speech bubble with a sprig of holly
+    ApolloHolidayIconCommentsNew,  // the bubble with a bite for Apollo's new comments dot
     ApolloHolidayIconMore,      // three snowballs, for •••
     ApolloHolidayIconClose,     // frosted white X
 };
@@ -26,6 +27,11 @@ typedef NS_ENUM(NSInteger, ApolloHolidayIcon) {
 // (the size of the Apollo image it replaces), centered. The box can reach
 // past the canvas where the art has empty margins.
 CGRect ApolloHolidayIconBox(ApolloHolidayIcon icon, CGSize canvas);
+
+// Apollo's arrows fill their image. The canvas that makes the art's fill
+// (inside its outline) as tall as an Apollo image of `size`: a little taller
+// than Apollo's image, and wider where the art is.
+CGSize ApolloHolidayTallCanvas(ApolloHolidayIcon icon, CGSize size);
 
 // The button drawn to fill a canvas of Apollo's image size, so a button sized
 // to its image keeps its size. Cached.

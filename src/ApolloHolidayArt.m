@@ -440,6 +440,30 @@ static void ApolloHolidayDrawBody(CGContextRef ctx, ApolloHolidayIcon icon) {
             CGContextRestoreGState(ctx);
             break;
         }
+        case ApolloHolidayIconCommentsNew: {
+            // Apollo lays its 6 point new comments dot over the bubble's top
+            // right corner, where the holly is (centered at 18.86, 5.52 here,
+            // 4.4 units across its radius). The holly steps aside, the bubble
+            // leaves a gap around the dot like Apollo's, and the red dots
+            // move left to clear it.
+            UIBezierPath *bubble = ApolloHolidayCachedPath(kBubble);
+            UIBezierPath *bite = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(18.86 - 5.3, 5.52 - 5.3, 10.6, 10.6)];
+            UIBezierPath *outside = [UIBezierPath bezierPathWithRect:CGRectMake(-24, -24, 72, 72)];
+            [outside appendPath:bite];
+            outside.usesEvenOddFillRule = YES;
+            CGContextSaveGState(ctx);
+            [outside addClip];
+            ApolloHolidayShade(ctx, bubble, 0xFFFFFF, 0xD5E2F0);
+            ApolloHolidayOutline(ctx, bubble);
+            for (int i = 0; i < 3; i++) ApolloHolidayFillOval(ctx, 7.2 + 4 * i, 12.2, 1.2, 0xE1343F);
+            // The bite's edge, outlined. Only its outer half shows.
+            CGContextSaveGState(ctx);
+            [bubble addClip];
+            ApolloHolidayStroke(ctx, bite, ApolloHolidayRGB(kOutline), 1.6, kCGLineCapRound, kCGLineJoinRound);
+            CGContextRestoreGState(ctx);
+            CGContextRestoreGState(ctx);
+            break;
+        }
         case ApolloHolidayIconMore: {
             // Three snowballs in a row, wider than the 24-unit box.
             for (int i = 0; i < 3; i++) {
@@ -507,7 +531,8 @@ static CGRect ApolloHolidayIconExtent(ApolloHolidayIcon icon) {
         case ApolloHolidayIconSave: return CGRectMake(4.9, 2.4, 14.2, 19.2);
         case ApolloHolidayIconReply: return CGRectMake(1.4, 2.9, 20.8, 17.7);
         case ApolloHolidayIconShare: return CGRectMake(3.4, 0.9, 17.2, 20.7);
-        case ApolloHolidayIconComments: return CGRectMake(1.9, 2.1, 20.2, 19.1);
+        case ApolloHolidayIconComments:
+        case ApolloHolidayIconCommentsNew: return CGRectMake(1.9, 2.1, 20.2, 19.1);
         case ApolloHolidayIconMore: return CGRectMake(1.3, 1.3, 27.4, 7.4);
         case ApolloHolidayIconClose: return CGRectMake(2.35, 2.35, 19.3, 19.3);
     }
@@ -522,6 +547,16 @@ CGRect ApolloHolidayIconBox(ApolloHolidayIcon icon, CGSize canvas) {
     CGFloat x = (canvas.width - extent.size.width * unit) / 2 - extent.origin.x * unit;
     CGFloat y = (canvas.height - extent.size.height * unit) / 2 - extent.origin.y * unit;
     return CGRectMake(x, y, side, side);
+}
+
+CGSize ApolloHolidayTallCanvas(ApolloHolidayIcon icon, CGSize size) {
+    CGRect extent = ApolloHolidayIconExtent(icon);
+    if (size.height <= 0) return size;
+    // The dark outline barely shows on a dark page, so the fill inside it is
+    // what matches Apollo's line.
+    CGFloat height = size.height * extent.size.height / (extent.size.height - kOutlineWidth);
+    CGFloat width = height * extent.size.width / extent.size.height;
+    return CGSizeMake(MAX(size.width, width), height);
 }
 
 static NSCache<NSString *, UIImage *> *ApolloHolidayImageCache(void) {

@@ -1,7 +1,7 @@
 // ApolloHolidayButtons — Reborn Themes > Holiday > Post Action Buttons.
 //
 // Keep Apollo's selection shape, recolor its fill and replace the art on vote,
-// save, reply, share and score nodes. A tap bounces the icon. Activating a
+// save, reply, share, score and comment count nodes. A tap bounces the icon. Activating a
 // vote or save also flashes three lines. Reduce Motion skips both effects.
 //   - Swipe actions: the icon a post or comment swipe shows for voting,
 //     saving, replying and sharing, faded until the swipe reaches the action
@@ -9,8 +9,10 @@
 //     colors.
 //   - The media viewer: its votes at the comments screen's size (Apollo draws
 //     them smaller there), comments, share, ••• and close.
-// Other art has the size of the Apollo image it replaces, so nothing moves.
-// Only the tap animation extends past the icon.
+// Apollo's arrows fill their image, and the tree and the icicle are wider
+// than an arrow: a score's arrow and a feed's vote buttons draw as tall as
+// Apollo's, a little wider. Other art has the size of the Apollo image it
+// replaces, so nothing moves. Only the tap animation extends past the icon.
 // Apollo tints these icons with an image modification block, which would
 // flatten the art to one color. While the art is in, Apollo's block is kept
 // aside (and put back when the setting goes off) and the node draws without
@@ -36,6 +38,7 @@
 - (CALayer *)layer;
 - (BOOL)isNodeLoaded;
 - (CGRect)frame;
+- (void)setFrame:(CGRect)frame;
 @end
 
 @interface ASImageNode : ASDisplayNode
@@ -80,6 +83,40 @@ static void HolidayReleaseTint(id imageNode) {
 
 BOOL ApolloHolidayButtonsOwnsImageNode(id imageNode) {
     return imageNode && objc_getAssociatedObject(imageNode, &kTintHoldKey) != nil;
+}
+
+#pragma mark - Apollo's images
+
+// Apollo images found by name, for buttons with no role of their own.
+typedef NS_ENUM(NSInteger, HolidayAsset) {
+    HolidayAssetPoints,        // a score's arrow
+    HolidayAssetPointsSmall,
+    HolidayAssetComments,      // a comment count's bubble
+    HolidayAssetCommentsSmall,
+    HolidayAssetCommentsNew,   // the bubble with room for the new comments dot
+    HolidayAssetFeedUpvote,    // a post's vote buttons in a feed
+    HolidayAssetFeedDownvote,
+    HolidayAssetCount,
+    HolidayAssetNone = -1,
+};
+
+static HolidayAsset HolidayAssetOf(UIImage *image) {
+    static UIImage *assets[HolidayAssetCount];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *names[HolidayAssetCount] = {
+            @"posts-points", @"posts-points-small", @"posts-comments", @"posts-comments-small",
+            @"posts-comments-subtract", @"inline-upvote", @"inline-downvote",
+        };
+        for (NSInteger i = 0; i < HolidayAssetCount; i++) assets[i] = [UIImage imageNamed:names[i]];
+    });
+    if (!image) return HolidayAssetNone;
+    UIImageAsset *imageAsset = image.imageAsset;
+    for (NSInteger i = 0; i < HolidayAssetCount; i++) {
+        UIImage *asset = assets[i];
+        if (asset && (image == asset || (imageAsset && imageAsset == asset.imageAsset))) return (HolidayAsset)i;
+    }
+    return HolidayAssetNone;
 }
 
 #pragma mark - Vote and save buttons
@@ -127,6 +164,21 @@ static BOOL HolidayVoteIsActive(id button) {
     return *((uint8_t *)(__bridge void *)button + sActiveOffset) != 0;
 }
 
+// Apollo's layout sizes the icon to the image it had then, and in a feed that
+// is before the art goes in. Center the icon on its image's size instead.
+// Main thread only.
+static void HolidayVoteFitIcon(id button) {
+    ASImageNode *icon = ApolloObjectIvar(button, "iconNode");
+    CGSize size = icon.image.size;
+    CGRect frame = icon.frame;
+    if (!icon.isNodeLoaded || CGRectIsEmpty(frame) || size.width <= 0 || size.height <= 0) return;
+    if (fabs(frame.size.width - size.width) < 0.01 && fabs(frame.size.height - size.height) < 0.01) return;
+    CGFloat scale = icon.layer.contentsScale > 0 ? icon.layer.contentsScale : UIScreen.mainScreen.scale;
+    CGFloat x = round((CGRectGetMidX(frame) - size.width / 2) * scale) / scale;
+    CGFloat y = round((CGRectGetMidY(frame) - size.height / 2) * scale) / scale;
+    icon.frame = (CGRect){{x, y}, size};
+}
+
 static void HolidayVoteRemove(id button) {
     ApolloHolidayVoteArt *art = objc_getAssociatedObject(button, &kVoteArtKey);
     if (!art) return;
@@ -142,6 +194,7 @@ static void HolidayVoteRemove(id button) {
         if (icon.isNodeLoaded) [icon.layer removeAnimationForKey:@"ApolloHolidayPop"];
         HolidayReleaseTint(icon);
         if (art.originalImage) icon.image = art.originalImage;
+        HolidayVoteFitIcon(button);
     }
 }
 
@@ -167,7 +220,14 @@ static void HolidayVoteInstall(id button) {
     }
     HolidayHoldTint(icon);
     NSValue *canvas = objc_getAssociatedObject(button, &kVoteCanvasKey);
-    icon.image = ApolloHolidayButtonImage(kind, canvas ? canvas.CGSizeValue : original.size);
+    CGSize size = canvas ? canvas.CGSizeValue : original.size;
+    HolidayAsset asset = canvas ? HolidayAssetNone : HolidayAssetOf(original);
+    if (asset == HolidayAssetFeedUpvote || asset == HolidayAssetFeedDownvote) {
+        // The button keeps its size; the icon centers in it.
+        size = ApolloHolidayTallCanvas(kind, size);
+    }
+    icon.image = ApolloHolidayButtonImage(kind, size);
+    HolidayVoteFitIcon(button);
 }
 
 static void HolidayVoteTrack(id button) {
@@ -244,6 +304,7 @@ static void HolidayVotePlay(id button, BOOL activating) {
 static char kPlainArtKey;      // on an ASButtonNode: NSNumber, the icon it shows
 static char kPlainOriginalKey; // its Apollo image
 static char kPointsKey;        // on a score button: its vote, as Apollo's title color says
+static char kCommentsKey;      // on a comment count: NSNumber, its bubble icon
 static NSHashTable *sPlainButtons;
 static os_unfair_lock sPlainLock = OS_UNFAIR_LOCK_INIT;
 
@@ -268,8 +329,9 @@ static __thread BOOL sPlainSetting;
 // Apollo turns a downvoted score's arrow upside down (a half turn on its
 // image node), so the score's blue arrow is drawn upside down to point down.
 static UIImage *HolidayPlainImage(ASButtonNode *button, ApolloHolidayIcon icon, CGSize size) {
-    if (icon == ApolloHolidayIconDownvote && objc_getAssociatedObject(button, &kPointsKey)) {
-        return ApolloHolidayButtonImageUpsideDown(icon, size);
+    if (objc_getAssociatedObject(button, &kPointsKey)) {
+        size = ApolloHolidayTallCanvas(icon, size);
+        if (icon == ApolloHolidayIconDownvote) return ApolloHolidayButtonImageUpsideDown(icon, size);
     }
     return ApolloHolidayButtonImage(icon, size);
 }
@@ -328,19 +390,27 @@ static void HolidayQuickBarApply(id bar) {
     HolidayPlainApply(ApolloObjectIvar(bar, "shareButton"), ApolloHolidayIconShare);
 }
 
-#pragma mark - Score arrows
+#pragma mark - Scores and comment counts
 
-static UIImage *HolidayPointsImage(void) {
-    static UIImage *image;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ image = [UIImage imageNamed:@"posts-points"]; });
-    return image;
-}
-
-static BOOL HolidayIsPointsImage(UIImage *image) {
-    UIImage *points = HolidayPointsImage();
-    if (!image || !points) return NO;
-    return image == points || (image.imageAsset && image.imageAsset == points.imageAsset);
+// A score's arrow or a comment count's bubble, by Apollo's image. Tracked
+// even while the setting is off, so turning it on reaches the ones on screen.
+static BOOL HolidayFoundIcon(ASButtonNode *button, UIImage *image, ApolloHolidayIcon *icon) {
+    switch (HolidayAssetOf(image)) {
+        case HolidayAssetPoints:
+        case HolidayAssetPointsSmall:
+            if (!objc_getAssociatedObject(button, &kPointsKey)) {
+                objc_setAssociatedObject(button, &kPointsKey, @NO, OBJC_ASSOCIATION_RETAIN);
+            }
+            *icon = [objc_getAssociatedObject(button, &kPointsKey) boolValue] ? ApolloHolidayIconDownvote
+                                                                               : ApolloHolidayIconUpvote;
+            return YES;
+        case HolidayAssetComments:
+        case HolidayAssetCommentsSmall: *icon = ApolloHolidayIconComments; break;
+        case HolidayAssetCommentsNew: *icon = ApolloHolidayIconCommentsNew; break;
+        default: return NO;
+    }
+    objc_setAssociatedObject(button, &kCommentsKey, @(*icon), OBJC_ASSOCIATION_RETAIN);
+    return YES;
 }
 
 // Apollo colors the score orange while upvoted and blue-violet while
@@ -455,7 +525,9 @@ void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
     for (id page in sMediaPages.allObjects) HolidayMediaPageApply(page);
     for (ASButtonNode *button in HolidayPlainButtons()) {
         NSNumber *points = objc_getAssociatedObject(button, &kPointsKey);
+        NSNumber *comments = objc_getAssociatedObject(button, &kCommentsKey);
         if (points) HolidayPlainApply(button, points.boolValue ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote);
+        else if (comments) HolidayPlainApply(button, (ApolloHolidayIcon)comments.integerValue);
     }
     HolidayButtonsLog(@"%@", enabled ? @"on" : @"off");
 }
@@ -496,31 +568,27 @@ void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
         %orig;
         return;
     }
+    ApolloHolidayIcon found;
+    if (HolidayFoundIcon((ASButtonNode *)self, image, &found)) {
+        // A score or a comment count: show the art for Apollo's latest image
+        // (the bubble changes when there are new comments).
+        objc_setAssociatedObject(self, &kPlainOriginalKey, image, OBJC_ASSOCIATION_RETAIN);
+        HolidayPlainTrack(self);
+        if (sHolidayButtonsEnabled) {
+            objc_setAssociatedObject(self, &kPlainArtKey, @(found), OBJC_ASSOCIATION_RETAIN);
+            HolidayHoldTint(((ASButtonNode *)self).imageNode);
+            %orig(HolidayPlainImage((ASButtonNode *)self, found, image.size), state);
+            return;
+        }
+        %orig;
+        return;
+    }
     if (objc_getAssociatedObject(self, &kPlainOriginalKey)) {
         // Apollo setting its image again: keep it for later, show ours.
         if (image) objc_setAssociatedObject(self, &kPlainOriginalKey, image, OBJC_ASSOCIATION_RETAIN);
         NSNumber *shown = objc_getAssociatedObject(self, &kPlainArtKey);
         if (shown && image) {
             %orig(HolidayPlainImage((ASButtonNode *)self, (ApolloHolidayIcon)shown.integerValue, image.size), state);
-            return;
-        }
-        %orig;
-        return;
-    }
-    if (HolidayIsPointsImage(image)) {
-        // A score arrow. Tracked even while the setting is off, so turning it
-        // on reaches the scores already on screen.
-        objc_setAssociatedObject(self, &kPlainOriginalKey, image, OBJC_ASSOCIATION_RETAIN);
-        if (!objc_getAssociatedObject(self, &kPointsKey)) {
-            objc_setAssociatedObject(self, &kPointsKey, @NO, OBJC_ASSOCIATION_RETAIN);
-        }
-        HolidayPlainTrack(self);
-        if (sHolidayButtonsEnabled) {
-            BOOL down = [objc_getAssociatedObject(self, &kPointsKey) boolValue];
-            ApolloHolidayIcon icon = down ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote;
-            objc_setAssociatedObject(self, &kPlainArtKey, @(icon), OBJC_ASSOCIATION_RETAIN);
-            HolidayHoldTint(((ASButtonNode *)self).imageNode);
-            %orig(HolidayPlainImage((ASButtonNode *)self, icon, image.size), state);
             return;
         }
     }
@@ -546,6 +614,11 @@ void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
     %orig;
     HolidayVoteTrack(self);
     if (sHolidayButtonsEnabled) HolidayVoteInstall(self);
+}
+
+- (void)layout {
+    %orig;
+    if (objc_getAssociatedObject(self, &kVoteArtKey)) HolidayVoteFitIcon(self);
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
