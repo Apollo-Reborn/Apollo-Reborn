@@ -361,6 +361,33 @@ static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
     [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
 }
 
+// Restore the saved row now and again a moment later, once media cards have
+// settled their heights. Skip a table whose row a newer fold or a drag replaced.
+static NSMapTable<UITableView *, NSArray *> *ApolloDuoFoldAnchorsOf(NSArray<UITableView *> *tables) {
+    NSMapTable<UITableView *, NSArray *> *anchors = [NSMapTable weakToStrongObjectsMapTable];
+    for (UITableView *table in tables) {
+        NSArray *anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+        if (anchor) [anchors setObject:anchor forKey:table];
+    }
+    return anchors;
+}
+
+static void ApolloDuoRestoreOwnFoldAnchors(NSMapTable<UITableView *, NSArray *> *anchors, BOOL finalPass) {
+    for (UITableView *table in anchors.keyEnumerator.allObjects) {
+        if (objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey) != [anchors objectForKey:table]) continue;
+        ApolloDuoRestoreFoldAnchor(table, finalPass);
+    }
+}
+
+static void ApolloDuoRunFoldAnchorPasses(NSMapTable<UITableView *, NSArray *> *anchors) {
+    if (anchors.count == 0) return;
+    ApolloDuoRestoreOwnFoldAnchors(anchors, NO);
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoRestoreOwnFoldAnchors(anchors, NO); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloDuoRestoreOwnFoldAnchors(anchors, YES);
+    });
+}
+
 // Going to the background, iOS resizes the folded app to the inner size and
 // back for the app switcher snapshot. Keep the row from before the first
 // resize and restore it on return, or the feed moves.
@@ -380,15 +407,7 @@ static void ApolloDuoRestoreBackgroundFoldAnchors(void) {
     [sApolloDuoBackgroundAnchorTables removeAllObjects];
     if (tables.count == 0) return;
     ApolloLog(@"[DuoRail] back from the background: restoring %lu feed fold anchor(s)", (unsigned long)tables.count);
-    for (UITableView *table in tables) ApolloDuoRestoreFoldAnchor(table, NO);
-    NSHashTable<UITableView *> *held = [NSHashTable weakObjectsHashTable];
-    for (UITableView *table in tables) [held addObject:table];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        for (UITableView *table in held) ApolloDuoRestoreFoldAnchor(table, NO);
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        for (UITableView *table in held) ApolloDuoRestoreFoldAnchor(table, YES);
-    });
+    ApolloDuoRunFoldAnchorPasses(ApolloDuoFoldAnchorsOf(tables));
 }
 
 // The same anchor for a table another module re-hosts on a fold (an open thread
@@ -516,9 +535,8 @@ static void ApolloDuoFinishFirstCommentsLayout(UIViewController *comments) {
         anchored = @[];
     }
     for (UITableView *table in anchored) ApolloDuoCaptureFoldAnchor(table);
+    NSMapTable<UITableView *, NSArray *> *anchors = ApolloDuoFoldAnchorsOf(anchored);
     %orig;
-    NSHashTable<UITableView *> *tables = [NSHashTable weakObjectsHashTable];
-    for (UITableView *table in anchored) [tables addObject:table];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         (void)context;
         ApolloDuoRailSync();
@@ -528,13 +546,9 @@ static void ApolloDuoFinishFirstCommentsLayout(UIViewController *comments) {
         // resulting bottom bar can minimize again.
         dispatch_async(dispatch_get_main_queue(), ^{
             ApolloDuoRailSync();
-            for (UITableView *table in tables) ApolloDuoRestoreFoldAnchor(table, NO);
+            ApolloDuoRunFoldAnchorPasses(anchors);
             UIViewController *tabs = ApolloMainTabBarController();
             if ([tabs isKindOfClass:UITabBarController.class]) ApolloTabBarSwipeScheduleLensCheck((UITabBarController *)tabs);
-        });
-        // Media and Focused cards can settle their heights a beat later.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            for (UITableView *table in tables) ApolloDuoRestoreFoldAnchor(table, YES);
         });
     }];
 }
