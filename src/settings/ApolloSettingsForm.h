@@ -86,7 +86,7 @@ typedef UITableViewCell *_Nonnull (^ApolloSettingsCellBlock)(UITableView *tableV
 // Insert/delete animation when `visible` flips (default UITableViewRowAnimationFade).
 @property (nonatomic) UITableViewRowAnimation showHideAnimation;
 
-// Disclosure rows only: show the detail as a subtitle under the title (it
+// Disclosure and value rows: show the detail as a subtitle under the title (it
 // wraps, never truncates) instead of a trailing value. Default NO.
 @property (nonatomic) BOOL detailAsSubtitle;
 

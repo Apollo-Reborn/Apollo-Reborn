@@ -627,6 +627,11 @@ void ApolloFeedMediaMenuSessionDidEnd(id session) {
 }
 %end
 
+// Exported from ApolloPictureInPicture.xm: the "Picture in Picture" item for the
+// press whose menu is being built (nil when there is none to add).
+extern id ApolloPiP_LongPressInFlight(void);
+extern UIMenu *ApolloPiP_MenuAddingLongPressItem(UIMenu *menu, id press);
+
 %hook UIContextMenuConfiguration
 + (instancetype)configurationWithIdentifier:(id<NSCopying>)identifier previewProvider:(UIContextMenuContentPreviewProvider)previewProvider actionProvider:(UIContextMenuActionProvider)actionProvider {
     ApolloFeedAlbumMenuContext *context = sApolloFeedAlbumNativePreviewContext;
@@ -634,7 +639,15 @@ void ApolloFeedMediaMenuSessionDidEnd(id session) {
     UIContextMenuActionProvider mediaActions = ^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
         return ApolloFeedAlbumMenu(context);
     };
-    UIContextMenuConfiguration *configuration = %orig(identifier, previewProvider, mediaActions);
+    // This menu replaces Apollo's, so it carries the in-app PiP item over. The
+    // PiP hook on this method can run before or after this one: before, it
+    // hands its press here (its wrap of Apollo's menu goes unused); after,
+    // there is no press yet and it wraps this menu instead. One item either way.
+    id pipPress = ApolloPiP_LongPressInFlight();
+    UIContextMenuActionProvider menuActions = !pipPress ? mediaActions : ^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        return ApolloPiP_MenuAddingLongPressItem(mediaActions(suggested), pipPress);
+    };
+    UIContextMenuConfiguration *configuration = %orig(identifier, previewProvider, menuActions);
     objc_setAssociatedObject(configuration, &kApolloFeedAlbumMenuContext, context, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return configuration;
 }
