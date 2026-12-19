@@ -1,0 +1,559 @@
+// ApolloHolidayButtons — Reborn Themes > Holiday > Post Action Buttons.
+//
+// Keep Apollo's selection shape, recolor its fill and replace the art on vote,
+// save, reply, share and score nodes. A tap bounces the icon. Activating a
+// vote or save also flashes three lines. Reduce Motion skips both effects.
+//   - Swipe actions: the icon a post or comment swipe shows for voting,
+//     saving, replying and sharing, faded until the swipe reaches the action
+//     and crossed out for undoing a vote or a save. The swipe keeps Apollo's
+//     colors.
+// Each art image has the size of the Apollo image it replaces, so nothing
+// moves. Only the tap animation extends past the icon.
+// Apollo tints these icons with an image modification block, which would
+// flatten the art to one color. While the art is in, Apollo's block is kept
+// aside (and put back when the setting goes off) and the node draws without
+// one.
+
+#import "ApolloHolidayButtons.h"
+
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <os/lock.h>
+
+#import "ApolloClasses.h"
+#import "ApolloCommon.h"
+#import "ApolloHolidayArt.h"
+#import "ApolloState.h"
+#import "ApolloSwiftRuntime.h"
+#import "UserDefaultConstants.h"
+
+#define HolidayButtonsLog(fmt, ...) ApolloLog(@"[HolidayButtons] " fmt, ##__VA_ARGS__)
+
+@interface ASDisplayNode : NSObject
+@property (nonatomic, strong) UIColor *backgroundColor;
+- (CALayer *)layer;
+- (BOOL)isNodeLoaded;
+- (CGRect)frame;
+@end
+
+@interface ASImageNode : ASDisplayNode
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic, copy) id imageModificationBlock;
+@end
+
+@interface ASButtonNode : ASDisplayNode
+- (void)addTarget:(id)target action:(SEL)action forControlEvents:(NSUInteger)events;
+@property (nonatomic, readonly) ASImageNode *imageNode;
+- (UIImage *)imageForState:(NSUInteger)state;
+- (void)setImage:(UIImage *)image forState:(NSUInteger)state;
+@end
+
+#pragma mark - Apollo's tint, held aside
+
+// Keep Apollo’s latest tint for when the setting goes off.
+@interface ApolloHolidayTintHold : NSObject
+@property (atomic, copy) id block;
+@end
+
+@implementation ApolloHolidayTintHold
+@end
+
+static char kTintHoldKey;
+
+static void HolidayHoldTint(id imageNode) {
+    ApolloHolidayTintHold *hold = objc_getAssociatedObject(imageNode, &kTintHoldKey);
+    if (hold) return;
+    hold = [ApolloHolidayTintHold new];
+    hold.block = [(ASImageNode *)imageNode imageModificationBlock];
+    objc_setAssociatedObject(imageNode, &kTintHoldKey, hold, OBJC_ASSOCIATION_RETAIN);
+    [(ASImageNode *)imageNode setImageModificationBlock:nil];
+}
+
+static void HolidayReleaseTint(id imageNode) {
+    ApolloHolidayTintHold *hold = objc_getAssociatedObject(imageNode, &kTintHoldKey);
+    if (!hold) return;
+    objc_setAssociatedObject(imageNode, &kTintHoldKey, nil, OBJC_ASSOCIATION_RETAIN);
+    [(ASImageNode *)imageNode setImageModificationBlock:hold.block];
+}
+
+BOOL ApolloHolidayButtonsOwnsImageNode(id imageNode) {
+    return imageNode && objc_getAssociatedObject(imageNode, &kTintHoldKey) != nil;
+}
+
+#pragma mark - Vote and save buttons
+
+@interface ApolloHolidayVoteArt : NSObject
+@property (nonatomic) ApolloHolidayIcon icon;
+@property (nonatomic, strong) UIImage *originalImage;
+@property (atomic, strong) UIColor *originalFill;
+@property (nonatomic, strong) CAShapeLayer *lines;
+@end
+
+@implementation ApolloHolidayVoteArt
+@end
+
+static UIColor *HolidaySelectionColor(ApolloHolidayIcon icon, CGFloat alpha) {
+    // Tint only the box, preserving Apollo's fade and the icon's full color.
+    CGFloat opacity = 0.32 * alpha;
+    switch (icon) {
+        case ApolloHolidayIconUpvote: return [UIColor colorWithRed:0.00 green:0.65 blue:0.42 alpha:opacity];
+        case ApolloHolidayIconDownvote: return [UIColor colorWithRed:0.12 green:0.50 blue:0.94 alpha:opacity];
+        case ApolloHolidayIconSave: return [UIColor colorWithRed:1 green:0.73 blue:0.16 alpha:opacity];
+        default: return nil;
+    }
+}
+
+static char kSelectionArtKey;
+static char kVoteArtKey;
+static NSHashTable *sVoteButtons;  // main thread only
+static ptrdiff_t sTypeOffset = -1, sActiveOffset = -1;
+
+static BOOL HolidayVoteIcon(id button, ApolloHolidayIcon *icon) {
+    if (sTypeOffset < 0) return NO;
+    uint8_t type = *((uint8_t *)(__bridge void *)button + sTypeOffset);
+    switch (type) {
+        case 0: *icon = ApolloHolidayIconUpvote; return YES;
+        case 1: *icon = ApolloHolidayIconDownvote; return YES;
+        case 2: *icon = ApolloHolidayIconSave; return YES;
+        default: return NO;
+    }
+}
+
+static BOOL HolidayVoteIsActive(id button) {
+    if (sActiveOffset < 0) return NO;
+    return *((uint8_t *)(__bridge void *)button + sActiveOffset) != 0;
+}
+
+static void HolidayVoteRemove(id button) {
+    ApolloHolidayVoteArt *art = objc_getAssociatedObject(button, &kVoteArtKey);
+    if (!art) return;
+    objc_setAssociatedObject(button, &kVoteArtKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ASDisplayNode *background = ApolloObjectIvar(button, "backgroundNode");
+    if (background && objc_getAssociatedObject(background, &kSelectionArtKey) == art) {
+        objc_setAssociatedObject(background, &kSelectionArtKey, nil, OBJC_ASSOCIATION_RETAIN);
+        background.backgroundColor = art.originalFill;
+    }
+    [art.lines removeFromSuperlayer];
+    ASImageNode *icon = ApolloObjectIvar(button, "iconNode");
+    if (icon) {
+        if (icon.isNodeLoaded) [icon.layer removeAnimationForKey:@"ApolloHolidayPop"];
+        HolidayReleaseTint(icon);
+        if (art.originalImage) icon.image = art.originalImage;
+    }
+}
+
+static void HolidayVoteInstall(id button) {
+    if (!sHolidayButtonsEnabled) {
+        HolidayVoteRemove(button);
+        return;
+    }
+    if (objc_getAssociatedObject(button, &kVoteArtKey)) return;
+    ApolloHolidayIcon kind;
+    ASImageNode *icon = ApolloObjectIvar(button, "iconNode");
+    UIImage *original = icon.image;
+    if (!icon || !HolidayVoteIcon(button, &kind) || original.size.width <= 0 || original.size.height <= 0) return;
+    ApolloHolidayVoteArt *art = [ApolloHolidayVoteArt new];
+    art.icon = kind;
+    art.originalImage = original;
+    objc_setAssociatedObject(button, &kVoteArtKey, art, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ASDisplayNode *background = ApolloObjectIvar(button, "backgroundNode");
+    if (background) {
+        objc_setAssociatedObject(background, &kSelectionArtKey, art, OBJC_ASSOCIATION_RETAIN);
+        // Route the current color through the same hook as later state changes.
+        [background setBackgroundColor:background.backgroundColor];
+    }
+    HolidayHoldTint(icon);
+    icon.image = ApolloHolidayButtonImage(kind, original.size);
+}
+
+static void HolidayVoteTrack(id button) {
+    if (!sVoteButtons) sVoteButtons = [NSHashTable weakObjectsHashTable];
+    [sVoteButtons addObject:button];
+}
+
+static CAKeyframeAnimation *HolidayKeyframes(NSString *keyPath, NSArray *values, NSArray *times, CFTimeInterval duration) {
+    CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
+    animation.values = values;
+    animation.keyTimes = times;
+    animation.duration = duration;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    return animation;
+}
+
+static void HolidayPop(ASDisplayNode *icon, BOOL activating) {
+    if (!icon.isNodeLoaded || UIAccessibilityIsReduceMotionEnabled()) return;
+    NSArray *scales = activating ? @[ @1, @0.87, @1.16, @0.98, @1 ] : @[ @1, @0.9, @1.06, @1 ];
+    NSArray *times = activating ? @[ @0, @0.18, @0.48, @0.8, @1 ] : @[ @0, @0.3, @0.65, @1 ];
+    [icon.layer addAnimation:HolidayKeyframes(@"transform.scale", scales, times, activating ? 0.36 : 0.24)
+                      forKey:@"ApolloHolidayPop"];
+}
+
+static void HolidayVotePlay(id button, BOOL activating) {
+    ApolloHolidayVoteArt *art = objc_getAssociatedObject(button, &kVoteArtKey);
+    if (!art) return;
+    [art.lines removeAnimationForKey:@"ApolloHolidayLines"];
+    ASDisplayNode *icon = ApolloObjectIvar(button, "iconNode");
+    HolidayPop(icon, activating);
+    if (!activating || UIAccessibilityIsReduceMotionEnabled() || !icon.isNodeLoaded) return;
+
+    CGRect frame = icon.frame;
+    if (CGRectIsEmpty(frame)) return;
+    CGRect box = ApolloHolidayIconBox(art.icon, frame.size);
+    CGFloat unit = box.size.width / 24;
+    CGPoint anchor = ApolloHolidayShineAnchor(art.icon);
+    UIBezierPath *path = ApolloHolidayShineLinesPath(art.icon);
+    [path applyTransform:CGAffineTransformMakeScale(unit, unit)];
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!art.lines) {
+        art.lines = [CAShapeLayer layer];
+        art.lines.fillColor = nil;
+        art.lines.lineCap = kCALineCapRound;
+        art.lines.strokeColor = UIColor.whiteColor.CGColor;
+        art.lines.opacity = 0;
+        art.lines.zPosition = 10;
+        [[(ASDisplayNode *)button layer] addSublayer:art.lines];
+    }
+    art.lines.bounds = (CGRect){CGPointZero, box.size};
+    art.lines.anchorPoint = CGPointMake(anchor.x / 24, anchor.y / 24);
+    art.lines.position = CGPointMake(frame.origin.x + box.origin.x + anchor.x * unit,
+                                     frame.origin.y + box.origin.y + anchor.y * unit);
+    art.lines.path = path.CGPath;
+    art.lines.lineWidth = 1.5 * unit;
+    CAAnimationGroup *shine = [CAAnimationGroup animation];
+    shine.duration = 0.48;
+    shine.animations = @[
+        HolidayKeyframes(@"opacity", @[ @0, @0, @1, @1, @0 ], @[ @0, @0.16, @0.32, @0.62, @1 ], shine.duration),
+        HolidayKeyframes(@"transform.scale", @[ @0.1, @0.1, @1, @1.35 ], @[ @0, @0.16, @0.55, @1 ], shine.duration),
+    ];
+    [art.lines addAnimation:shine forKey:@"ApolloHolidayLines"];
+    [CATransaction commit];
+}
+
+#pragma mark - Reply and share
+
+static char kPlainArtKey;      // on an ASButtonNode: NSNumber, the icon it shows
+static char kPlainOriginalKey; // its Apollo image
+static char kPointsKey;        // on a score button: its vote, as Apollo's title color says
+static NSHashTable *sPlainButtons;
+static os_unfair_lock sPlainLock = OS_UNFAIR_LOCK_INIT;
+
+static void HolidayPlainTrack(id button) {
+    os_unfair_lock_lock(&sPlainLock);
+    if (!sPlainButtons) sPlainButtons = [NSHashTable weakObjectsHashTable];
+    [sPlainButtons addObject:button];
+    os_unfair_lock_unlock(&sPlainLock);
+}
+
+static NSArray *HolidayPlainButtons(void) {
+    os_unfair_lock_lock(&sPlainLock);
+    NSArray *buttons = sPlainButtons.allObjects;
+    os_unfair_lock_unlock(&sPlainLock);
+    return buttons;
+}
+
+// Set while we change a button's image ourselves. Per thread: Texture sets
+// button images off the main thread too.
+static __thread BOOL sPlainSetting;
+
+// Apollo turns a downvoted score's arrow upside down (a half turn on its
+// image node), so the score's blue arrow is drawn upside down to point down.
+static UIImage *HolidayPlainImage(ASButtonNode *button, ApolloHolidayIcon icon, CGSize size) {
+    if (icon == ApolloHolidayIconDownvote && objc_getAssociatedObject(button, &kPointsKey)) {
+        return ApolloHolidayButtonImageUpsideDown(icon, size);
+    }
+    return ApolloHolidayButtonImage(icon, size);
+}
+
+static void HolidayPlainSetImage(ASButtonNode *button, UIImage *image) {
+    sPlainSetting = YES;
+    [button setImage:image forState:0];
+    sPlainSetting = NO;
+}
+
+// Texture uses bit 4 for TouchUpInside. Attach only to the quick bar's
+// action buttons, since ASButtonNode also backs scores and unrelated UI.
+@interface ApolloHolidayTapTarget : NSObject
+@end
+
+@implementation ApolloHolidayTapTarget
++ (void)tap:(ASButtonNode *)sender {
+    if (objc_getAssociatedObject(sender, &kPlainArtKey)) HolidayPop(sender.imageNode, NO);
+}
+@end
+
+// Shows `icon` on an Apollo button (or Apollo's own image again while the
+// setting is off). The original image is kept for when it goes off.
+static void HolidayPlainApply(ASButtonNode *button, ApolloHolidayIcon icon) {
+    if (!button) return;
+    HolidayPlainTrack(button);
+    if (!objc_getAssociatedObject(button, &kPlainOriginalKey)) {
+        UIImage *original = [button imageForState:0];
+        if (!original) return;
+        if (icon == ApolloHolidayIconReply || icon == ApolloHolidayIconShare) {
+            [button addTarget:ApolloHolidayTapTarget.class action:@selector(tap:) forControlEvents:1 << 4];
+        }
+        objc_setAssociatedObject(button, &kPlainOriginalKey, original, OBJC_ASSOCIATION_RETAIN);
+    }
+    UIImage *original = objc_getAssociatedObject(button, &kPlainOriginalKey);
+    if (!sHolidayButtonsEnabled) {
+        if (!objc_getAssociatedObject(button, &kPlainArtKey)) return;
+        objc_setAssociatedObject(button, &kPlainArtKey, nil, OBJC_ASSOCIATION_RETAIN);
+        HolidayReleaseTint(button.imageNode);
+        HolidayPlainSetImage(button, original);
+        return;
+    }
+    NSNumber *shown = objc_getAssociatedObject(button, &kPlainArtKey);
+    if (shown && shown.integerValue == icon) return;
+    objc_setAssociatedObject(button, &kPlainArtKey, @(icon), OBJC_ASSOCIATION_RETAIN);
+    HolidayHoldTint(button.imageNode);
+    HolidayPlainSetImage(button, HolidayPlainImage(button, icon, original.size));
+}
+
+static NSHashTable *sQuickBars;  // main thread only
+
+static void HolidayQuickBarApply(id bar) {
+    if (!sQuickBars) sQuickBars = [NSHashTable weakObjectsHashTable];
+    [sQuickBars addObject:bar];
+    HolidayPlainApply(ApolloObjectIvar(bar, "replyButton"), ApolloHolidayIconReply);
+    HolidayPlainApply(ApolloObjectIvar(bar, "shareButton"), ApolloHolidayIconShare);
+}
+
+#pragma mark - Score arrows
+
+static UIImage *HolidayPointsImage(void) {
+    static UIImage *image;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ image = [UIImage imageNamed:@"posts-points"]; });
+    return image;
+}
+
+static BOOL HolidayIsPointsImage(UIImage *image) {
+    UIImage *points = HolidayPointsImage();
+    if (!image || !points) return NO;
+    return image == points || (image.imageAsset && image.imageAsset == points.imageAsset);
+}
+
+// Apollo colors the score orange while upvoted and blue-violet while
+// downvoted; that hue is the vote.
+static BOOL HolidayTitleIsDownvote(NSAttributedString *title) {
+    if (title.length == 0) return NO;
+    UIColor *color = [title attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+    if (![color isKindOfClass:UIColor.class]) return NO;
+    color = [color resolvedColorWithTraitCollection:UITraitCollection.currentTraitCollection];
+    CGFloat hue = 0, saturation = 0, brightness = 0, alpha = 0;
+    if (![color getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha]) return NO;
+    return saturation > 0.3 && hue > 0.55 && hue < 0.8;
+}
+
+#pragma mark - Toggle
+
+void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
+    if (sHolidayButtonsEnabled == enabled) return;
+    sHolidayButtonsEnabled = enabled;
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:UDKeyHolidayButtonsEnabled];
+    for (id button in sVoteButtons.allObjects) HolidayVoteInstall(button);
+    for (id bar in sQuickBars.allObjects) HolidayQuickBarApply(bar);
+    for (ASButtonNode *button in HolidayPlainButtons()) {
+        NSNumber *points = objc_getAssociatedObject(button, &kPointsKey);
+        if (points) HolidayPlainApply(button, points.boolValue ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote);
+    }
+    HolidayButtonsLog(@"%@", enabled ? @"on" : @"off");
+}
+
+#pragma mark - Hooks
+
+%hook ASDisplayNode
+- (void)setBackgroundColor:(UIColor *)color {
+    ApolloHolidayVoteArt *art = sHolidayButtonsEnabled ? objc_getAssociatedObject(self, &kSelectionArtKey) : nil;
+    if (art) {
+        // Preserve Apollo's clear state and any alpha used during transitions.
+        art.originalFill = color;
+        CGFloat alpha = color ? CGColorGetAlpha(color.CGColor) : 0;
+        if (alpha > 0) color = HolidaySelectionColor(art.icon, alpha);
+    }
+    %orig(color);
+}
+%end
+
+%hook ASImageNode
+- (void)setImageModificationBlock:(id)block {
+    // Every image node in the app passes here. Turning the setting off lets
+    // go of every hold first, so there's none to look up while it's off.
+    ApolloHolidayTintHold *hold = sHolidayButtonsEnabled ? objc_getAssociatedObject(self, &kTintHoldKey) : nil;
+    if (!hold) {
+        %orig;
+        return;
+    }
+    // Apollo's tint for this state, kept for later. The art draws untinted.
+    if (block) hold.block = block;
+    %orig(nil);
+}
+%end
+
+%hook ASButtonNode
+- (void)setImage:(UIImage *)image forState:(NSUInteger)state {
+    if (sPlainSetting || state != 0) {
+        %orig;
+        return;
+    }
+    if (objc_getAssociatedObject(self, &kPlainOriginalKey)) {
+        // Apollo setting its image again: keep it for later, show ours.
+        if (image) objc_setAssociatedObject(self, &kPlainOriginalKey, image, OBJC_ASSOCIATION_RETAIN);
+        NSNumber *shown = objc_getAssociatedObject(self, &kPlainArtKey);
+        if (shown && image) {
+            %orig(HolidayPlainImage((ASButtonNode *)self, (ApolloHolidayIcon)shown.integerValue, image.size), state);
+            return;
+        }
+        %orig;
+        return;
+    }
+    if (HolidayIsPointsImage(image)) {
+        // A score arrow. Tracked even while the setting is off, so turning it
+        // on reaches the scores already on screen.
+        objc_setAssociatedObject(self, &kPlainOriginalKey, image, OBJC_ASSOCIATION_RETAIN);
+        if (!objc_getAssociatedObject(self, &kPointsKey)) {
+            objc_setAssociatedObject(self, &kPointsKey, @NO, OBJC_ASSOCIATION_RETAIN);
+        }
+        HolidayPlainTrack(self);
+        if (sHolidayButtonsEnabled) {
+            BOOL down = [objc_getAssociatedObject(self, &kPointsKey) boolValue];
+            ApolloHolidayIcon icon = down ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote;
+            objc_setAssociatedObject(self, &kPlainArtKey, @(icon), OBJC_ASSOCIATION_RETAIN);
+            HolidayHoldTint(((ASButtonNode *)self).imageNode);
+            %orig(HolidayPlainImage((ASButtonNode *)self, icon, image.size), state);
+            return;
+        }
+    }
+    %orig;
+}
+
+- (void)setAttributedTitle:(NSAttributedString *)title forState:(NSUInteger)state {
+    %orig;
+    NSNumber *points = objc_getAssociatedObject(self, &kPointsKey);
+    if (!points || state != 0) return;
+    BOOL down = HolidayTitleIsDownvote(title);
+    if (down == points.boolValue) return;
+    objc_setAssociatedObject(self, &kPointsKey, @(down), OBJC_ASSOCIATION_RETAIN);
+    if (sHolidayButtonsEnabled && objc_getAssociatedObject(self, &kPlainArtKey)) {
+        HolidayPlainApply((ASButtonNode *)self, down ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote);
+    }
+}
+%end
+
+%group HolidayVotes
+%hook _TtC6Apollo19DualStateButtonNode
+- (void)didLoad {
+    %orig;
+    HolidayVoteTrack(self);
+    if (sHolidayButtonsEnabled) HolidayVoteInstall(self);
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    BOOL wasActive = HolidayVoteIsActive(self);
+    %orig;
+    if (!objc_getAssociatedObject(self, &kVoteArtKey)) return;
+    __weak id weakSelf = self;
+    // Apollo may settle the new vote after the touch; look once it has.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id button = weakSelf;
+        if (!button) return;
+        BOOL active = HolidayVoteIsActive(button);
+        if (active != wasActive) HolidayVotePlay(button, active);
+    });
+}
+%end
+%end
+
+#pragma mark - Swipe actions
+
+// Apollo's SlideGestureBuilder shows a swipe's action in its gestureDisplayIcon
+// while it handles the pan: "slide-<action>-hollow" until the swipe reaches
+// the action, "-solid" once it does.
+typedef struct {
+    const char *name;
+    ApolloHolidayIcon icon;
+    BOOL undo;
+} HolidaySwipeAction;
+
+static const HolidaySwipeAction kSwipeActions[] = {
+    { "upvote", ApolloHolidayIconUpvote, NO },     { "unupvote", ApolloHolidayIconUpvote, YES },
+    { "downvote", ApolloHolidayIconDownvote, NO }, { "undownvote", ApolloHolidayIconDownvote, YES },
+    { "save", ApolloHolidayIconSave, NO },         { "unsave", ApolloHolidayIconSave, YES },
+    { "reply", ApolloHolidayIconReply, NO },       { "share", ApolloHolidayIconShare, NO },
+};
+#define kSwipeActionCount (sizeof(kSwipeActions) / sizeof(kSwipeActions[0]))
+
+static char kSwipeArtKey;  // on an image of ours
+
+// Apollo's slide images, [action][0 hollow, 1 solid]. Main thread only.
+static UIImage *HolidaySwipeAsset(NSUInteger action, NSUInteger solid) {
+    static UIImage *assets[kSwipeActionCount][2];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSUInteger i = 0; i < kSwipeActionCount; i++) {
+            for (NSUInteger j = 0; j < 2; j++) {
+                NSString *name = [NSString stringWithFormat:@"slide-%s-%@", kSwipeActions[i].name, j ? @"solid" : @"hollow"];
+                assets[i][j] = [UIImage imageNamed:name];
+            }
+        }
+    });
+    return assets[action][solid];
+}
+
+static void HolidaySwipeApply(UIImageView *iconView) {
+    UIImage *image = iconView.image;
+    if (!image || objc_getAssociatedObject(image, &kSwipeArtKey)) return;
+    for (NSUInteger i = 0; i < kSwipeActionCount; i++) {
+        for (NSUInteger j = 0; j < 2; j++) {
+            UIImage *asset = HolidaySwipeAsset(i, j);
+            if (!asset || (image != asset && (!image.imageAsset || image.imageAsset != asset.imageAsset))) continue;
+            UIImage *art = ApolloHolidaySwipeImage(kSwipeActions[i].icon, image.size, kSwipeActions[i].undo, j == 1);
+            objc_setAssociatedObject(art, &kSwipeArtKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            iconView.image = art;
+            return;
+        }
+    }
+}
+
+%group HolidaySwipes
+%hook _TtC6Apollo19SlideGestureBuilder
+- (void)slidingViewPannedWithGestureRecognizer:(UIPanGestureRecognizer *)gesture {
+    %orig(gesture);
+    if (!sHolidayButtonsEnabled) return;
+    UIImageView *iconView = ApolloObjectIvar(self, "gestureDisplayIcon");
+    if ([iconView isKindOfClass:UIImageView.class]) HolidaySwipeApply(iconView);
+}
+%end
+%end
+
+%group HolidayQuickBar
+%hook _TtC6Apollo20CommentsQuickBarNode
+- (void)didLoad {
+    %orig;
+    HolidayQuickBarApply(self);
+}
+
+- (void)layoutDidFinish {
+    %orig;
+    HolidayQuickBarApply(self);
+}
+%end
+%end
+
+%ctor {
+    Class vote = ApolloClassDualStateButtonNode;
+    Class bar = objc_getClass("_TtC6Apollo20CommentsQuickBarNode");
+    Class swipes = objc_getClass("_TtC6Apollo19SlideGestureBuilder");
+    if (vote) {
+        sTypeOffset = ApolloIvarOffset(vote, "type");
+        sActiveOffset = ApolloIvarOffset(vote, "isActive");
+    }
+    %init;
+    if (vote && sTypeOffset >= 0 && sActiveOffset >= 0) %init(HolidayVotes);
+    if (bar) %init(HolidayQuickBar);
+    if (swipes) %init(HolidaySwipes);
+    HolidayButtonsLog(@"hooks installed: votes=%d quickBar=%d swipes=%d", vote && sTypeOffset >= 0 && sActiveOffset >= 0,
+                      bar != Nil, swipes != Nil);
+}

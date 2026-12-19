@@ -422,6 +422,24 @@ static NSString *const UDKeyHolidayTabIconsEnabled = @"HolidayTabIconsEnabled";
 // at the top of the Subreddits list, over whatever Icon Style is picked.
 // Default OFF. Before this it was the Icon Style "Holiday".
 static NSString *const UDKeyHolidayFeedIconsEnabled = @"HolidayFeedIconsEnabled";
+// Holiday post action icons and tap animations. Default OFF.
+// See ApolloHolidayButtons.xm.
+static NSString *const UDKeyHolidayButtonsEnabled = @"HolidayButtonsEnabled";
+// Holiday: an ice-blue snowflake turns in place of the loading spinner.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCrystalLoaderEnabled = @"HolidayCrystalLoaderEnabled";
+// Holiday: comment thread lines become candy canes, red, green and gold by
+// reply level. Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCandyCaneThreadsEnabled = @"HolidayCandyCaneThreadsEnabled";
+// Holiday: the next-comment button becomes a peppermint. Default OFF. See
+// ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayPeppermintJumpEnabled = @"HolidayPeppermintJumpEnabled";
+// Holiday: a sprig of holly on the corner of each flair with room for one.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayHollyFlairsEnabled = @"HolidayHollyFlairsEnabled";
+// Holiday: a string of lights on the subreddit list's section lines and
+// ornaments for the favorite stars. Default OFF. See ApolloHolidayLights.xm.
+static NSString *const UDKeyHolidayLightsEnabled = @"HolidayLightsEnabled";
 // Holiday: the options that were on when the whole theme was last switched
 // off (an array of their keys above), so switching it back on restores them.
 static NSString *const UDKeyHolidayThemeRememberedOptions = @"HolidayThemeRememberedOptions";
