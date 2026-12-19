@@ -3984,6 +3984,42 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 #pragma mark - Cell Builders
 
+// The limit field lies over the title: the title runs the row's full width and
+// the field's text sits right-aligned at its trailing edge. Where the two don't
+// fit on one line (the 375pt width of the iPhone 13 mini or SE, or a large text
+// size), "(unlimited)" was drawn over the end of the title. Wrap the title short
+// of the value instead: a tail indent as wide as the value keeps every title
+// line clear of it, and the row grows for the extra line. A title that fits
+// beside the value stays on one line, so a wider phone only changes at the
+// largest text sizes, where the two ran together there too.
+// The value is what the field shows: its number, or the placeholder when it's
+// empty. A number counts the clear button too, which shows while editing, so
+// starting an edit doesn't move the title. Returns whether the indent changed.
+static BOOL ApolloWrapLimitTitleClearOfValue(UITableViewCell *cell, UITextField *field, UITraitCollection *traits) {
+    // The size the settings typography pass gives the field (willDisplayCell).
+    NSDictionary *attributes = @{NSFontAttributeName: ApolloSettingsFont(UIFontTextStyleCallout, traits)};
+    CGFloat value = [field.placeholder ?: @"" sizeWithAttributes:attributes].width;
+    if (field.text.length) {
+        CGFloat clearButton = 200.0 - CGRectGetMinX([field clearButtonRectForBounds:CGRectMake(0.0, 0.0, 200.0, 44.0)]);
+        value = [field.text sizeWithAttributes:attributes].width + clearButton;
+    }
+    CGFloat tailIndent = -(ceil(value) + 8.0);
+
+    NSAttributedString *shown = cell.textLabel.attributedText;
+    NSParagraphStyle *current = shown.length ? [shown attribute:NSParagraphStyleAttributeName
+                                                        atIndex:0
+                                                 effectiveRange:NULL] : nil;
+    if (current && fabs(current.tailIndent - tailIndent) < 0.5) return NO;
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.tailIndent = tailIndent;
+    cell.textLabel.numberOfLines = 0;
+    // The label's own font and colour fill in the rest, and the settings
+    // typography pass re-fonts and recolours the whole string, indent kept.
+    cell.textLabel.attributedText = [[NSAttributedString alloc] initWithString:shown.string ?: @""
+                                                                    attributes:@{NSParagraphStyleAttributeName: style}];
+    return YES;
+}
+
 - (UITableViewCell *)textFieldCellWithIdentifier:(NSString *)identifier
                                            label:(NSString *)label
                                      placeholder:(NSString *)placeholder
@@ -4010,6 +4046,9 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         if (numerical) {
             textField.keyboardType = UIKeyboardTypeNumberPad;
         }
+        [textField addTarget:self
+                      action:@selector(apollo_limitFieldEditingChanged:)
+            forControlEvents:UIControlEventEditingChanged];
 
         textField.translatesAutoresizingMaskIntoConstraints = NO;
         [cell.contentView addSubview:textField];
@@ -4031,9 +4070,29 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     textField.text = text;
     textField.accessibilityLabel = label;   // VoiceOver: tie the field to its caption
     cell.textLabel.text = label;
+    ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection);
     [self apollo_applyPrimaryTextColorToCell:cell];
 
     return cell;
+}
+
+// Typing changes the value's width (and an emptied field shows the wider
+// placeholder): wrap the title again, and let the table take the row's new
+// height when that adds or drops a line (an updates pass keeps the keyboard up).
+- (void)apollo_limitFieldEditingChanged:(UITextField *)textField {
+    UIView *view = textField.superview;
+    while (view && ![view isKindOfClass:UITableViewCell.class]) view = view.superview;
+    UITableViewCell *cell = (UITableViewCell *)view;
+    if (!cell) return;
+    UILabel *title = cell.textLabel;
+    CGFloat width = CGRectGetWidth(title.bounds);
+    CGFloat before = [title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
+    if (!ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection) || width < 1.0) return;
+    if (fabs([title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height - before) < 0.5) return;
+    [UIView performWithoutAnimation:^{
+        [self.tableView beginUpdates];
+        [self.tableView endUpdates];
+    }];
 }
 
 - (UITableViewCell *)stackedTextFieldCellWithIdentifier:(NSString *)identifier
