@@ -82,6 +82,12 @@ extern BOOL sFloatingPostTabsMagnet;
 // Sub-toggle: hold a bubble for a peek-and-pop snapshot preview (release
 // opens, slide away cancels). Default on; consulted while the master is on.
 extern BOOL sFloatingPostTabsPreview;
+// Opt-in (default OFF) "Look Up Anime" row in a post's ••• menu. See
+// ApolloAnimeTrackerMenu.xm.
+extern BOOL sAnimeLookup;
+// Sub-toggle: a tapped tracker link shows the series on the user's own
+// tracker. Default on; only consulted while the master toggle is on.
+extern BOOL sAnimeTrackerLinks;
 extern NSInteger sPreferredGIFFallbackFormat;
 
 extern NSInteger sReadPostMaxCount;

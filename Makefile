@@ -365,6 +365,11 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloScrollToTop.xm \
     $(SRC_DIR)/ApolloInboxCommentScroll.xm \
     $(SRC_DIR)/ApolloFloatingTabs.xm \
+    $(SRC_DIR)/ApolloAnimeDetection.m \
+    $(SRC_DIR)/ApolloAnimeTracker.m \
+    $(SRC_DIR)/ApolloAnimeTrackerAuth.m \
+    $(SRC_DIR)/ApolloAnimeLookupViewController.m \
+    $(SRC_DIR)/ApolloAnimeTrackerMenu.xm \
     $(SRC_DIR)/ApolloFloatingTabsCrests.m \
     $(SRC_DIR)/ApolloMediaPreviewErrorFix.xm \
     $(SRC_DIR)/ApolloRedgifsMissingDuration.m \
@@ -485,6 +490,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/InlineMediaSettingsViewController.m \
     $(SRC_DIR)/settings/InfoRowSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloOpenInAppViewController.m \
+    $(SRC_DIR)/settings/ApolloAnimeLookupSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionIconData.m \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
@@ -591,6 +597,20 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
+
+# Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
+# project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its
+# environment (the workflows pass the MAL_CLIENT_ID secret, a maintainer exports
+# it) compiles it in, and MyAnimeList sign-in is one tap. A build without it
+# asks for a pasted Client ID in Settings instead. The notice below says which
+# one a build is, without printing the id. Theos keys object files on the
+# flags, so setting or clearing the variable rebuilds on its own.
+ifneq ($(strip $(APOLLO_MAL_CLIENT_ID)),)
+ApolloReborn_CFLAGS += -DAPOLLO_MAL_CLIENT_ID=$(strip $(APOLLO_MAL_CLIENT_ID))
+$(info [ApolloReborn] Anime Lookup: MyAnimeList client ID set, sign-in is one tap)
+else
+$(info [ApolloReborn] Anime Lookup: no APOLLO_MAL_CLIENT_ID, MyAnimeList sign-in asks for a pasted Client ID)
+endif
 
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:

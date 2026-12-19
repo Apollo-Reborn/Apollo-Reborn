@@ -152,6 +152,8 @@ jobs:
         run: make package FINALPACKAGE=1 THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=1
         env:
           THEOS: ${{ github.workspace }}/theos
+          # Anime Lookup's MyAnimeList client (see the Makefile). Unset: sign-in asks for a pasted id.
+          APOLLO_MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
 
       - name: Locate rootful package
         id: rootful_deb

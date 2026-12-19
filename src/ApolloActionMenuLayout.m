@@ -201,6 +201,11 @@ static ApolloActionMenuItem *ApolloAMItemExcludeSubscriptions(void) { return Apo
 static ApolloActionMenuItem *ApolloAMItemMuteNotifs(void)  { return ApolloAMNative(@"mute-notifications", @"Mute Notifications", @"option-mute-notifications", K(@251, @252)); }
 
 static ApolloActionMenuItem *ApolloAMItemFloatingTabs(void)    { return ApolloAMTweak(@"FloatingTabs", @"Keep in Floating Tab", @"pin.circle"); }
+// sparkle.magnifyingglass is an iOS 15 symbol; the menu row itself falls back the same way (ApolloAnimeTrackerMenu.xm).
+static ApolloActionMenuItem *ApolloAMItemAnimeLookup(void) {
+    NSString *symbol = [UIImage systemImageNamed:@"sparkle.magnifyingglass"] ? @"sparkle.magnifyingglass" : @"magnifyingglass";
+    return ApolloAMTweak(@"AnimeLookup", @"Look Up Anime", symbol);
+}
 static ApolloActionMenuItem *ApolloAMItemDeletedComments(void) { return ApolloAMTweak(@"DeletedComments", @"Show Deleted Comments", @"eye"); }
 static ApolloActionMenuItem *ApolloAMItemGalleryView(void)     { return ApolloAMTweak(@"GalleryView", @"Gallery View", @"square.grid.2x2"); }
 static ApolloActionMenuItem *ApolloAMItemShowHiddenPosts(void) { return ApolloAMTweak(@"ShowHiddenPosts", @"Show Hidden Posts", @"eye"); }
@@ -280,7 +285,8 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
             @[ ApolloAMItemModerator(), ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(),
                ApolloAMItemReply(), ApolloAMItemAuthor(), ApolloAMItemSubreddit(), ApolloAMItemHide(),
                ApolloAMItemHideAbove(), ApolloAMItemShare(), ApolloAMItemShareImage(), ApolloAMItemCrosspost(),
-               ApolloAMItemAward(), ApolloAMItemReport(), ApolloAMItemRemindMe(), ApolloAMItemFloatingTabs() ],
+               ApolloAMItemAward(), ApolloAMItemReport(), ApolloAMItemRemindMe(), ApolloAMItemFloatingTabs(),
+               ApolloAMItemAnimeLookup() ],
             @[ ApolloAMItemTranslate(), ApolloAMItemFilterSub(), ApolloAMItemEdit(), ApolloAMItemDelete(),
                ApolloAMItemNSFW(), ApolloAMItemSpoiler(), ApolloAMItemPostFlair(), ApolloAMItemMuteNotifs() ]);
     }
@@ -292,7 +298,8 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
                ApolloAMItemAuthor(), ApolloAMItemSubreddit(), ApolloAMItemCollapseKids(), ApolloAMItemSelectText(),
                ApolloAMItemShare(), ApolloAMItemShareImage(), ApolloAMItemCrosspost(), ApolloAMItemFind(),
                ApolloAMItemAward(), ApolloAMItemReport(), ApolloAMItemLive(), ApolloAMItemRemindMe(),
-               ApolloAMItemDeletedComments(), ApolloAMItemFloatingTabs(), ApolloAMItemCommentNavigator() ],
+               ApolloAMItemDeletedComments(), ApolloAMItemFloatingTabs(), ApolloAMItemCommentNavigator(),
+               ApolloAMItemAnimeLookup() ],
             @[ ApolloAMItemTranslate(), ApolloAMItemEdit(), ApolloAMItemDelete(),
                ApolloAMItemNSFW(), ApolloAMItemSpoiler(), ApolloAMItemPostFlair(), ApolloAMItemMuteNotifs() ]);
     }
@@ -343,7 +350,8 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
 static void ApolloAMDemoteSometimesRows(NSArray<ApolloActionMenuItem *> *catalog) {
     NSSet<NSString *> *sometimes = [NSSet setWithArray:@[ @"moderator",
                                                            ApolloActionMenuItemIDForSpec(@"FloatingTabs"),
-                                                           ApolloActionMenuItemIDForSpec(@"DeletedComments") ]];
+                                                           ApolloActionMenuItemIDForSpec(@"DeletedComments"),
+                                                           ApolloActionMenuItemIDForSpec(@"AnimeLookup") ]];
     for (ApolloActionMenuItem *item in catalog) {
         if ([sometimes containsObject:item.itemID]) item.usuallyShown = NO;
     }
