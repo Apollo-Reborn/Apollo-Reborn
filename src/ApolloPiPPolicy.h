@@ -89,6 +89,12 @@ FOUNDATION_EXPORT BOOL ApolloPiPHandoffShouldBeAudible(BOOL wasAudible, BOOL sou
 // clears it; a report from a non-owner leaves the owner unchanged.
 FOUNDATION_EXPORT NSString *_Nullable ApolloPiPYouTubeOwnerAfterModeReport(NSString *_Nullable owner, NSString *_Nullable reportKey, NSString *mode);
 
+// YouTube PiP: whether it has the sound, which holds back Apollo's automatic
+// unmutes, makes an audible card yield and lets an Apollo video that takes the
+// sound pause it. Playing is not enough: a muted video (or one at volume 0) in
+// PiP has nothing to protect. Only in PiP, or in fullscreen restored from PiP.
+FOUNDATION_EXPORT BOOL ApolloPiPYouTubeHoldsSound(BOOL playing, BOOL audible, BOOL inPiP, BOOL restoredToFullscreen);
+
 // YouTube PiP: whether a report counts. With no owner (no PiP session) every
 // report does; with one, only the owner's. A nil key with an owner set is NO.
 FOUNDATION_EXPORT BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey);

@@ -83,6 +83,10 @@ NSString *_Nullable ApolloPiPYouTubeOwnerAfterModeReport(NSString *_Nullable own
     return nil;
 }
 
+BOOL ApolloPiPYouTubeHoldsSound(BOOL playing, BOOL audible, BOOL inPiP, BOOL restoredToFullscreen) {
+    return playing && audible && (inPiP || restoredToFullscreen);
+}
+
 BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey) {
     return !owner || [owner isEqualToString:reportKey];
 }

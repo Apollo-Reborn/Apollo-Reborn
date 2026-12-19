@@ -142,6 +142,17 @@ static void TestYouTubePiPOwnership(void) {
     CHECK(ApolloPiPYouTubeReportIsFromOwner(nil, nil), "nil key without an owner accepted");
 }
 
+// YouTube PiP holds the sound only while it is heard: playing and unmuted, in
+// PiP or restored from it to fullscreen.
+static void TestYouTubeHoldsSound(void) {
+    CHECK(ApolloPiPYouTubeHoldsSound(YES, YES, YES, NO), "playing, audible, in PiP: holds");
+    CHECK(!ApolloPiPYouTubeHoldsSound(YES, NO, YES, NO), "playing muted in PiP: does not hold");
+    CHECK(!ApolloPiPYouTubeHoldsSound(NO, YES, YES, NO), "paused in PiP: does not hold");
+    CHECK(ApolloPiPYouTubeHoldsSound(YES, YES, NO, YES), "restored to fullscreen, audible: holds");
+    CHECK(!ApolloPiPYouTubeHoldsSound(YES, NO, NO, YES), "restored to fullscreen, muted: does not hold");
+    CHECK(!ApolloPiPYouTubeHoldsSound(YES, YES, NO, NO), "inline or plain fullscreen: does not hold");
+}
+
 int main(void) {
     @autoreleasepool {
         TestShouldHoldOverVisibleHome();
@@ -154,6 +165,7 @@ int main(void) {
         TestHandoffShouldPlay();
         TestHandoffShouldBeAudible();
         TestYouTubePiPOwnership();
+        TestYouTubeHoldsSound();
     }
     if (sFailures) {
         fprintf(stderr, "pip_policy_tests: %d of %d check(s) failed\n", sFailures, sChecks);
