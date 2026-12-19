@@ -3353,39 +3353,103 @@ static void ApolloCompleteRedditNativeMediaUpload(NSData *mediaData, NSURL *medi
     });
 }
 
-// MARK: - Host of Apollo's latest upload (the "Unable to Upload to Imgur" alert)
+// MARK: - Host of a failed upload (the "Unable to Upload to Imgur" alert)
 //
 // Apollo words a failed post upload as an Imgur failure whichever host the
 // tweak sent it to. ComposePostViewController dismisses its progress alert and
 // only then builds "Unable to Upload to Imgur", so the failure and the alert
 // are a dismissal apart, and the upload hooks below can't reach the composer.
-// They note where Apollo's latest upload went instead (nil = Imgur, Apollo's
-// own path), and the UIAlertController hook further down names that host. The
-// Media Upload Host setting can't stand in for it: an API-Key-Free image goes
-// to Reddit whatever the setting says, and Image Chest falls back to Imgur for
-// a video or without a token. It is noted when the upload starts, not when it
-// fails, so the order Apollo uploads a gallery's images in doesn't matter.
-static NSString *sApolloLatestUploadHostName = nil;
+// By then the alert is only text, but Apollo ends its message with the failed
+// upload's error description, so the host travels with that error: an error
+// the tweak hands back for an upload it sent to Reddit or Image Chest is noted
+// here with its description, and the UIAlertController hook further down
+// claims the note its message ends with.
+//
+// Nothing is noted when an upload starts, so one that starts while a failed
+// post's progress alert is dismissing can't change that post's wording. A
+// failure of Apollo's own Imgur upload has no note and keeps Apollo's wording.
+// The Media Upload Host setting can't stand in for the note: an API-Key-Free
+// image goes to Reddit whatever the setting says, and Image Chest falls back
+// to Imgur for a video or without a token.
+static NSString *const kApolloFailedUploadNoteHost = @"host";
+static NSString *const kApolloFailedUploadNoteDescription = @"description";
+static NSString *const kApolloFailedUploadNoteTime = @"time";
 
-static NSObject *ApolloLatestUploadHostLock(void) {
-    static NSObject *lock;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ lock = [NSObject new]; });
-    return lock;
-}
+// The alert follows its failure by the progress alert's dismissal, under half
+// a second. Failures that never reach this alert (a comment's upload, an
+// upload Apollo cancelled) leave their note behind, so notes expire.
+static const NSTimeInterval kApolloFailedUploadNoteLifetime = 10.0;
 
-// Written on whichever thread Apollo creates its upload task, read on the main
+// Guarded by @synchronized on the array itself: written from upload
+// completions (URLSession and upload-operation threads), read on the main
 // thread when Apollo builds the alert.
-static void ApolloSetLatestUploadHostName(NSString *hostName) {
-    @synchronized(ApolloLatestUploadHostLock()) {
-        sApolloLatestUploadHostName = [hostName copy];
+static NSMutableArray<NSDictionary *> *ApolloFailedUploadNotes(void) {
+    static NSMutableArray<NSDictionary *> *notes;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ notes = [NSMutableArray array]; });
+    return notes;
+}
+
+// Call with the notes locked.
+static void ApolloDropExpiredFailedUploadNotes(NSMutableArray<NSDictionary *> *notes, NSTimeInterval now) {
+    NSIndexSet *expired = [notes indexesOfObjectsPassingTest:^BOOL(NSDictionary *note, __unused NSUInteger index, __unused BOOL *stop) {
+        return now - [note[kApolloFailedUploadNoteTime] doubleValue] > kApolloFailedUploadNoteLifetime;
+    }];
+    [notes removeObjectsAtIndexes:expired];
+}
+
+static void ApolloNoteFailedUpload(NSString *hostName, NSError *error) {
+    NSString *description = error.localizedDescription;
+    if (hostName.length == 0 || description.length == 0) return;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    NSMutableArray<NSDictionary *> *notes = ApolloFailedUploadNotes();
+    @synchronized(notes) {
+        ApolloDropExpiredFailedUploadNotes(notes, now);
+        [notes addObject:@{ kApolloFailedUploadNoteHost: hostName,
+                            kApolloFailedUploadNoteDescription: description,
+                            kApolloFailedUploadNoteTime: @(now) }];
+    }
+    ApolloLog(@"[UploadAlert] Noted a failed %@ upload: %@", hostName, description);
+}
+
+// The host of the failed upload whose error description `message` ends with,
+// oldest first; nil when there is none (Apollo's own Imgur upload failed). The
+// note is claimed along with its duplicates: a gallery's images fail the same
+// way and share one alert.
+static NSString *ApolloClaimFailedUploadHostForAlertMessage(NSString *message) {
+    if (message.length == 0) return nil;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    NSMutableArray<NSDictionary *> *notes = ApolloFailedUploadNotes();
+    @synchronized(notes) {
+        ApolloDropExpiredFailedUploadNotes(notes, now);
+        NSDictionary *claimed = nil;
+        for (NSDictionary *note in notes) {
+            if ([message hasSuffix:note[kApolloFailedUploadNoteDescription]]) {
+                claimed = note;
+                break;
+            }
+        }
+        if (!claimed) return nil;
+        NSString *hostName = claimed[kApolloFailedUploadNoteHost];
+        NSString *description = claimed[kApolloFailedUploadNoteDescription];
+        NSIndexSet *duplicates = [notes indexesOfObjectsPassingTest:^BOOL(NSDictionary *note, __unused NSUInteger index, __unused BOOL *stop) {
+            return [note[kApolloFailedUploadNoteHost] isEqualToString:hostName] &&
+                   [note[kApolloFailedUploadNoteDescription] isEqualToString:description];
+        }];
+        [notes removeObjectsAtIndexes:duplicates];
+        return hostName;
     }
 }
 
-static NSString *ApolloLatestUploadHostName(void) {
-    @synchronized(ApolloLatestUploadHostLock()) {
-        return sApolloLatestUploadHostName;
-    }
+typedef void (^ApolloUploadTaskCompletion)(NSData *data, NSURLResponse *response, NSError *error);
+
+// Wraps the completion Apollo gave its upload task: an error handed back
+// through it is noted as hostName's before Apollo sees it.
+static ApolloUploadTaskCompletion ApolloUploadCompletionNotingFailedHost(ApolloUploadTaskCompletion completion, NSString *hostName) {
+    return ^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error) ApolloNoteFailedUpload(hostName, error);
+        completion(data, response, error);
+    };
 }
 
 // MARK: - Hooks (token capture + upload interception)
@@ -3412,8 +3476,6 @@ static NSString *ApolloLatestUploadHostName(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
     ApolloRedditCaptureBearerTokenFromRequest(request, @"NSURLSession uploadTaskWithRequest:fromData:");
-    // A new upload from Apollo: Imgur's, until a branch below sends it elsewhere.
-    if (ApolloIsImgurImageUploadRequest(request)) ApolloSetLatestUploadHostName(nil);
 
     // Camera-roll GIF (#1663): Apollo flattened it to a JPEG of its first frame
     // before building this request. Re-issue the upload with the original GIF so
@@ -3487,8 +3549,8 @@ static NSString *ApolloLatestUploadHostName(void) {
                       !ApolloImgChestUploadAvailable() ? @"no ImgChest API key" : @"video uploads not supported by ImgChest");
             return %orig;
         }
-        // Past the Imgur fallback above: this upload is Image Chest's.
-        ApolloSetLatestUploadHostName(@"Image Chest");
+        // Past the Imgur fallback above: an error from here on is Image Chest's.
+        completionHandler = ApolloUploadCompletionNotingFailedHost(completionHandler, @"Image Chest");
         NSString *chestExtension = ApolloRedditUploadExtensionForMIMEType(chestMIMEType);
         NSString *chestFilename = [@"apollo-upload" stringByAppendingPathExtension:chestExtension];
         NSData *chestData = bodyData ?: [NSData data];
@@ -3570,8 +3632,8 @@ static NSString *ApolloLatestUploadHostName(void) {
         ApolloLog(@"[RedditUpload] No captured Reddit bearer token yet; using Imgur upload");
         return %orig;
     }
-    // Past the last Imgur fallback: this upload is Reddit's.
-    ApolloSetLatestUploadHostName(@"Reddit");
+    // Past the last Imgur fallback: an error from here on is Reddit's.
+    completionHandler = ApolloUploadCompletionNotingFailedHost(completionHandler, @"Reddit");
 
     NSString *mimeType = ApolloUploadMIMETypeForBody(request, bodyData);
     NSString *extension = ApolloRedditUploadExtensionForMIMEType(mimeType);
@@ -3636,8 +3698,6 @@ static NSString *ApolloLatestUploadHostName(void) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
     ApolloRedditCaptureBearerTokenFromRequest(request, @"NSURLSession uploadTaskWithRequest:fromFile:");
-    // A new upload from Apollo: Imgur's, until a branch below sends it elsewhere.
-    if (ApolloIsImgurImageUploadRequest(request)) ApolloSetLatestUploadHostName(nil);
 
     // Camera-roll GIF (#1663): see the fromData: hook. The kept copy is a .gif
     // file, so the filename-based MIME type below reads image/gif.
@@ -3717,8 +3777,8 @@ static NSString *ApolloLatestUploadHostName(void) {
                           : (chestFileSize.unsignedLongLongValue == 0 ? @"missing or empty file" : @"video uploads not supported by ImgChest"));
             return %orig;
         }
-        // Past the Imgur fallback above: this upload is Image Chest's.
-        ApolloSetLatestUploadHostName(@"Image Chest");
+        // Past the Imgur fallback above: an error from here on is Image Chest's.
+        completionHandler = ApolloUploadCompletionNotingFailedHost(completionHandler, @"Image Chest");
         NSURL *requestURL = request.URL;
         ApolloLog(@"[ImgChestUpload] Intercepting Imgur file upload (%@ bytes, %@)", chestFileSize, chestFilename);
         __block __weak NSURLSessionUploadTask *proxyTask = nil;
@@ -3787,8 +3847,8 @@ static NSString *ApolloLatestUploadHostName(void) {
         ApolloLog(@"[RedditUpload] No captured Reddit bearer token yet; using Imgur upload");
         return %orig;
     }
-    // Past the last Imgur fallback: this upload is Reddit's.
-    ApolloSetLatestUploadHostName(@"Reddit");
+    // Past the last Imgur fallback: an error from here on is Reddit's.
+    completionHandler = ApolloUploadCompletionNotingFailedHost(completionHandler, @"Reddit");
 
     __block NSString *filename = fileURL.lastPathComponent.length > 0 ? fileURL.lastPathComponent : @"apollo-upload.jpg";
     __block NSString *mimeType = ApolloMediaMIMETypeForFilename(filename, [request valueForHTTPHeaderField:@"Content-Type"]);
@@ -3868,7 +3928,7 @@ static NSString *ApolloLatestUploadHostName(void) {
 
 %end
 
-// MARK: - Upload failure alert names the host the upload went to
+// MARK: - Upload failure alert names the host the failed upload went to
 
 static NSString *const kApolloImgurUploadFailedTitle = @"Unable to Upload to Imgur";
 static NSString *const kApolloImgurUploadFailedLead = @"There was an issue uploading to Imgur.";
@@ -3880,8 +3940,8 @@ static NSString *const kApolloImgurUploadFailedLead = @"There was an issue uploa
 + (id)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)preferredStyle {
     // Process-wide: bail first for every alert but Apollo's failed post upload.
     if (![title isEqualToString:kApolloImgurUploadFailedTitle]) return %orig;
-    NSString *hostName = ApolloLatestUploadHostName();
-    if (!hostName) return %orig;   // the upload went to Imgur: Apollo's wording is right
+    NSString *hostName = ApolloClaimFailedUploadHostForAlertMessage(message);
+    if (!hostName) return %orig;   // Apollo's own Imgur upload failed: its wording is right
     NSString *hostTitle = [@"Unable to Upload to " stringByAppendingString:hostName];
     NSString *hostMessage = message;
     if ([message hasPrefix:kApolloImgurUploadFailedLead]) {
