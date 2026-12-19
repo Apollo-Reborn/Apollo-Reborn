@@ -278,6 +278,11 @@ static NSString *const kStar = @"M0 -3.20L0.80 -1.10 3.04 -0.99 1.29 0.42 1.88 2
 static NSString *const kReply = @"M2 11.5L11 3.5V8Q22 8 21.5 20Q18 14 11 15V19.5Z";
 static NSString *const kShareArrow = @"M12 1.5L18 8H14V15H10V8H6Z";
 static NSString *const kTray = @"M4 11H7V15H17V11H20V19Q20 21 18 21H6Q4 21 4 19Z";
+static NSString *const kBubble = @"M12 3.2C17.3 3.2 21.6 6.42 21.6 10.4C21.6 14.38 17.3 17.6 12 17.6C10.85 17.6 9.75 17.45 8.7 17.17"
+                                 @"L4.7 20.6Q5.6 18.4 5.5 15.75C3.6 14.4 2.4 12.5 2.4 10.4C2.4 6.42 6.7 3.2 12 3.2Z";
+// The flair holly's leaves, in its 16-unit space.
+static NSString *const kHollyLeft = @"M7.6 6.6C5.8 4 2.6 3.6 1.2 4.8c1.2.4 1.6 1.4 1.4 2.4 1.2-.4 2.2 0 2.6 1 .6-.8 1.4-1.4 2.4-1.6Z";
+static NSString *const kHollyRight = @"M8.4 6.6C10.2 4 13.4 3.6 14.8 4.8c-1.2.4-1.6 1.4-1.4 2.4-1.2-.4-2.2 0-2.6 1-.6-.8-1.4-1.4-2.4-1.6Z";
 
 // Parsed once; the art is drawn on Texture's background threads too.
 static UIBezierPath *ApolloHolidayCachedPath(NSString *svg) {
@@ -296,6 +301,10 @@ static void ApolloHolidayFill(CGContextRef ctx, UIBezierPath *path, uint32_t rgb
     CGContextSetFillColorWithColor(ctx, ApolloHolidayRGB(rgb).CGColor);
     CGContextAddPath(ctx, path.CGPath);
     CGContextFillPath(ctx);
+}
+
+static void ApolloHolidayFillOval(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat r, uint32_t rgb) {
+    ApolloHolidayFill(ctx, [UIBezierPath bezierPathWithOvalInRect:CGRectMake(x - r, y - r, 2 * r, 2 * r)], rgb);
 }
 
 static void ApolloHolidayStroke(CGContextRef ctx, UIBezierPath *path, UIColor *color, CGFloat width,
@@ -336,6 +345,25 @@ static void ApolloHolidayShadedPiece(CGContextRef ctx, NSString *svg, uint32_t t
     UIBezierPath *path = ApolloHolidayCachedPath(svg);
     ApolloHolidayShade(ctx, path, top, bottom);
     ApolloHolidayOutline(ctx, path);
+}
+
+// The holly sprig in its 16-unit space, leaves and berries outlined.
+static void ApolloHolidayDrawSprig(CGContextRef ctx, UIColor *outline, CGFloat leafWidth, CGFloat berryWidth) {
+    UIBezierPath *left = ApolloHolidayCachedPath(kHollyLeft);
+    UIBezierPath *right = ApolloHolidayCachedPath(kHollyRight);
+    ApolloHolidayFill(ctx, left, 0x1E8A4C);
+    ApolloHolidayStroke(ctx, left, outline, leafWidth, kCGLineCapButt, kCGLineJoinRound);
+    ApolloHolidayFill(ctx, right, 0x26A35B);
+    ApolloHolidayStroke(ctx, right, outline, leafWidth, kCGLineCapButt, kCGLineJoinRound);
+    const struct { CGFloat x, y, r; uint32_t rgb; } berries[3] = {
+        { 6.6, 8.2, 1.7, 0xE1343F }, { 9.4, 8.2, 1.7, 0xE1343F }, { 8, 5.9, 1.6, 0xF04A55 },
+    };
+    for (int i = 0; i < 3; i++) {
+        UIBezierPath *berry = [UIBezierPath bezierPathWithOvalInRect:
+            CGRectMake(berries[i].x - berries[i].r, berries[i].y - berries[i].r, 2 * berries[i].r, 2 * berries[i].r)];
+        ApolloHolidayFill(ctx, berry, berries[i].rgb);
+        ApolloHolidayStroke(ctx, berry, outline, berryWidth, kCGLineCapButt, kCGLineJoinRound);
+    }
 }
 
 // The icon in its 24-unit space; the caller has already mapped that space.
@@ -398,6 +426,39 @@ static void ApolloHolidayDrawBody(CGContextRef ctx, ApolloHolidayIcon icon) {
             ApolloHolidayShade(ctx, band, 0xFFEB93, 0xFFBA28);
             break;
         }
+        case ApolloHolidayIconComments: {
+            // Apollo's bubble in snow white, red dots, and the flairs' holly
+            // on its top right.
+            UIBezierPath *bubble = ApolloHolidayCachedPath(kBubble);
+            ApolloHolidayShade(ctx, bubble, 0xFFFFFF, 0xD5E2F0);
+            ApolloHolidayOutline(ctx, bubble);
+            for (int i = 0; i < 3; i++) ApolloHolidayFillOval(ctx, 8 + 4 * i, 12.2, 1.2, 0xE1343F);
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, 11.2, -0.1);
+            CGContextScaleCTM(ctx, 0.7, 0.7);
+            ApolloHolidayDrawSprig(ctx, ApolloHolidayRGB(kOutline), 0.7, 0.7);
+            CGContextRestoreGState(ctx);
+            break;
+        }
+        case ApolloHolidayIconMore: {
+            // Three snowballs in a row, wider than the 24-unit box.
+            for (int i = 0; i < 3; i++) {
+                UIBezierPath *ball = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(1.7 + 10 * i, 1.7, 6.6, 6.6)];
+                ApolloHolidayShade(ctx, ball, 0xFFFFFF, 0xC9DAEE);
+                ApolloHolidayStroke(ctx, ball, ApolloHolidayRGB(kOutline), 0.8, kCGLineCapRound, kCGLineJoinRound);
+                ApolloHolidayFillOval(ctx, 3.9 + 10 * i, 3.9, 0.8, 0xFFFFFF);
+            }
+            break;
+        }
+        case ApolloHolidayIconClose: {
+            // An X of packed snow: outline, a frosty blue base, white on top.
+            UIBezierPath *x = ApolloHolidayCachedPath(@"M5 5L19 19M19 5L5 19");
+            ApolloHolidayStroke(ctx, x, ApolloHolidayRGB(kOutline), 5.3, kCGLineCapRound, kCGLineJoinRound);
+            ApolloHolidayStroke(ctx, x, ApolloHolidayRGB(0xBFD8F0), 4.2, kCGLineCapRound, kCGLineJoinRound);
+            [x applyTransform:CGAffineTransformMakeTranslation(0, -0.6)];
+            ApolloHolidayStroke(ctx, x, UIColor.whiteColor, 2.4, kCGLineCapRound, kCGLineJoinRound);
+            break;
+        }
     }
 }
 
@@ -446,6 +507,9 @@ static CGRect ApolloHolidayIconExtent(ApolloHolidayIcon icon) {
         case ApolloHolidayIconSave: return CGRectMake(4.9, 2.4, 14.2, 19.2);
         case ApolloHolidayIconReply: return CGRectMake(1.4, 2.9, 20.8, 17.7);
         case ApolloHolidayIconShare: return CGRectMake(3.4, 0.9, 17.2, 20.7);
+        case ApolloHolidayIconComments: return CGRectMake(1.9, 2.1, 20.2, 19.1);
+        case ApolloHolidayIconMore: return CGRectMake(1.3, 1.3, 27.4, 7.4);
+        case ApolloHolidayIconClose: return CGRectMake(2.35, 2.35, 19.3, 19.3);
     }
     return CGRectMake(0, 0, 24, 24);
 }
@@ -712,21 +776,6 @@ UIImage *ApolloHolidayHollyImage(CGFloat width, UIColor *edge) {
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
         CGContextScaleCTM(ctx, width / 16.0, width / 16.0);
-        UIColor *outline = edge ?: UIColor.clearColor;
-        UIBezierPath *left = ApolloHolidayCachedPath(@"M7.6 6.6C5.8 4 2.6 3.6 1.2 4.8c1.2.4 1.6 1.4 1.4 2.4 1.2-.4 2.2 0 2.6 1 .6-.8 1.4-1.4 2.4-1.6Z");
-        UIBezierPath *right = ApolloHolidayCachedPath(@"M8.4 6.6C10.2 4 13.4 3.6 14.8 4.8c-1.2.4-1.6 1.4-1.4 2.4-1.2-.4-2.2 0-2.6 1-.6-.8-1.4-1.4-2.4-1.6Z");
-        ApolloHolidayFill(ctx, left, 0x1E8A4C);
-        ApolloHolidayStroke(ctx, left, outline, .6, kCGLineCapButt, kCGLineJoinRound);
-        ApolloHolidayFill(ctx, right, 0x26A35B);
-        ApolloHolidayStroke(ctx, right, outline, .6, kCGLineCapButt, kCGLineJoinRound);
-        struct { CGFloat x, y, r; uint32_t rgb; } berries[3] = {
-            { 6.6, 8.2, 1.7, 0xE1343F }, { 9.4, 8.2, 1.7, 0xE1343F }, { 8, 5.9, 1.6, 0xF04A55 },
-        };
-        for (int i = 0; i < 3; i++) {
-            UIBezierPath *berry = [UIBezierPath bezierPathWithOvalInRect:
-                CGRectMake(berries[i].x - berries[i].r, berries[i].y - berries[i].r, 2 * berries[i].r, 2 * berries[i].r)];
-            ApolloHolidayFill(ctx, berry, berries[i].rgb);
-            ApolloHolidayStroke(ctx, berry, outline, .5, kCGLineCapButt, kCGLineJoinRound);
-        }
+        ApolloHolidayDrawSprig(ctx, edge ?: UIColor.clearColor, .6, .5);
     }];
 }

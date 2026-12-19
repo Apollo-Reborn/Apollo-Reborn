@@ -7,8 +7,10 @@
 //     saving, replying and sharing, faded until the swipe reaches the action
 //     and crossed out for undoing a vote or a save. The swipe keeps Apollo's
 //     colors.
-// Each art image has the size of the Apollo image it replaces, so nothing
-// moves. Only the tap animation extends past the icon.
+//   - The media viewer: its votes at the comments screen's size (Apollo draws
+//     them smaller there), comments, share, ••• and close.
+// Other art has the size of the Apollo image it replaces, so nothing moves.
+// Only the tap animation extends past the icon.
 // Apollo tints these icons with an image modification block, which would
 // flatten the art to one color. While the art is in, Apollo's block is kept
 // aside (and put back when the setting goes off) and the node draws without
@@ -105,6 +107,7 @@ static UIColor *HolidaySelectionColor(ApolloHolidayIcon icon, CGFloat alpha) {
 
 static char kSelectionArtKey;
 static char kVoteArtKey;
+static char kVoteCanvasKey;  // NSValue: the size to draw at, when not Apollo's
 static NSHashTable *sVoteButtons;  // main thread only
 static ptrdiff_t sTypeOffset = -1, sActiveOffset = -1;
 
@@ -163,7 +166,8 @@ static void HolidayVoteInstall(id button) {
         [background setBackgroundColor:background.backgroundColor];
     }
     HolidayHoldTint(icon);
-    icon.image = ApolloHolidayButtonImage(kind, original.size);
+    NSValue *canvas = objc_getAssociatedObject(button, &kVoteCanvasKey);
+    icon.image = ApolloHolidayButtonImage(kind, canvas ? canvas.CGSizeValue : original.size);
 }
 
 static void HolidayVoteTrack(id button) {
@@ -180,12 +184,16 @@ static CAKeyframeAnimation *HolidayKeyframes(NSString *keyPath, NSArray *values,
     return animation;
 }
 
-static void HolidayPop(ASDisplayNode *icon, BOOL activating) {
-    if (!icon.isNodeLoaded || UIAccessibilityIsReduceMotionEnabled()) return;
+static void HolidayPopLayer(CALayer *layer, BOOL activating) {
+    if (!layer || UIAccessibilityIsReduceMotionEnabled()) return;
     NSArray *scales = activating ? @[ @1, @0.87, @1.16, @0.98, @1 ] : @[ @1, @0.9, @1.06, @1 ];
     NSArray *times = activating ? @[ @0, @0.18, @0.48, @0.8, @1 ] : @[ @0, @0.3, @0.65, @1 ];
-    [icon.layer addAnimation:HolidayKeyframes(@"transform.scale", scales, times, activating ? 0.36 : 0.24)
-                      forKey:@"ApolloHolidayPop"];
+    [layer addAnimation:HolidayKeyframes(@"transform.scale", scales, times, activating ? 0.36 : 0.24)
+                 forKey:@"ApolloHolidayPop"];
+}
+
+static void HolidayPop(ASDisplayNode *icon, BOOL activating) {
+    if (icon.isNodeLoaded) HolidayPopLayer(icon.layer, activating);
 }
 
 static void HolidayVotePlay(id button, BOOL activating) {
@@ -347,6 +355,95 @@ static BOOL HolidayTitleIsDownvote(NSAttributedString *title) {
     return saturation > 0.3 && hue > 0.55 && hue < 0.8;
 }
 
+#pragma mark - Media viewer
+
+// The vote art's size in the comments screen's bar. The media viewer's own
+// arrows are smaller, which made the art look shrunken beside its comments
+// and share icons.
+static const CGSize kMediaVoteCanvas = {19, 24};
+
+static char kMediaArtKey;       // on a UIButton: the art it shows
+static char kMediaOriginalKey;  // its Apollo image
+static char kMediaImageKey;     // on an image of ours
+static NSHashTable *sMediaPages;  // main thread only
+
+@implementation ApolloHolidayTapTarget (MediaViewer)
++ (void)tapView:(UIButton *)sender {
+    if (objc_getAssociatedObject(sender, &kMediaArtKey)) HolidayPopLayer(sender.imageView.layer, NO);
+}
+@end
+
+// The comments button keeps its image in a UIButtonConfiguration; the
+// others have a plain image.
+static UIImage *HolidayMediaImage(UIButton *button) {
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *configuration = button.configuration;
+        if (configuration) return configuration.image;
+    }
+    return [button imageForState:UIControlStateNormal];
+}
+
+static void HolidayMediaSetImage(UIButton *button, UIImage *image) {
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *configuration = button.configuration;
+        if (configuration) {
+            configuration.image = image;
+            button.configuration = configuration;
+            return;
+        }
+    }
+    [button setImage:image forState:UIControlStateNormal];
+}
+
+static void HolidayMediaButtonApply(UIButton *button, ApolloHolidayIcon icon) {
+    if (![button isKindOfClass:UIButton.class]) return;
+    UIImage *current = HolidayMediaImage(button);
+    BOOL showingArt = current && objc_getAssociatedObject(current, &kMediaImageKey);
+    if (!sHolidayButtonsEnabled) {
+        UIImage *original = objc_getAssociatedObject(button, &kMediaOriginalKey);
+        if (!objc_getAssociatedObject(button, &kMediaArtKey)) return;
+        objc_setAssociatedObject(button, &kMediaArtKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (showingArt && original) HolidayMediaSetImage(button, original);
+        return;
+    }
+    if (showingArt || current.size.width <= 0 || current.size.height <= 0) return;
+    if (!objc_getAssociatedObject(button, &kMediaOriginalKey)) {
+        [button addTarget:ApolloHolidayTapTarget.class
+                      action:@selector(tapView:)
+            forControlEvents:UIControlEventTouchUpInside];
+    }
+    objc_setAssociatedObject(button, &kMediaOriginalKey, current, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CGSize canvas = current.size;
+    // Apollo's dots fill its image's height. Grow it by the snowballs'
+    // outline so each ball is a dot's size.
+    if (icon == ApolloHolidayIconMore) canvas.height *= 7.4 / 6.6;
+    UIImage *art = ApolloHolidayButtonImage(icon, canvas);
+    objc_setAssociatedObject(art, &kMediaImageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button, &kMediaArtKey, art, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HolidayMediaSetImage(button, art);
+}
+
+static void HolidayMediaPageApply(id page) {
+    if (!sMediaPages) sMediaPages = [NSHashTable weakObjectsHashTable];
+    [sMediaPages addObject:page];
+    const char *votes[] = { "upvoteButton", "downvoteButton" };
+    for (const char *name : votes) {
+        id node = ApolloObjectIvar(page, name);
+        if (!node || objc_getAssociatedObject(node, &kVoteCanvasKey)) continue;
+        objc_setAssociatedObject(node, &kVoteCanvasKey, [NSValue valueWithCGSize:kMediaVoteCanvas],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // Already drawn at Apollo's size: draw it again.
+        if (objc_getAssociatedObject(node, &kVoteArtKey)) {
+            HolidayVoteRemove(node);
+            HolidayVoteInstall(node);
+        }
+    }
+    HolidayMediaButtonApply(ApolloObjectIvar(page, "commentsButton"), ApolloHolidayIconComments);
+    HolidayMediaButtonApply(ApolloObjectIvar(page, "shareButton"), ApolloHolidayIconShare);
+    HolidayMediaButtonApply(ApolloObjectIvar(page, "moreButton"), ApolloHolidayIconMore);
+    HolidayMediaButtonApply(ApolloObjectIvar(page, "closeButton"), ApolloHolidayIconClose);
+}
+
 #pragma mark - Toggle
 
 void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
@@ -355,6 +452,7 @@ void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:UDKeyHolidayButtonsEnabled];
     for (id button in sVoteButtons.allObjects) HolidayVoteInstall(button);
     for (id bar in sQuickBars.allObjects) HolidayQuickBarApply(bar);
+    for (id page in sMediaPages.allObjects) HolidayMediaPageApply(page);
     for (ASButtonNode *button in HolidayPlainButtons()) {
         NSNumber *points = objc_getAssociatedObject(button, &kPointsKey);
         if (points) HolidayPlainApply(button, points.boolValue ? ApolloHolidayIconDownvote : ApolloHolidayIconUpvote);
@@ -542,6 +640,20 @@ static void HolidaySwipeApply(UIImageView *iconView) {
 %end
 %end
 
+%group HolidayMediaViewer
+%hook _TtC6Apollo23MediaPageViewController
+- (void)viewDidLoad {
+    %orig;
+    HolidayMediaPageApply(self);
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    HolidayMediaPageApply(self);
+}
+%end
+%end
+
 %ctor {
     Class vote = ApolloClassDualStateButtonNode;
     Class bar = objc_getClass("_TtC6Apollo20CommentsQuickBarNode");
@@ -554,6 +666,8 @@ static void HolidaySwipeApply(UIImageView *iconView) {
     if (vote && sTypeOffset >= 0 && sActiveOffset >= 0) %init(HolidayVotes);
     if (bar) %init(HolidayQuickBar);
     if (swipes) %init(HolidaySwipes);
-    HolidayButtonsLog(@"hooks installed: votes=%d quickBar=%d swipes=%d", vote && sTypeOffset >= 0 && sActiveOffset >= 0,
-                      bar != Nil, swipes != Nil);
+    if (ApolloClassMediaPageViewController) %init(HolidayMediaViewer);
+    HolidayButtonsLog(@"hooks installed: votes=%d quickBar=%d swipes=%d mediaViewer=%d",
+                      vote && sTypeOffset >= 0 && sActiveOffset >= 0, bar != Nil, swipes != Nil,
+                      ApolloClassMediaPageViewController != Nil);
 }

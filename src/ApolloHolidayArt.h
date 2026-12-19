@@ -17,6 +17,9 @@ typedef NS_ENUM(NSInteger, ApolloHolidayIcon) {
     ApolloHolidayIconSave,      // star ribbon
     ApolloHolidayIconReply,     // Apollo's reply arrow, in candy cane stripes
     ApolloHolidayIconShare,     // arrow rising from a gift tray
+    ApolloHolidayIconComments,  // snowy speech bubble with a sprig of holly
+    ApolloHolidayIconMore,      // three snowballs, for •••
+    ApolloHolidayIconClose,     // frosted white X
 };
 
 // Where the 24-unit art box goes so the icon's art fills a canvas of `canvas`
