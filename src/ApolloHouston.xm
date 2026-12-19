@@ -455,6 +455,99 @@ static void ApolloHoustonNoteSubreddits(NSString *endpoint, NSData *body) {
     for (id child in children) ApolloHoustonNoteSubreddit(child);
 }
 
+// Subscription states written in the last few minutes, by "account|t5_…" and
+// "account|name". GraphQL reads lag a subscribe or unsubscribe by 1–3 s while
+// the legacy routes are current at once, and Apollo reads the subreddit again
+// right after the write (the subreddit header reloads about.json within
+// milliseconds). So a Houston reply in that window carries the state from
+// before the write, and Houston's store and the header's info cache keep it.
+// So Houston's subreddit replies get the state the write left for as long as
+// Houston can keep a subreddit (10 minutes). Only writes Reddit accepted are
+// recorded, so a failed one changes nothing.
+static const NSTimeInterval kApolloHoustonWrittenSubscriptionLifetime = 600;
+
+static NSMutableDictionary<NSString *, NSArray *> *ApolloHoustonWrittenSubscriptions(void) {
+    static NSMutableDictionary *written;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ written = [NSMutableDictionary dictionary]; });
+    return written;
+}
+
+static void ApolloHoustonRecordSubscriptionWrite(NSString *account, NSArray<NSString *> *keys, BOOL subscribed) {
+    if (account.length == 0 || keys.count == 0) return;
+    NSString *prefix = [account.lowercaseString stringByAppendingString:@"|"];
+    NSArray *entry = @[@(subscribed), @(CFAbsoluteTimeGetCurrent())];
+    NSMutableDictionary *written = ApolloHoustonWrittenSubscriptions();
+    @synchronized (written) {
+        if (written.count >= 500) [written removeAllObjects];
+        for (NSString *key in keys) written[[prefix stringByAppendingString:key.lowercaseString]] = entry;
+    }
+}
+
+// The written state for a subreddit, matched by fullname or name; nil when
+// there's no write younger than the lifetime.
+static NSNumber *ApolloHoustonWrittenSubscription(NSString *account, NSString *fullname, NSString *name) {
+    if (account.length == 0) return nil;
+    NSString *prefix = [account.lowercaseString stringByAppendingString:@"|"];
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    NSArray *best = nil;
+    NSMutableDictionary *written = ApolloHoustonWrittenSubscriptions();
+    @synchronized (written) {
+        for (NSString *key in @[fullname ?: @"", name ?: @""]) {
+            if (key.length == 0) continue;
+            NSString *full = [prefix stringByAppendingString:key.lowercaseString];
+            NSArray *entry = written[full];
+            if (!entry) continue;
+            if (now - [entry[1] doubleValue] > kApolloHoustonWrittenSubscriptionLifetime) {
+                [written removeObjectForKey:full];
+                continue;
+            }
+            // Both keys are set by one write; if two writes disagree, the later one wins.
+            if (!best || [entry[1] doubleValue] > [best[1] doubleValue]) best = entry;
+        }
+    }
+    return best[0];
+}
+
+// Gives the t5 things in a Houston reply to about.json or /api/info.json the
+// subscription state a recent write left. Returns the body unchanged when
+// nothing applies.
+static NSData *ApolloHoustonApplySubscriptionWrites(NSString *account, NSString *endpoint, NSData *body) {
+    BOOL about = [endpoint isEqualToString:@"/r/<sub>/about.json"];
+    if (!about && ![endpoint isEqualToString:kApolloHoustonInfoEndpoint]) return body;
+    NSMutableDictionary *written = ApolloHoustonWrittenSubscriptions();
+    @synchronized (written) {
+        if (written.count == 0) return body;
+    }
+    id json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:NULL] : nil;
+    if (![json isKindOfClass:[NSMutableDictionary class]]) return body;
+    NSMutableArray *things = [NSMutableArray array];
+    if (about) {
+        [things addObject:json];
+    } else {
+        NSDictionary *data = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+        NSArray *children = [data[@"children"] isKindOfClass:[NSArray class]] ? data[@"children"] : nil;
+        if (children) [things addObjectsFromArray:children];
+    }
+    NSUInteger changed = 0;
+    for (id thing in things) {
+        if (![thing isKindOfClass:[NSDictionary class]] || ![thing[@"kind"] isEqual:@"t5"]) continue;
+        NSMutableDictionary *data = [thing[@"data"] isKindOfClass:[NSMutableDictionary class]] ? thing[@"data"] : nil;
+        NSString *fullname = [data[@"name"] isKindOfClass:[NSString class]] ? data[@"name"] : nil;
+        NSString *name = [data[@"display_name"] isKindOfClass:[NSString class]] ? data[@"display_name"] : nil;
+        NSNumber *state = ApolloHoustonWrittenSubscription(account, fullname, name);
+        if (!state || [data[@"user_is_subscriber"] isEqual:state]) continue;
+        data[@"user_is_subscriber"] = state;
+        changed++;
+    }
+    if (changed == 0) return body;
+    NSData *patched = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
+    if (!patched) return body;
+    ApolloLog(@"[Houston] %@: gave %lu subreddit(s) the subscription state a recent write left (GraphQL lags the write)",
+              endpoint, (unsigned long)changed);
+    return patched;
+}
+
 // Votes, saves, hides, edits, replies and subscriptions still go out on the
 // usual routes, where Houston never sees them, and Houston answers a post from
 // its store for a short while (the post above a thread, /api/info.json) and a
@@ -1110,7 +1203,10 @@ static void ApolloHoustonExecuteRun(ApolloHoustonRun *run) {
             // Only a page of posts counts as an answer (a reply with an
             // error status would be the listing failing).
             ApolloHoustonNoteListing(run.username, run.legacyPath, status.integerValue < 300 ? nil : @"status");
-            if (status.integerValue < 300) ApolloHoustonNoteSubreddits(endpoint, body);
+            if (status.integerValue < 300) {
+                body = ApolloHoustonApplySubscriptionWrites(run.username, endpoint, body);
+                ApolloHoustonNoteSubreddits(endpoint, body);
+            }
             NSArray<ApolloHoustonProtocol *> *waiting = ApolloHoustonFinishRun(run);
             ApolloLog(@"[Houston] %@: reply %@ after %ld round(s), %lu bytes, %.0f ms, for %lu request(s)", label, status,
                       (long)round, (unsigned long)body.length, (CFAbsoluteTimeGetCurrent() - started) * 1000,
@@ -1353,6 +1449,68 @@ static NSURLSessionConfiguration *ApolloHoustonConfigurationWithProtocol(NSURLSe
     copy.protocolClasses = protocols;
     return copy;
 }
+
+// Every RedditKit subscribe call (Apollo's own buttons by `sr`, the subreddit
+// header's Join button by `sr_name`, bulk subscribes) goes through this
+// method, whose completion is ^(NSError *): nil when Reddit accepted it. On
+// success the subreddits are recorded as written (see
+// ApolloHoustonWrittenSubscriptions) and forgotten again: the forget when the
+// write was sent can race a read that lands while it's in flight.
+%hook RDKClient
+
+- (id)basicPostTaskWithPath:(id)path parameters:(id)parameters completion:(id)completion {
+    if (![path isKindOfClass:[NSString class]] || ![parameters isKindOfClass:[NSDictionary class]]) return %orig;
+    NSString *route = [path stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
+    if (![route isEqualToString:@"api/subscribe"]) return %orig;
+    NSString *action = parameters[@"action"];
+    if (!([action isEqual:@"sub"] || [action isEqual:@"unsub"])) return %orig;
+    BOOL subscribed = [action isEqual:@"sub"];
+
+    // The subreddits the write names, as fullnames and as names.
+    NSMutableOrderedSet<NSString *> *keys = [NSMutableOrderedSet orderedSet];
+    NSMutableArray<NSString *> *fullnames = [NSMutableArray array];
+    NSCharacterSet *space = [NSCharacterSet whitespaceCharacterSet];
+    NSString *sr = [parameters[@"sr"] isKindOfClass:[NSString class]] ? parameters[@"sr"] : @"";
+    for (NSString *raw in [sr componentsSeparatedByString:@","]) {
+        NSString *one = [raw stringByTrimmingCharactersInSet:space];
+        if ([one hasPrefix:@"t5_"]) {
+            [keys addObject:one];
+            [fullnames addObject:one];
+        }
+    }
+    NSString *srName = [parameters[@"sr_name"] isKindOfClass:[NSString class]] ? parameters[@"sr_name"] : @"";
+    NSMutableDictionary *names = ApolloHoustonSubredditFullnames();
+    for (NSString *raw in [srName componentsSeparatedByString:@","]) {
+        NSString *one = [raw stringByTrimmingCharactersInSet:space].lowercaseString;
+        if (one.length == 0) continue;
+        [keys addObject:one];
+        NSString *fullname;
+        @synchronized (names) { fullname = names[one]; }
+        if (fullname) {
+            [keys addObject:fullname];
+            [fullnames addObject:fullname];
+        }
+    }
+    id user = ApolloSendObject(self, @selector(currentUser));
+    id usernameValue = ApolloSendObject(user, @selector(username));
+    NSString *username = [usernameValue isKindOfClass:[NSString class]] ? [usernameValue copy] : nil;
+    if (keys.count == 0 || username.length == 0) return %orig;
+
+    NSArray<NSString *> *recorded = keys.array;
+    void (^original)(NSError *) = completion;
+    void (^wrapped)(NSError *) = ^(NSError *error) {
+        if (![error isKindOfClass:[NSError class]]) {
+            ApolloHoustonRecordSubscriptionWrite(username, recorded, subscribed);
+            if (fullnames.count) ApolloHoustonForget(username, fullnames);
+            ApolloLog(@"[Houston] recorded a successful %@ (%lu key(s)) for Houston's subreddit replies",
+                      subscribed ? @"subscribe" : @"unsubscribe", (unsigned long)recorded.count);
+        }
+        if (original) original(error);
+    };
+    return %orig(path, parameters, wrapped);
+}
+
+%end
 
 // RedditKit's session isn't built from a hooked default configuration, so the
 // protocol goes into every session as it's created. It only takes requests
