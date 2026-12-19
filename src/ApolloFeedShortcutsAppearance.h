@@ -25,6 +25,10 @@ NSString *ApolloFeedShortcutShortTitle(NSInteger index);
 NSString *ApolloFeedShortcutRowTitle(NSInteger index);
 NSString *ApolloFeedShortcutDetail(NSInteger index);
 UIColor *ApolloFeedShortcutColor(NSInteger index);
+// The icon style the feed shortcuts are drawn in: the picked Icon Style,
+// unless the Holiday theme's Subreddit List Icons is on. Everything that draws
+// a feed shortcut reads this, never sSubredditFeedIconStyle.
+ApolloSubredditFeedIconStyle ApolloFeedShortcutActiveIconStyle(void);
 UIImage *ApolloFeedShortcutIconImage(NSInteger index,
                                      ApolloSubredditFeedIconStyle style,
                                      ApolloSubredditFeedLayout layout,

@@ -10,6 +10,8 @@
 #import "ApolloThemeGalleryViewController.h"
 #import "ApolloThemeShareImage.h"
 #import "ApolloThemeQRScanViewController.h"
+#import "ApolloRebornThemes.h"
+#import "settings/ApolloNewSettings.h"
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "ApolloTabBarStyle.h"
@@ -364,11 +366,11 @@ typedef void (^ApolloThemeFontSelectionHandler)(ApolloThemeFont font);
 @property (nonatomic, strong) NSMutableDictionary<NSString *, ApolloCompiledTheme *> *compileCache;
 @end
 
-// List mode:   hub IA: Current | Create | Browse | My Themes | Imported | Options
+// List mode:   hub IA: Current | Create | Browse | Reborn Themes | My Themes | Imported | Options
 // Editor mode: 0 Name | 1 Variant+Mode | 2 Colours | 3 Advanced | 4 Font
 //              5 Generate | 6 Preview | 7 Share | 8 Apply | 9 Delete
 //              5 Generate | 6 Preview | 7 Apply | 8 Delete
-enum { HSCurrent, HSCreate, HSBrowse, HSMyThemes, HSImported, HSOptions, HSCount };
+enum { HSCurrent, HSCreate, HSBrowse, HSReborn, HSMyThemes, HSImported, HSOptions, HSCount };
 // The navigation-button row exists only on Liquid Glass, where buttons are neutral.
 enum { HSOptionsLightDark, HSOptionsCommentsTheme, HSOptionsTabIconTint, HSOptionsNavButtonAccent };
 enum { ESName, ESVariant, ESColors, ESAdvanced, ESFont, ESGenerate, ESPreview, ESShare, ESApply, ESDelete, ESCount };
@@ -679,7 +681,10 @@ static NSString *SpacedThemeName(NSString *raw) {
 // below takes a KIND path (see listKindPath:), not a raw table index path.
 - (NSArray<NSNumber *> *)listSectionKinds {
     NSMutableArray<NSNumber *> *kinds =
-        [NSMutableArray arrayWithObjects:@(HSCurrent), @(HSCreate), @(HSBrowse), @(HSMyThemes), nil];
+        [NSMutableArray arrayWithObjects:@(HSCurrent), @(HSCreate), @(HSBrowse), nil];
+    // One row per Reborn Theme (ApolloRebornThemes), each opening its own page.
+    if (ApolloRebornThemesAll().count) [kinds addObject:@(HSReborn)];
+    [kinds addObject:@(HSMyThemes)];
     if ([self hasImportedThemes]) [kinds addObject:@(HSImported)];
     [kinds addObject:@(HSOptions)];
     return kinds;
@@ -877,6 +882,7 @@ static NSString *SpacedThemeName(NSString *raw) {
         case HSCurrent:  return [self isRecoveryState] ? 3 : 1 + [self currentActionCount];
         case HSCreate:   return [self createActionCount];
         case HSBrowse:   return 2;
+        case HSReborn:   return (NSInteger)ApolloRebornThemesAll().count;
         case HSMyThemes: return MAX((NSInteger)[self myThemes].count, 1);
         case HSImported: return (NSInteger)[self importedThemes].count; // section exists only with content
         case HSOptions:  return IsLiquidGlass() ? 4 : 3;
@@ -908,6 +914,7 @@ static NSString *SpacedThemeName(NSString *raw) {
         case HSCurrent:  return @"Current";
         case HSCreate:   return @"Create";
         case HSBrowse:   return @"Browse";
+        case HSReborn:   return @"Reborn Themes";
         case HSMyThemes: return @"My Themes";
         case HSImported: return @"Imported";
         case HSOptions:  return @"Options";
@@ -924,6 +931,8 @@ static NSString *SpacedThemeName(NSString *raw) {
         return @"Share as an image (a picture of this theme with a QR code anyone can import) or as a theme file.";
     if (self.editingThemeID && section == ESApply)
         return @"Applying selects this theme and enables custom theming.";
+    if (!self.editingThemeID && [self listSectionKind:section] == HSReborn)
+        return @"Themes with their own extras and options.";
     if (!self.editingThemeID && [self listSectionKind:section] == HSOptions)
         return @"Light/dark switching applies to all themes. Pure black affects Apollo themes only — custom themes control their own dark background.";
     return nil;
@@ -969,6 +978,9 @@ static NSString *SpacedThemeName(NSString *raw) {
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
     [self applyThemeToCell:cell atIndexPath:(self.editingThemeID ? ip : [self listKindPath:ip])];
+    // The hub only: a new Reborn Theme's row gets the "new setting" dot (this
+    // override skips the base class, which draws it on every other screen).
+    if (!self.editingThemeID) ApolloNewSettingsDecorateCell(tableView, cell, ApolloNewSettingsScreenTitle(self));
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
@@ -1086,6 +1098,17 @@ static NSString *SpacedThemeName(NSString *raw) {
             cell.detailTextLabel.text = [self apolloBrowseDetail];
             cell.imageView.image = [UIImage systemImageNamed:@"paintpalette"];
         }
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    if (ip.section == HSReborn) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        NSArray<ApolloRebornTheme *> *themes = ApolloRebornThemesAll();
+        if (ip.row >= (NSInteger)themes.count) return cell;
+        ApolloRebornTheme *theme = themes[ip.row];
+        cell.textLabel.text = theme.title;
+        cell.detailTextLabel.text = (theme.isOn && theme.isOn()) ? @"On" : @"Off";
+        cell.imageView.image = theme.symbolName.length ? [UIImage systemImageNamed:theme.symbolName] : nil;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
@@ -1409,6 +1432,13 @@ static NSString *SpacedThemeName(NSString *raw) {
         } else {
             [self openApolloThemePicker];
         }
+        return;
+    }
+    if (ip.section == HSReborn) {
+        NSArray<ApolloRebornTheme *> *themes = ApolloRebornThemesAll();
+        if (ip.row >= (NSInteger)themes.count) return;
+        UIViewController *page = themes[ip.row].makePage();
+        if (page) [self.navigationController pushViewController:page animated:YES];
         return;
     }
     if (ip.section == HSMyThemes || ip.section == HSImported) {

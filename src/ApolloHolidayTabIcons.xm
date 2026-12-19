@@ -1,4 +1,4 @@
-// ApolloHolidayTabIcons — Interface > Special > Holiday Tab Icons.
+// ApolloHolidayTabIcons — Theme Manager > Reborn Themes > Holiday > Tab Bar Icons.
 //
 // Swaps the five tab icons for bundled full-color holiday art: a gift
 // (Posts), a stocking (Inbox), a snowman (Profile), a magnifier with a

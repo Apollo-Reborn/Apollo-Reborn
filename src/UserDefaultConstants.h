@@ -407,12 +407,24 @@ static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
 // changing it requires relaunch and never mutates the active appearance.
 static NSString *const UDKeyLiquidGlassEnabled = @"LiquidGlassEnabled";
-// Interface > Special: light snowfall over the whole app, and a snow cap on the
-// tab bar. Separate toggles, both default OFF. See ApolloHolidaySnow.xm.
+// Theme Manager > Reborn Themes > Holiday: light snowfall over the whole app,
+// and a snow cap on the tab bar. Separate toggles, both default OFF. See
+// ApolloHolidaySnow.xm; the page and its one switch over all of them are
+// ApolloHolidayTheme.
 static NSString *const UDKeyHolidaySnowfallEnabled = @"HolidaySnowfallEnabled";
 static NSString *const UDKeyHolidaySnowCapEnabled = @"HolidaySnowCapEnabled";
-// Interface > Special: festive tab bar icons. Default OFF. See ApolloHolidayTabIcons.xm.
+// How much snow falls, above 0 up to 1. Default 0.5, the amount Snowfall
+// shipped with. The slider's 0 switches Snowfall off instead of being stored.
+static NSString *const UDKeyHolidaySnowfallAmount = @"HolidaySnowfallAmount";
+// Holiday: festive tab bar icons. Default OFF. See ApolloHolidayTabIcons.xm.
 static NSString *const UDKeyHolidayTabIconsEnabled = @"HolidayTabIconsEnabled";
+// Holiday: festive art on the feed shortcuts (Home, Popular, All, Moderator)
+// at the top of the Subreddits list, over whatever Icon Style is picked.
+// Default OFF. Before this it was the Icon Style "Holiday".
+static NSString *const UDKeyHolidayFeedIconsEnabled = @"HolidayFeedIconsEnabled";
+// Holiday: the options that were on when the whole theme was last switched
+// off (an array of their keys above), so switching it back on restores them.
+static NSString *const UDKeyHolidayThemeRememberedOptions = @"HolidayThemeRememberedOptions";
 // Liquid Glass only. When ON, tab-bar swipe navigates back/forward instead of
 // dragging to switch tabs (an either/or; needs a relaunch to apply). Opt-in;
 // default OFF via registerDefaults. See ApolloLiquidGlass.xm.
