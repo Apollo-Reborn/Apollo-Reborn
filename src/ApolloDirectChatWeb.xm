@@ -1382,11 +1382,13 @@ static NSString *ApolloDirectChatDraftScript(void) {
     loadingStack.alignment = UIStackViewAlignmentCenter;
     loadingStack.spacing = 10.0;
     [self.loadingView addSubview:loadingStack];
+    // Across, the middle of the safe area: the Duo cover's rail covers the right.
+    UILayoutGuide *loadingSafeArea = self.loadingView.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [loadingStack.centerXAnchor constraintEqualToAnchor:self.loadingView.centerXAnchor],
+        [loadingStack.centerXAnchor constraintEqualToAnchor:loadingSafeArea.centerXAnchor],
         [loadingStack.centerYAnchor constraintEqualToAnchor:self.loadingView.centerYAnchor constant:-24.0],
-        [loadingStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.loadingView.leadingAnchor constant:30.0],
-        [loadingStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.loadingView.trailingAnchor constant:-30.0],
+        [loadingStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:loadingSafeArea.leadingAnchor constant:30.0],
+        [loadingStack.trailingAnchor constraintLessThanOrEqualToAnchor:loadingSafeArea.trailingAnchor constant:-30.0],
     ]];
     [self.spinner startAnimating];
 
