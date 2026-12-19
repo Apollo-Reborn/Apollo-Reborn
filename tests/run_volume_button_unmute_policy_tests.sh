@@ -35,5 +35,32 @@ gate = handler.index("ApolloPiP_CardIsPlayingWithSound()")
 walk = handler.index("for (UIWindow *window in ApolloAllWindows())")
 if gate > walk:
     raise SystemExit("the PiP gate must run before the inline video search")
+
+# Gallery View's viewer (and the Duo post column that embeds it) is asked for
+# its video inside the same walk, so the PiP and other-app gates cover it too.
+viewer_ask = handler.find("[viewer volumeButtonPlayerLayer]")
+if viewer_ask < walk:
+    raise SystemExit("the volume handler no longer asks Gallery View viewers for their video inside the walk")
+if "[chosenGalleryViewer unmuteForVolumeButton]" not in handler:
+    raise SystemExit("the volume handler no longer unmutes a Gallery View viewer through its own mute state")
 print("volume button unmute source checks passed")
+PY
+
+# The viewer's volume unmute records the mute button's choice but must not go
+# through apollo_syncPlayback, which would start a paused video.
+python3 - "$repo_root/src/ApolloGalleryImageViewer.m" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+start = source.index("- (void)unmuteForVolumeButton {")
+body = source[start:source.index("\n}\n", start)]
+code = "\n".join(line.split("//")[0] for line in body.splitlines())
+for needle in ("apollo_setVideosMutedOverride:NO", "ApolloGalleryViewerSetVideosMuted(NO)",
+               "ApolloGalleryViewerActivateAudioSession(NO)", "player.muted = NO"):
+    if needle not in code:
+        raise SystemExit(f"unmuteForVolumeButton no longer does {needle}")
+if "apollo_syncPlayback" in code or "playIfPossible" in code or " play]" in code:
+    raise SystemExit("unmuteForVolumeButton must leave a paused video paused")
+print("gallery viewer volume unmute source checks passed")
 PY

@@ -11,6 +11,7 @@
 // two never disagree about what has been loaded.
 
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 
 @class ApolloGalleryFeed;
@@ -84,6 +85,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^embeddedMuteChanged)(BOOL muted);
 // Where the video on screen is (kCMTimeInvalid without one).
 @property (nonatomic, readonly) CMTime currentPlaybackTime;
+
+// Volume buttons (ApolloVideoUnmute.xm). The layer showing the page's video
+// when the page has a mute button (a video, not a picture or a GIF) and its
+// player is built; nil otherwise, and while the viewer is being closed.
+- (nullable AVPlayerLayer *)volumeButtonPlayerLayer;
+// A volume press unmutes the viewer's videos the way its mute button does,
+// without starting a paused one.
+- (void)unmuteForVolumeButton;
 
 @end
 
