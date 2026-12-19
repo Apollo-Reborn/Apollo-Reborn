@@ -92,6 +92,24 @@ static void TestChildren(void) {
     CHECK([ApolloForYouFeedListing(@[], nil)[@"data"][@"after"] isEqual:[NSNull null]], "no after");
 }
 
+static void TestFilteredSubreddits(void) {
+    NSDictionary *(^child)(NSString *, id) = ^NSDictionary *(NSString *name, id subreddit) {
+        NSMutableDictionary *data = [NSMutableDictionary dictionaryWithObject:name forKey:@"name"];
+        if (subreddit) data[@"subreddit"] = subreddit;
+        return @{ @"kind": @"t3", @"data": data };
+    };
+    NSArray *children = @[ child(@"t3_a", @"Gaming"), child(@"t3_b", @"aww"), child(@"t3_c", @"gamingcirclejerk"),
+                           child(@"t3_d", @"gaming"), child(@"t3_e", nil), child(@"t3_f", NSNull.null) ];
+    NSArray *kept = ApolloForYouFeedChildrenExcludingSubreddits(children, [NSSet setWithObject:@"gaming"]);
+    NSArray *names = [kept valueForKeyPath:@"data.name"];
+    NSArray *expected = @[ @"t3_b", @"t3_c", @"t3_e", @"t3_f" ];
+    CHECK([names isEqualToArray:expected], "whole names, any case, order kept: %s", names.description.UTF8String);
+    CHECK([ApolloForYouFeedChildrenExcludingSubreddits(children, nil) isEqualToArray:children], "no filter list");
+    CHECK([ApolloForYouFeedChildrenExcludingSubreddits(children, [NSSet set]) isEqualToArray:children], "empty filter list");
+    NSArray *none = ApolloForYouFeedChildrenExcludingSubreddits(@[ children[0], children[3] ], [NSSet setWithObject:@"gaming"]);
+    CHECK(none.count == 0, "every post filtered");
+}
+
 static void TestTokens(void) {
     NSString *token = ApolloForYouFeedToken(@"ABC-123", 50);
     NSString *session = nil;
@@ -120,6 +138,7 @@ int main(void) {
         TestURL();
         TestHeaders();
         TestChildren();
+    TestFilteredSubreddits();
         TestTokens();
         TestHomePaths();
     }

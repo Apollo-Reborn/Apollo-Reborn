@@ -8,6 +8,27 @@ INPUT_KEYS = ["accent", "background", "card", "raised", "bars", "text", "mutedTe
 MODES = ["light", "dark"]
 HEX_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
 
+# mutedText becomes SecondaryLabel, which is the color Apollo uses for READ post
+# titles (ApolloThemeRuntime.xm, kTextPaletteEntries role 0). If it matches
+# `text`, read and unread titles look the same (#1519). 1.3 is the WCAG
+# contrast ratio between the two below which the dimming is hard to see in a
+# feed. The shipped themes sit at 1.35 or more.
+MIN_READ_TITLE_CONTRAST = 1.3
+
+
+def relative_luminance(hex_value):
+    def channel(c):
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (int(hex_value[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast_ratio(a, b):
+    la, lb = relative_luminance(a), relative_luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
 
 def fail(path, message):
     label = str(path) if path else "catalog"
@@ -58,6 +79,10 @@ def load_theme(path):
             if not isinstance(value, str) or not HEX_RE.match(value):
                 fail(path, f"input.{mode}.{key} must be exactly 6 hex digits")
             mode_obj[key] = value.upper()
+        ratio = contrast_ratio(mode_obj["text"], mode_obj["mutedText"])
+        if ratio < MIN_READ_TITLE_CONTRAST:
+            fail(path, f"input.{mode}.mutedText is too close to text ({ratio:.2f}:1, "
+                       f"needs {MIN_READ_TITLE_CONTRAST}:1); read post titles would not look read")
 
     return {
         "slug": slug,

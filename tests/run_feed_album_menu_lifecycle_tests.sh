@@ -18,11 +18,12 @@ def between(start, end):
 
 context = between('@interface ApolloFeedAlbumMenuContext', 'static char kApolloFeedAlbumMenuContext')
 defer = between('static void ApolloFeedAlbumAfterMenu(', 'static void ApolloFeedAlbumResolve(')
-action = between('static UIAction *ApolloFeedAlbumAction(', 'static UIMenu *ApolloFeedAlbumMenu(')
+action = between('static UIAction *ApolloFeedAlbumAction(', 'static UIAction *ApolloFeedAlbumNativeDownload(')
+download = between('static UIAction *ApolloFeedAlbumNativeDownload(', 'static UIMenu *ApolloFeedAlbumMenu(')
 end_method = between('- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:',
                      '- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willPerformPreviewAction')
 finish = end_method[end_method.index('    dispatch_block_t finish = ^{'):]
-Path(sys.argv[2]).write_text(context + '\n' + defer + '\n' + action +
+Path(sys.argv[2]).write_text(context + '\n' + defer + '\n' + action + '\n' + download +
     '\nstatic void QAEndMenu(ApolloFeedAlbumMenuContext *context, id<UIContextMenuInteractionAnimating> animator) {\n' + finish)
 PY
 

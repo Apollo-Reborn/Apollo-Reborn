@@ -22,14 +22,20 @@ static id ApolloWebJSONParametersForAccountRead(NSString *username, NSString *me
 // The failed-subscription-refresh guard has its own test
 // (tests/run_subscription_refresh_guard_tests.sh); here a page is just delivered.
 @class RDKClient;
+typedef NSInteger ApolloSubscriptionListKind;
+static ApolloSubscriptionListKind ApolloSubscriptionWalkKind(NSString *method, NSString *path) {
+    (void)method; (void)path;
+    return 0;
+}
 static NSString *ApolloSubscriptionWalkUsername(RDKClient *client, NSString *webSessionUsername,
-                                                NSString *method, NSString *path) {
-    (void)client; (void)webSessionUsername; (void)method; (void)path;
+                                                ApolloSubscriptionListKind kind) {
+    (void)client; (void)webSessionUsername; (void)kind;
     return nil;
 }
-static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLResponse *response, NSError *error,
+static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, ApolloSubscriptionListKind kind,
+                                          NSHTTPURLResponse *response, NSError *error,
                                           void (NS_NOESCAPE ^deliver)(void)) {
-    (void)walkUsername; (void)response; (void)error;
+    (void)walkUsername; (void)kind; (void)response; (void)error;
     deliver();
 }
 static id nextObject;

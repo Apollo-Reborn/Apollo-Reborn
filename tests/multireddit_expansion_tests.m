@@ -39,6 +39,11 @@ typedef NSInteger UITableViewRowAnimation;
 @property (nonatomic) NSInteger modelRows;
 @property (nonatomic) NSInteger presentedRows;
 @property (nonatomic) NSInteger pendingDelta;
+// Section 0: never named by a batch, so any drift there fails validation.
+@property (nonatomic) NSInteger modelFeeds;
+@property (nonatomic) NSInteger presentedFeeds;
+@property (nonatomic) UITableViewRowAnimation lastAnimation;
+@property (nonatomic, copy) NSArray<NSIndexPath *> *lastRows;
 @property (nonatomic) NSUInteger batchDepth;
 @property (nonatomic) NSUInteger begins;
 @property (nonatomic) NSUInteger ends;
@@ -60,24 +65,25 @@ typedef NSInteger UITableViewRowAnimation;
 
 @implementation UIViewController
 - (NSInteger)numberOfSectionsInTableView:(__unused UITableView *)tableView {
-    return 1;
+    return 3;
 }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(__unused NSInteger)section {
-    return tableView.modelRows;
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 2 ? tableView.modelRows : section == 0 ? tableView.modelFeeds : 0;
 }
 @end
 
 @implementation UITableView
 // UIKit's cached layout: what it presented at the last reload or batch.
 - (NSInteger)numberOfSections {
-    return 1;
+    return 3;
 }
-- (NSInteger)numberOfRowsInSection:(__unused NSInteger)section {
-    return self.presentedRows;
+- (NSInteger)numberOfRowsInSection:(NSInteger)section {
+    return section == 2 ? self.presentedRows : section == 0 ? self.presentedFeeds : 0;
 }
 - (void)reloadData {
     self.reloads++;
     self.presentedRows = self.modelRows;
+    self.presentedFeeds = self.modelFeeds;
 }
 - (void)beginUpdates {
     self.begins++;
@@ -90,7 +96,7 @@ typedef NSInteger UITableViewRowAnimation;
     }
     self.batchDepth--;
     if (self.batchDepth > 0) return;
-    if (self.presentedRows + self.pendingDelta != self.modelRows) {
+    if (self.presentedRows + self.pendingDelta != self.modelRows || self.presentedFeeds != self.modelFeeds) {
         [NSException raise:NSInternalInconsistencyException
                     format:@"Before %ld + changes %ld != after %ld", self.presentedRows,
                            self.pendingDelta, self.modelRows];
@@ -113,12 +119,16 @@ typedef NSInteger UITableViewRowAnimation;
     self.pendingDelta = 0;
     if (completion) completion(YES);
 }
-- (void)insertRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(__unused UITableViewRowAnimation)animation {
+- (void)insertRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation {
     self.inserts++;
+    self.lastAnimation = animation;
+    self.lastRows = paths;
     self.pendingDelta += (NSInteger)paths.count;
 }
-- (void)deleteRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(__unused UITableViewRowAnimation)animation {
+- (void)deleteRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation {
     self.deletes++;
+    self.lastAnimation = animation;
+    self.lastRows = paths;
     self.pendingDelta -= (NSInteger)paths.count;
 }
 - (void)reloadRowsAtIndexPaths:(__unused NSArray<NSIndexPath *> *)paths withRowAnimation:(__unused UITableViewRowAnimation)animation {
@@ -195,13 +205,17 @@ static void DrainMainQueue(void) {
 
 // Native Apollo's shared name key can expand both parents, while the tapped
 // model provides only its own two child paths to the table animation.
+static const UITableViewRowAnimation kNativeAnimation = 3; // UITableViewRowAnimationTop
 static void NativeToggle(UITableView *table, NSInteger resultingRows,
                          NSUInteger tappedChildren, BOOL expand) {
     [table beginUpdates];
     table.modelRows = resultingRows;
-    if (expand) [table insertRowsAtIndexPaths:ChildPaths(tappedChildren) withRowAnimation:0];
-    else [table deleteRowsAtIndexPaths:ChildPaths(tappedChildren) withRowAnimation:0];
+    if (expand) [table insertRowsAtIndexPaths:ChildPaths(tappedChildren) withRowAnimation:kNativeAnimation];
+    else [table deleteRowsAtIndexPaths:ChildPaths(tappedChildren) withRowAnimation:kNativeAnimation];
     [table endUpdates];
+}
+static void Expand(UITableView *table, dispatch_block_t original) {
+    ApolloPerformMultiredditExpansion(table, 2, original);
 }
 
 int main(void) {
@@ -214,7 +228,7 @@ int main(void) {
 
         UITableView *duplicate = Table(2);
         __block NSUInteger originals = 0;
-        ApolloPerformMultiredditExpansion(duplicate, ^{
+        Expand(duplicate, ^{
             originals++;
             NativeToggle(duplicate, 7, 2, YES);
         });
@@ -223,15 +237,66 @@ int main(void) {
         Check(duplicate.begins == 0 && duplicate.ends == 0 && duplicate.inserts == 0,
               @"no part of the invalid expansion batch reaches UIKit");
         Check(duplicate.dataSource.mapInvalidations == 1, @"final reload invalidates the Following map once");
-        ApolloPerformMultiredditExpansion(duplicate, ^{ NativeToggle(duplicate, 2, 2, NO); });
+        Expand(duplicate, ^{ NativeToggle(duplicate, 2, 2, NO); });
         Check(duplicate.presentedRows == 2 && duplicate.reloads == 2 && duplicate.deletes == 0,
               @"shared-name collapse also reconciles every removed child");
 
         UITableView *ordinary = Table(1);
-        ApolloPerformMultiredditExpansion(ordinary, ^{ NativeToggle(ordinary, 4, 3, YES); });
-        Check(ordinary.presentedRows == 4 && ordinary.reloads == 1, @"ordinary multireddit expansion still works");
-        ApolloPerformMultiredditExpansion(ordinary, ^{ originals++; });
-        Check(originals == 2 && ordinary.reloads == 1, @"a no-op handler is preserved without an unnecessary reload");
+        Expand(ordinary, ^{ NativeToggle(ordinary, 4, 3, YES); });
+        Check(ordinary.presentedRows == 4 && ordinary.reloads == 0 && ordinary.begins == 1 &&
+              ordinary.ends == 1 && ordinary.inserts == 1 && ordinary.deletes == 0,
+              @"ordinary expansion submits Apollo's batch once, without a reload (#1743)");
+        Check(ordinary.lastAnimation == kNativeAnimation && [ordinary.lastRows isEqual:ChildPaths(3)],
+              @"ordinary expansion keeps Apollo's rows and animation");
+        Expand(ordinary, ^{ NativeToggle(ordinary, 1, 3, NO); });
+        Check(ordinary.presentedRows == 1 && ordinary.reloads == 0 && ordinary.begins == 2 &&
+              ordinary.ends == 2 && ordinary.inserts == 1 && ordinary.deletes == 1 &&
+              ordinary.lastAnimation == kNativeAnimation && [ordinary.lastRows isEqual:ChildPaths(3)],
+              @"ordinary collapse submits Apollo's batch once, without a reload");
+        Expand(ordinary, ^{ originals++; });
+        Check(originals == 2 && ordinary.reloads == 0 && ordinary.begins == 2, @"a no-op handler touches nothing");
+
+        UITableView *empty = Table(2);
+        Expand(empty, ^{ NativeToggle(empty, 2, 0, YES); });
+        Check(empty.reloads == 0 && empty.begins == 0 && empty.inserts == 0,
+              @"an empty multireddit has nothing to insert or reload");
+
+        UITableView *sharedEmpty = Table(2);
+        Expand(sharedEmpty, ^{ NativeToggle(sharedEmpty, 4, 0, YES); });
+        Check(sharedEmpty.reloads == 1 && sharedEmpty.begins == 0 && sharedEmpty.presentedRows == 4,
+              @"an empty multireddit sharing a name still shows the other one's children");
+
+        UITableView *drifted = Table(2);
+        drifted.modelFeeds = drifted.presentedFeeds = 4;
+        drifted.modelFeeds = 3;
+        Expand(drifted, ^{ NativeToggle(drifted, 5, 3, YES); });
+        Check(drifted.reloads == 1 && drifted.begins == 0 && drifted.presentedRows == 5 && drifted.presentedFeeds == 3,
+              @"a change in another section reloads instead of failing UIKit's validation (#1335)");
+
+        UITableView *driftedParents = Table(3);
+        driftedParents.modelRows = 2; // a multireddit left since the last reload
+        Expand(driftedParents, ^{ NativeToggle(driftedParents, 4, 2, YES); });
+        Check(driftedParents.reloads == 1 && driftedParents.begins == 0 && driftedParents.presentedRows == 4,
+              @"a stale multireddit count reloads");
+
+        UITableView *elsewhere = Table(2);
+        ApolloPerformMultiredditExpansion(elsewhere, 1, ^{ NativeToggle(elsewhere, 4, 2, YES); });
+        Check(elsewhere.reloads == 1 && elsewhere.begins == 0,
+              @"the same number of rows in a section other than the expected one reloads");
+
+        UITableView *still = Table(1);
+        ApolloPerformMultiredditExpansion(still, NSNotFound, ^{ NativeToggle(still, 4, 3, YES); });
+        Check(still.reloads == 1 && still.begins == 0 && still.presentedRows == 4,
+              @"without a section (Reduce Motion) the list reloads");
+
+        UITableView *twice = Table(1);
+        Expand(twice, ^{ NativeToggle(twice, 3, 2, YES); NativeToggle(twice, 5, 2, YES); });
+        Check(twice.reloads == 1 && twice.begins == 0 && twice.presentedRows == 5,
+              @"more than one row registration reloads");
+
+        UITableView *reloaded = Table(1);
+        Expand(reloaded, ^{ NativeToggle(reloaded, 3, 2, YES); [reloaded reloadData]; });
+        Check(reloaded.reloads == 1 && reloaded.begins == 0, @"a reload inside the handler wins over the batch");
 
         // Cover each shipping hook independently, including a native reload
         // and a row refresh without a begin/end pair.
@@ -244,18 +309,20 @@ int main(void) {
             ^{ [ordinary reloadRowsAtIndexPaths:ChildPaths(1) withRowAnimation:0]; },
             ^{ [ordinary performBatchUpdates:nil completion:nil]; }
         ];
+        NSUInteger begins = ordinary.begins, ends = ordinary.ends, batches = ordinary.batches;
+        NSUInteger inserts = ordinary.inserts, deletes = ordinary.deletes, rowReloads = ordinary.rowReloads;
         for (dispatch_block_t mutation in mutations) {
             NSUInteger beforeReloads = ordinary.reloads;
-            ApolloPerformMultiredditExpansion(ordinary, mutation);
+            Expand(ordinary, mutation);
             Check(ordinary.reloads == beforeReloads + 1, @"every deferred table API triggers one completed reload");
         }
-        Check(ordinary.begins == 0 && ordinary.ends == 0 && ordinary.batches == 0 && ordinary.inserts == 0 &&
-              ordinary.deletes == 0 && ordinary.rowReloads == 0,
+        Check(ordinary.begins == begins && ordinary.ends == ends && ordinary.batches == batches &&
+              ordinary.inserts == inserts && ordinary.deletes == deletes && ordinary.rowReloads == rowReloads,
               @"all seven production hooks defer their scoped native work");
 
         UITableView *other = Table(1);
         NSUInteger beforeReloads = ordinary.reloads;
-        ApolloPerformMultiredditExpansion(ordinary, ^{
+        Expand(ordinary, ^{
             NativeToggle(other, 3, 2, YES);
             [other reloadRowsAtIndexPaths:ChildPaths(1) withRowAnimation:0];
             [ordinary reloadData];
@@ -267,8 +334,8 @@ int main(void) {
         Check(ordinary.reloads == beforeReloads + 1, @"multiple scoped reload requests coalesce");
 
         beforeReloads = ordinary.reloads;
-        ApolloPerformMultiredditExpansion(ordinary, ^{
-            ApolloPerformMultiredditExpansion(ordinary, ^{ [ordinary reloadData]; });
+        Expand(ordinary, ^{
+            Expand(ordinary, ^{ [ordinary reloadData]; });
             Check(ordinary.reloads == beforeReloads, @"nested same-table expansion does not reload early");
             [ordinary reloadData];
         });
@@ -276,11 +343,11 @@ int main(void) {
 
         NSUInteger otherReloads = other.reloads;
         beforeReloads = ordinary.reloads;
-        ApolloPerformMultiredditExpansion(ordinary, ^{
-            ApolloPerformMultiredditExpansion(other, ^{
+        Expand(ordinary, ^{
+            Expand(other, ^{
                 [ordinary reloadData];
                 [other reloadData];
-                ApolloPerformMultiredditExpansion(ordinary, ^{ [ordinary reloadData]; });
+                Expand(ordinary, ^{ [ordinary reloadData]; });
             });
             Check(other.reloads == otherReloads + 1 && ordinary.reloads == beforeReloads,
                   @"nested different tables complete at their own outer boundaries");
@@ -291,7 +358,7 @@ int main(void) {
         beforeReloads = ordinary.reloads;
         caught = NO;
         @try {
-            ApolloPerformMultiredditExpansion(ordinary, ^{
+            Expand(ordinary, ^{
                 [ordinary reloadData];
                 @throw sentinel;
             });
@@ -302,9 +369,9 @@ int main(void) {
         Check(ordinary.reloads == beforeReloads + 1, @"table reloads work normally after exception cleanup");
 
         beforeReloads = ordinary.reloads;
-        ApolloPerformMultiredditExpansion(ordinary, ^{
+        Expand(ordinary, ^{
             @try {
-                ApolloPerformMultiredditExpansion(ordinary, ^{
+                Expand(ordinary, ^{
                     [ordinary reloadData];
                     @throw sentinel;
                 });
@@ -315,17 +382,17 @@ int main(void) {
         Check(ordinary.reloads == beforeReloads + 1, @"successful outer caller reconciles mutations from its caught nested failure");
 
         __block BOOL nilOriginalRan = NO;
-        ApolloPerformMultiredditExpansion(nil, ^{ nilOriginalRan = YES; });
+        Expand(nil, ^{ nilOriginalRan = YES; });
         Check(nilOriginalRan && !ApolloDeferMultiredditTableUpdate(nil), @"missing table still runs original without deferral");
 
         UITableView *background = Table(1);
         dispatch_semaphore_t completed = dispatch_semaphore_create(0);
         __block BOOL backgroundDeferred = YES;
-        ApolloPerformMultiredditExpansion(ordinary, ^{
+        Expand(ordinary, ^{
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
                 @autoreleasepool {
                     backgroundDeferred = ApolloDeferMultiredditTableUpdate(ordinary);
-                    ApolloPerformMultiredditExpansion(background, ^{ [background reloadData]; });
+                    Expand(background, ^{ [background reloadData]; });
                     dispatch_semaphore_signal(completed);
                 }
             });
@@ -380,7 +447,7 @@ int main(void) {
         Check(favoriteCompletions == 1, @"current list: UIKit's completion still runs");
 
         UITableView *scoped = Table(2);
-        ApolloPerformMultiredditExpansion(scoped, ^{
+        Expand(scoped, ^{
             [scoped performBatchUpdates:^{
                 scoped.modelRows += 2;
                 [scoped insertRowsAtIndexPaths:ChildPaths(2) withRowAnimation:0];

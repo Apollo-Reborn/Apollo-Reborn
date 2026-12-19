@@ -3948,9 +3948,17 @@ static void ApolloSubredditIndexRefreshHeadersForController(UIViewController *co
     if (recovery) return recovery;
     __unsafe_unretained UITableView *outerTable = sApolloSubredditCellForRowTable;
     sApolloSubredditCellForRowTable = tableView;
-    UITableViewCell *cell = nil;
+    __block UITableViewCell *cell = nil;
     @try {
-        cell = %orig;
+        // Hide Bars on Scroll lays this table out inside UIKit's bar animation,
+        // and Apollo gives each row a new star with an explicit frame at (0, 0).
+        // Animated, that frame becomes the animation's target. The row's own
+        // (unanimated) layout then puts the star on the right, but UIKit restores
+        // the target once the hide commits, and the star stays on top of the name
+        // (#1897). Build the row unanimated, the way UIKit lays it out.
+        [UIView performWithoutAnimation:^{
+            cell = %orig;
+        }];
     } @finally {
         sApolloSubredditCellForRowTable = outerTable;
     }

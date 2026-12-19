@@ -1,6 +1,6 @@
 // Host-side checks for the All+ r/all merge core (src/ApolloAllPlusMerge.m):
-// Reddit's hot rank, the per-sort merge key, and placement, plus the shared
-// vectors in tests/fixtures/allplus_conformance.json.
+// Reddit's hot rank, the per-sort merge key, placement and the admission
+// floor, plus the shared vectors in tests/fixtures/allplus_conformance.json.
 #import <Foundation/Foundation.h>
 #import <math.h>
 #import "ApolloAllPlusMerge.h"
@@ -82,6 +82,22 @@ static void TestConformancePlacement(NSDictionary *vectors) {
     }
 }
 
+// The per-page admission floor (#1783). A JSON null expected value stands for
+// -Infinity, which JSON can't write.
+static void TestConformanceFloor(NSDictionary *vectors, double tol) {
+    NSArray *floorVectors = vectors[@"floor"];
+    Require([floorVectors isKindOfClass:[NSArray class]] && floorVectors.count > 0, @"conformance file has no floor vectors");
+    for (NSDictionary *v in floorVectors) {
+        double got = ApolloAPAdmissionFloor(v[@"realNativeKeys"]);
+        NSString *msg = [NSString stringWithFormat:@"conformance floor(%@): %f vs %@", v[@"realNativeKeys"], got, v[@"expected"]];
+        if (v[@"expected"] == [NSNull null]) {
+            Require(isinf(got) && got < 0, msg);
+        } else {
+            RequireClose(got, [v[@"expected"] doubleValue], tol, msg);
+        }
+    }
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         TestHotRank();
@@ -93,10 +109,11 @@ int main(int argc, const char *argv[]) {
         TestConformanceNum(vectors, tol);
         TestConformanceHotRank(vectors, tol);
         TestConformancePlacement(vectors);
+        TestConformanceFloor(vectors, tol);
 
-        printf("OK: allplus merge tests passed (%lu num, %lu hotRank, %lu placement vectors)\n",
+        printf("OK: allplus merge tests passed (%lu num, %lu hotRank, %lu placement, %lu floor vectors)\n",
                (unsigned long)[vectors[@"num"] count], (unsigned long)[vectors[@"hotRank"] count],
-               (unsigned long)[vectors[@"placement"] count]);
+               (unsigned long)[vectors[@"placement"] count], (unsigned long)[vectors[@"floor"] count]);
     }
     return 0;
 }

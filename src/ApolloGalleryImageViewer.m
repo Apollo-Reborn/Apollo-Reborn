@@ -2194,6 +2194,41 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     if (self.embeddedMuteChanged) self.embeddedMuteChanged(muted);
 }
 
+#pragma mark Volume buttons
+
+// ApolloVideoUnmute.xm listens for volume presses app-wide; Apollo's own
+// viewer is the only other listener, and it never sees this one. These two
+// are what it asks of a viewer on screen.
+- (AVPlayerLayer *)volumeButtonPlayerLayer {
+    if (self.isDismissing || self.isBeingDismissed) return nil;
+    // Pages with a mute button only (apollo_updateMuteButton): a GIF plays
+    // Reddit's silent rendition.
+    ApolloGalleryItem *item = [self apollo_currentItem];
+    if (!item.playsAsVideo || item.kind != ApolloGalleryMediaKindVideo) return nil;
+    ApolloGalleryViewerCell *cell = [self apollo_currentCell];
+    return cell.player ? cell.playerLayer : nil;
+}
+
+- (void)unmuteForVolumeButton {
+    // The same choice the mute button records: Gallery View's saved one, or
+    // an embedded viewer's own (handed back to the Duo's post column).
+    if (self.embeddedVideosMuted) {
+        [self apollo_setVideosMutedOverride:NO];
+    } else {
+        ApolloGalleryViewerSetVideosMuted(NO);
+    }
+    // The button's tap goes on to apollo_syncPlayback, which also plays the
+    // page. Apollo's viewer leaves a paused video paused on a volume press,
+    // and so does this: sound on, playback as it was.
+    AVPlayer *player = [self apollo_currentCell].player;
+    ApolloGalleryViewerActivateAudioSession(NO);
+    player.muted = NO;
+    [self apollo_updateMuteButton];
+    ApolloLog(@"[Gallery] volume button unmuted page %ld (%@, %@)", (long)self.currentIndex,
+              self.embedded ? @"embedded" : (self.showsOnePost ? @"full screen from embedded" : @"Gallery View"),
+              player.rate > 0.0f ? @"playing" : @"paused");
+}
+
 - (void)apollo_infoPanelTapped {
     [self apollo_openCurrentPost];
 }

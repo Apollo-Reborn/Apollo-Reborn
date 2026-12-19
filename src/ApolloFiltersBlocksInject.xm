@@ -121,9 +121,12 @@ static NSString *ApolloFBListTitle(NSInteger section) {
     }
 }
 
-// Footers of our own sections (the native three keep Apollo's).
+// Footers of our own sections, and of Filtered Subreddits: Apollo's names only
+// All Posts and Popular, and For You follows that list too (ApolloForYouFeed.xm).
 static NSString *ApolloFBOwnFooterText(NSInteger section) {
     switch (section) {
+        case ApolloFBSectionSubreddits:
+            return @"Exclude these subreddits from “All Posts”, “Popular”, and “For You”.";
         case ApolloFBSectionSubredditFilters:
             return @"Exclude posts in one subreddit by keyword or post flair. Saved on this device.";
         case ApolloFBSectionNameFilters:
@@ -1095,7 +1098,7 @@ static UIView *ApolloFBOwnFooter(UIView *nativeFooter, NSString *text) {
     static BOOL logged;
     if (!logged) {
         logged = YES;
-        ApolloLog(@"[FiltersBlocks] native footer %@ has no label; our sections go without footer text", NSStringFromClass(nativeFooter.class));
+        ApolloLog(@"[FiltersBlocks] native footer %@ has no label; our footer text is left out", NSStringFromClass(nativeFooter.class));
     }
     return nil;
 }
@@ -1232,8 +1235,12 @@ static CGFloat ApolloFBFooterHeight(UITableView *tableView, UIView *footer) {
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    // Apollo builds a fresh footer view on every call, so these are ours to relabel.
+    if (ApolloFBScreenFor(self) && section == ApolloFBSectionSubreddits) {
+        UIView *footer = %orig;
+        return ApolloFBOwnFooter(footer, ApolloFBOwnFooterText(section)) ?: footer;
+    }
     if (!ApolloFBScreenFor(self) || ApolloFBIsNativeSection(section)) return %orig;
-    // Apollo builds a fresh footer view on every call, so this one is ours to relabel.
     return ApolloFBOwnFooter(%orig(tableView, ApolloFBSectionKeywords), ApolloFBOwnFooterText(section));
 }
 

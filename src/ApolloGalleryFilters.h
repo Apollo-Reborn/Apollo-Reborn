@@ -37,6 +37,19 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The subreddits on an account's filter list (Filters & Blocks > Subreddits),
+// lowercased: the RDKUser's filteredSubreddits and locallyFilteredSubreddits,
+// the two lists Apollo joins in 0x10059bd14.
+NSSet<NSString *> *ApolloFilteredSubredditNames(id _Nullable user);
+
+#ifdef __cplusplus
+}
+#endif
+
 @interface ApolloGalleryFilters : NSObject
 
 + (instancetype)filtersForSourceViewController:(nullable UIViewController *)sourceViewController;

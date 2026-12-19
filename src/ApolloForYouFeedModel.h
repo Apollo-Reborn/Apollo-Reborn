@@ -64,6 +64,11 @@ double ApolloForYouFeedRateLimitReset(NSDictionary *_Nullable headers);
 NSArray<NSDictionary *> *ApolloForYouFeedOrderedChildren(id _Nullable infoResponse,
                                                          NSArray<NSString *> *orderedIDs);
 
+// The children whose subreddit is not in `filteredSubreddits` (lowercased
+// names), in order.
+NSArray<NSDictionary *> *ApolloForYouFeedChildrenExcludingSubreddits(NSArray<NSDictionary *> *children,
+                                                                     NSSet<NSString *> *_Nullable filteredSubreddits);
+
 // A listing response RDKClient parses like any other: {kind: Listing, data:
 // {children, after, before: null, dist}}. `after` nil = no next page.
 NSDictionary *ApolloForYouFeedListing(NSArray<NSDictionary *> *children, NSString *_Nullable after);

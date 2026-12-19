@@ -52,9 +52,10 @@
 //    unfavorite delete we recompute the favorites row from the tapped name the
 //    same way ApolloSubredditIndexPolish's off-by-one correction does, so the
 //    two modules converge on the same answer regardless of hook order.
-//    Multireddit expansion instead defers its row batch and rebuilds the list
-//    once the handler closes its point window. Apollo's name-based expansion
-//    state can affect more models than that batch accounts for; see
+//    Multireddit expansion instead holds its row batch until the handler
+//    closes its point window, then submits it only if it accounts for the whole
+//    model change, else rebuilds the list. Apollo's name-based expansion state
+//    can affect more models than that batch accounts for; see
 //    ApolloMultiredditExpansion.h for the reproduced invalid-row-count case.
 //    The favorite star's batch takes the same route when the table's cached
 //    counts are already stale before it starts (#1335).
@@ -1407,7 +1408,10 @@ NSInteger ApolloFollowingVisibleSectionForCallout(UITableView *tableView, NSInte
     ApolloFollowingMap *map = tableView ? ApolloFollowingActiveMapForTable(tableView) : nil;
     // Native expansion can change more rows than its animation describes.
     // This also applies to the normal layout, where no Following map exists.
-    ApolloPerformMultiredditExpansion(tableView, ^{
+    NSInteger section = map ? ApolloFollowingVisibleSectionForNative(map, kApolloNativeSectionMultireddit)
+                            : kApolloNativeSectionMultireddit;
+    if (UIAccessibilityIsReduceMotionEnabled()) section = NSNotFound;
+    ApolloPerformMultiredditExpansion(tableView, section, ^{
         if (!map) {
             %orig;
             return;
@@ -1464,12 +1468,12 @@ NSInteger ApolloFollowingVisibleSectionForCallout(UITableView *tableView, NSInte
 }
 
 - (void)beginUpdates {
-    if (ApolloDeferMultiredditTableUpdate((UITableView *)self)) return;
+    if (ApolloDeferMultiredditBatchBoundary((UITableView *)self)) return;
     %orig;
 }
 
 - (void)endUpdates {
-    if (ApolloDeferMultiredditTableUpdate((UITableView *)self)) return;
+    if (ApolloDeferMultiredditBatchBoundary((UITableView *)self)) return;
     %orig;
 }
 
@@ -1571,7 +1575,7 @@ NSInteger ApolloFollowingVisibleSectionForCallout(UITableView *tableView, NSInte
         %orig;
         return;
     }
-    if (ApolloDeferMultiredditTableUpdate((UITableView *)self)) return;
+    if (ApolloDeferMultiredditRowChange((UITableView *)self, indexPaths, NO, animation)) return;
     // No caller gate here (unlike the lookup hooks above): row mutations on
     // this table only ever ORIGINATE in Apollo's model-space code — UIKit
     // never self-registers them and the tweak's other modules only rewrite
@@ -1621,7 +1625,7 @@ NSInteger ApolloFollowingVisibleSectionForCallout(UITableView *tableView, NSInte
 }
 
 - (void)insertRowsAtIndexPaths:(NSArray<NSIndexPath *> *)indexPaths withRowAnimation:(UITableViewRowAnimation)animation {
-    if (ApolloDeferMultiredditTableUpdate((UITableView *)self)) return;
+    if (ApolloDeferMultiredditRowChange((UITableView *)self, indexPaths, YES, animation)) return;
     if (!ApolloFollowingTableIsList((UITableView *)self)) {
         %orig;
         return;

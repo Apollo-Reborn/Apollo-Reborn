@@ -193,6 +193,31 @@ int main(void) {
         table.rowHeights = Rows(60);
         ApolloDuoRestoreFoldAnchor(table, YES);
         Check(fabs(table.contentOffset.y) < 0.01, @"a table at its top stays at its top");
+
+        // A thread at its top beside the Post & Comments column: the media row
+        // above its title has no height there, and gets it back on the cover.
+        NSMutableArray<NSNumber *> *thread = [Rows(60) mutableCopy];
+        thread[0] = @0;
+        table = [UITableView new];
+        table.window = NSNull.null;
+        table.rowHeights = thread;
+        table.adjustedContentInset = (UIEdgeInsets){100, 0, 0, 0};
+        table.contentOffset = CGPointMake(0, -100);
+        ApolloDuoCaptureFoldAnchor(table);
+        thread[0] = @300;
+        table.rowHeights = thread;
+        ApolloDuoRestoreFoldAnchor(table, YES);
+        Check(fabs(table.contentOffset.y + 100) < 0.01, @"a thread at its top shows the post again, not the row below it");
+
+        // Scrolled into the comments, the same thread keeps its comment.
+        thread[0] = @0;
+        table.rowHeights = thread;
+        table.contentOffset = CGPointMake(0, 530);
+        ApolloDuoCaptureFoldAnchor(table);
+        thread[0] = @300;
+        table.rowHeights = thread;
+        ApolloDuoRestoreFoldAnchor(table, YES);
+        Check(fabs(table.contentOffset.y - 830) < 0.01, @"a thread read past its post keeps its comment");
     }
     printf("duo fold anchor tests: %u checks passed\n", checks);
     return 0;
