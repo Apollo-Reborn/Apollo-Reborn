@@ -41,6 +41,7 @@
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloWhatsNewChristmas.h"
 #import "ApolloWhatsNewHalloween.h"
+#import "ApolloWhatsNewNewYear.h"
 #import "ApolloWhatsNewSnow.h"
 #import "ApolloWhatsNewCatalog.gen.h"
 #import "UIWindow+Apollo.h"
@@ -51,6 +52,18 @@
 // view controller's viewDidLoad (above that in this file) needs it for the
 // header's "Version X.Y.Z" caption.
 static NSString *ApolloWhatsNewCurrentVersion(void);
+
+// The version whose seasonal look the sheet wears: the installed one. Sim
+// builds can pose as another release (SIMCTL_CHILD_APOLLO_WHATS_NEW_LOOK=4.3.1)
+// to try a look whose release isn't prepared yet; the highlights stay the
+// installed version's.
+static NSString *ApolloWhatsNewLookVersion(void) {
+#if APOLLO_SIM_BUILD
+    const char *override = getenv("APOLLO_WHATS_NEW_LOOK");
+    if (override && *override) return @(override);
+#endif
+    return ApolloWhatsNewCurrentVersion();
+}
 
 // MARK: - View Controller
 //
@@ -100,6 +113,9 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     BOOL _notesLoading;
     BOOL _showingNotes;
     UIView *_snowfallView;
+    // The New Year's fireworks. Weak: the view removes itself when the show
+    // ends, and UIKit can keep a dismissed sheet around for a while.
+    __weak UIView *_fireworksView;
     UIView *_lightsView;
     // Santa's sleigh, while it's flying. It sits on top of everything, Release
     // Notes included, so it fades with the rows when the notes open. Weak:
@@ -110,6 +126,7 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     BOOL _halloween;
     BOOL _snowy;
     BOOL _christmas;
+    BOOL _newYear;
 }
 
 - (instancetype)initWithHeadline:(NSString *)headline items:(NSArray<NSDictionary *> *)items {
@@ -127,15 +144,20 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
 
     // 3.9.0 and 4.0.1 only: a Halloween look (ApolloWhatsNewHalloween.m) with a
     // pumpkin-orange accent, Count Helios in the header and a flock of bats.
-    _halloween = ApolloWhatsNewHalloweenWantedForVersion(ApolloWhatsNewCurrentVersion());
+    _halloween = ApolloWhatsNewHalloweenWantedForVersion(ApolloWhatsNewLookVersion());
     // 4.2.0 only: a snowy look (ApolloWhatsNewSnow.m) with Ye Snow Guardian in
     // the header, snow falling behind the text and snow on the icon and button.
     // 4.2.1 and 4.3.0: a Christmas look (ApolloWhatsNewChristmas.m) on top of the
     // same snow, with North Pole in the header, a Christmas-red accent, red
     // and green row icons, a string of lights across the top and Santa's
     // sleigh flying through.
-    _christmas = ApolloWhatsNewChristmasWantedForVersion(ApolloWhatsNewCurrentVersion());
-    _snowy = ApolloWhatsNewSnowWantedForVersion(ApolloWhatsNewCurrentVersion()) || _christmas;
+    _christmas = ApolloWhatsNewChristmasWantedForVersion(ApolloWhatsNewLookVersion());
+    _snowy = ApolloWhatsNewSnowWantedForVersion(ApolloWhatsNewLookVersion()) || _christmas;
+    // 4.3.1 only: a New Year's look (ApolloWhatsNewNewYear.m), the fireworks
+    // from Messages behind the text, with their sound and haptics. Their sparks only
+    // show against a dark sky, so the sheet is dark for anyone who gets them.
+    _newYear = ApolloWhatsNewNewYearWantedForVersion(ApolloWhatsNewLookVersion()) && ApolloWhatsNewFireworksAvailable();
+    if (_newYear) self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
     UIColor *accent = (_halloween ? ApolloWhatsNewHalloweenAccent() : nil)
         ?: (_christmas ? ApolloWhatsNewChristmasAccent() : nil)
@@ -306,6 +328,15 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
         [self.view bringSubviewToFront:_continueButton];
     }
 
+    if (_newYear) {
+        // Behind everything, like the snow; the show starts in viewDidAppear:.
+        UIView *fireworksView = ApolloWhatsNewMakeFireworksView();
+        fireworksView.frame = self.view.bounds;
+        fireworksView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view insertSubview:fireworksView atIndex:0];
+        _fireworksView = fireworksView;
+    }
+
     if (_christmas) {
         // A string of lights across the top, over the scrolling text but under
         // the release notes, which have their own header up there.
@@ -340,6 +371,8 @@ static NSString *ApolloWhatsNewCurrentVersion(void);
     if (_snowfallView) ApolloWhatsNewStartSnowfall(_snowfallView);
     // Santa's sleigh sets off once the rows have landed.
     if (_christmas) _sleighView = ApolloWhatsNewPlaySleigh(self.view, 1.1);
+    // The first rocket goes up as the header settles.
+    if (_fireworksView) ApolloWhatsNewStartFireworks(_fireworksView, 0.6);
 }
 
 // 3.9.0 and 4.0.1 only (ApolloWhatsNewHalloween.m): a small flock of bats bursts
