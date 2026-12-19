@@ -18,8 +18,15 @@ void ApolloSettingsSearchAttach(UIViewController *settingsVC);
 // Hand the attached search bar over to the system's scroll-away behavior. The
 // bar is attached pinned so it's visible the moment Settings opens; this is
 // called from the first -viewDidAppear: (once per VC) so it then collapses and
-// reveals with the list the way a stock iOS search bar does.
+// reveals with the list the way a stock iOS search bar does. With Search Bars
+// Hidden it also tucks an open field away, as Finish does after a tab re-tap.
 void ApolloSettingsSearchEnableScrollAway(UIViewController *settingsVC);
+
+// Search Bars (Liquid Glass): Hidden keeps the field out of sight until a pull,
+// and Off does the same here. Sync is called from -viewWillAppear:; DidChange
+// from the Search Bars row, for a Settings root that stays on screen (iPad).
+void ApolloSettingsSearchSyncSearchBarMode(UIViewController *settingsVC);
+void ApolloSettingsSearchSearchBarModeDidChange(void);
 
 // Tapping the already-selected Settings tab makes Apollo scroll its table to
 // -safeAreaInsets.top, which with a scrolled-away search bar stops short of the

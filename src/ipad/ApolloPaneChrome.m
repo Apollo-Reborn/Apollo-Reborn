@@ -9,6 +9,7 @@
 #import "../ApolloNativeActionMenus.h"
 #import "../ApolloCommon.h"
 #import "../ApolloImmersiveHeaderBackground.h"
+#import "../ApolloSearchNativeBar.h"
 
 CGRect ApolloPaneHeaderContentRect(UITableView *table, UIViewController *controller, CGFloat width) {
     CGRect content = CGRectMake(0, 0, width, 0);
@@ -223,6 +224,9 @@ static __weak UIViewController *sPaneMenuOwner;
 
 void ApolloPaneApplySearchPlacement(UIViewController *controller) {
     if (!controller.navigationItem.searchController) return;
+    // A Find search (Search Bars Off) owns its placement: it stays in the
+    // navigation bar even in a collapsed pane.
+    if (ApolloNativeFeedSearchIsFindSearch(controller)) return;
     UISplitViewController *pane = ApolloPaneSplitControllerFor(controller);
     if (!pane) return;
     if (@available(iOS 26.0, *)) {
