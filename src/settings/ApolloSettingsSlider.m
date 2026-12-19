@@ -81,7 +81,7 @@ static NSHashTable<UIGestureRecognizer *> *ApolloSettingsSliderWiredPans(void) {
 @implementation ApolloSettingsSlider {
     BOOL _apolloTracking;     // our own tracking flag, see -isTracking
     CGFloat _grabOffset;      // finger x minus thumb center x when the thumb was grabbed
-    NSNumber *_heldMagnet;    // the magnet the thumb sits on, so its tick plays once
+    NSNumber *_heldStop;      // the magnet or end the thumb sits on, so its tick plays once
     UISelectionFeedbackGenerator *_feedback;
 }
 
@@ -201,17 +201,31 @@ static NSHashTable<UIGestureRecognizer *> *ApolloSettingsSliderWiredPans(void) {
     return self.minimumValue + (float)fraction * (self.maximumValue - self.minimumValue);
 }
 
+// The stop the thumb is on at this value, nil between stops: either end of the
+// track, or a magnet. The ends don't pull (0 turns the setting off on the page
+// that uses this, so it has to be reached on purpose); they only tick.
+- (NSNumber *)apollo_stopAtValue:(float)value {
+    if (value <= self.minimumValue) return @(self.minimumValue);
+    if (value >= self.maximumValue) return @(self.maximumValue);
+    for (NSNumber *candidate in self.magnetValues) {
+        if (candidate.floatValue == value) return candidate;
+    }
+    return nil;
+}
+
 - (void)apollo_moveToTouch:(UITouch *)touch {
     float value = [self apollo_valueForThumbCenterX:[touch locationInView:self].x - _grabOffset];
-    NSNumber *magnet = nil;
     for (NSNumber *candidate in self.magnetValues) {
-        if (fabsf(value - candidate.floatValue) <= self.magnetRange) { magnet = candidate; break; }
+        if (fabsf(value - candidate.floatValue) <= self.magnetRange) { value = candidate.floatValue; break; }
     }
-    if (magnet) {
-        value = magnet.floatValue;
-        if (![_heldMagnet isEqualToNumber:magnet]) [_feedback selectionChanged];
+    // One tick on arriving at a stop, none while the thumb stays on it.
+    NSNumber *stop = [self apollo_stopAtValue:value];
+    if (stop && ![_heldStop isEqualToNumber:stop]) {
+        [_feedback selectionChanged];
+        [_feedback prepare];
+        ApolloLog(@"[SettingsSlider] tick at %.2f", stop.floatValue);
     }
-    _heldMagnet = magnet;
+    _heldStop = stop;
     if (value == self.value) return;
     [self setValue:value animated:NO];
     [self sendActionsForControlEvents:UIControlEventValueChanged];
@@ -226,10 +240,8 @@ static NSHashTable<UIGestureRecognizer *> *ApolloSettingsSliderWiredPans(void) {
     CGFloat x = [touch locationInView:self].x;
     CGFloat thumbX = [self apollo_thumbCenterX];
     _grabOffset = fabs(x - thumbX) <= 22.0 ? x - thumbX : 0.0;
-    _heldMagnet = nil;
-    for (NSNumber *candidate in self.magnetValues) {
-        if (candidate.floatValue == self.value) { _heldMagnet = candidate; break; }
-    }
+    // A thumb already resting on a stop doesn't tick again for being touched.
+    _heldStop = [self apollo_stopAtValue:self.value];
     [_feedback prepare];
     [self apollo_moveToTouch:touch];
     return YES;

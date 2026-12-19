@@ -10,6 +10,7 @@
 //     on the bare track, and stays under the finger when grabbed off-center;
 //   - `magnetValues` pull the thumb onto them when it comes close, with a tick,
 //     so a default can be found again by feel;
+//   - the thumb ticks the same way when it reaches either end of the track;
 //   - `onChange` reports each move, and once more with `settled` YES when the
 //     finger lifts (or the touch is cancelled).
 //
