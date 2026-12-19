@@ -4,6 +4,7 @@
 
 #import <SafariServices/SafariServices.h>
 
+#import "ApolloAnimeTrackerMenu.h"
 #import "ApolloCommon.h"
 #import "ApolloNitterInstances.h"
 #import "Tweak.h"
@@ -555,6 +556,9 @@ static BOOL ApolloTryOpenLinkPostThumbnailViaNitter(RDKLink *link) {
 static BOOL ApolloTryOpenInDedicatedApp(NSURL *url, void (^fallbackHandler)(void)) {
     if (![url isKindOfClass:[NSURL class]]) return NO;
     if (ApolloTryOpenInSteamApp(url, fallbackHandler)) return YES;
+    // A series page on an anime tracker: shown on the user's own tracker when
+    // Anime Lookup's Tracker Links is on (ApolloAnimeTrackerMenu.xm).
+    if (ApolloAnimeTrackerHandleTappedURL(url)) return YES;
     NSString *host = url.host;
     if (ApolloIsGitHubHost(host) &&
         ApolloTryOpenViaUniversalLink(url, @"GitHub", @"OpenLinksInGitHubApp", fallbackHandler)) return YES;

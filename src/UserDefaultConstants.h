@@ -1012,3 +1012,36 @@ static NSString *const UDKeyAllPlusNSFWBoost = @"AllPlusNSFWBoost";
 // audience for the release this ships in. See the gating doc in
 // ApolloWhatsNew.xm.
 static NSString *const UDKeyLastSeenWhatsNewVersion = @"LastSeenWhatsNewVersion";
+
+// Anime Lookup (Apollo Reborn → Anime Lookup; ApolloAnimeTrackerMenu.xm and
+// ApolloAnimeTracker.m). Opt-in, default OFF: adds "Look Up Anime" to a post's
+// ••• menu, which finds the series the post is about on the user's tracker.
+static NSString *const UDKeyAnimeLookupEnabled = @"AnimeLookupEnabled";
+// Sub-toggle, default ON, only consulted while the master is on: a tapped
+// AniList / MyAnimeList / Kitsu / AniDB link shows that series on the user's
+// own tracker instead of loading the page.
+static NSString *const UDKeyAnimeTrackerLinks = @"AnimeTrackerLinks";
+// ApolloAnimeTrackerService raw value: 0 = AniList (default), 1 = MyAnimeList,
+// 2 = Kitsu.
+static NSString *const UDKeyAnimeTrackerService = @"AnimeTrackerService";
+// ApolloAnimeTitleLanguage raw value: 0 = English (default), 1 = Romaji, 2 = Native.
+static NSString *const UDKeyAnimeTrackerTitleLanguage = @"AnimeTrackerTitleLanguage";
+// The user's own API client ids and what signing in with them returned
+// (ApolloAnimeTrackerAuth.m). None has a registered default: absent = not set.
+// The expiry keys hold seconds since 1970 as a double.
+static NSString *const UDKeyAniListClientID = @"AniListClientID";
+static NSString *const UDKeyAniListAccessToken = @"AniListAccessToken";
+static NSString *const UDKeyAniListTokenExpiry = @"AniListTokenExpiry";
+static NSString *const UDKeyAniListUserName = @"AniListUserName";
+static NSString *const UDKeyMyAnimeListClientID = @"MyAnimeListClientID";
+static NSString *const UDKeyMyAnimeListAccessToken = @"MyAnimeListAccessToken";
+static NSString *const UDKeyMyAnimeListRefreshToken = @"MyAnimeListRefreshToken";
+static NSString *const UDKeyMyAnimeListTokenExpiry = @"MyAnimeListTokenExpiry";
+static NSString *const UDKeyMyAnimeListUserName = @"MyAnimeListUserName";
+// Kitsu has no API clients to register: only the sign-in it returned, and the
+// account's id (its library calls are addressed by user id).
+static NSString *const UDKeyKitsuAccessToken = @"KitsuAccessToken";
+static NSString *const UDKeyKitsuRefreshToken = @"KitsuRefreshToken";
+static NSString *const UDKeyKitsuTokenExpiry = @"KitsuTokenExpiry";
+static NSString *const UDKeyKitsuUserName = @"KitsuUserName";
+static NSString *const UDKeyKitsuUserID = @"KitsuUserID";

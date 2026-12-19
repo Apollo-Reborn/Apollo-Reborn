@@ -365,6 +365,11 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloScrollToTop.xm \
     $(SRC_DIR)/ApolloInboxCommentScroll.xm \
     $(SRC_DIR)/ApolloFloatingTabs.xm \
+    $(SRC_DIR)/ApolloAnimeDetection.m \
+    $(SRC_DIR)/ApolloAnimeTracker.m \
+    $(SRC_DIR)/ApolloAnimeTrackerAuth.m \
+    $(SRC_DIR)/ApolloAnimeLookupViewController.m \
+    $(SRC_DIR)/ApolloAnimeTrackerMenu.xm \
     $(SRC_DIR)/ApolloFloatingTabsCrests.m \
     $(SRC_DIR)/ApolloMediaPreviewErrorFix.xm \
     $(SRC_DIR)/ApolloRedgifsMissingDuration.m \
@@ -485,6 +490,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/InlineMediaSettingsViewController.m \
     $(SRC_DIR)/settings/InfoRowSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloOpenInAppViewController.m \
+    $(SRC_DIR)/settings/ApolloAnimeLookupSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionIconData.m \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
