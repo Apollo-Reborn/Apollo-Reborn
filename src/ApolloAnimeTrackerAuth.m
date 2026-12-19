@@ -22,11 +22,17 @@ static NSString *const kKitsuTokenURL = @"https://kitsu.io/api/oauth/token";
 // filter[self]=true: the account the token belongs to.
 static NSString *const kKitsuProfileURL = @"https://kitsu.io/api/edge/users?filter%5Bself%5D=true&fields%5Busers%5D=name,slug";
 
-// A build can carry the project's own API clients here so nobody has to make
-// one. Empty: the user pastes theirs in Settings.
+// The project's own API clients, so signing in is one tap on Sign In. A client
+// id is public by design (it rides in every sign-in URL) and neither flow uses
+// a secret. A tracker with no id here falls back to one the user pastes in
+// Settings; MyAnimeList has none yet.
 static NSString *ApolloAnimeTrackerBuiltInClientID(ApolloAnimeTrackerService service) {
-    (void)service;
-    return @"";
+    switch (service) {
+        case ApolloAnimeTrackerServiceAniList:     return @"60668";   // "Apollo Reborn" on anilist.co
+        case ApolloAnimeTrackerServiceMyAnimeList:
+        case ApolloAnimeTrackerServiceKitsu:       break;
+    }
+    return nil;
 }
 
 BOOL ApolloAnimeTrackerOwnsAuthURL(NSURL *url) {
@@ -161,11 +167,13 @@ static id sAnimeAuthTicket;
 }
 
 + (BOOL)needsClientIDForService:(ApolloAnimeTrackerService)service {
-    return service != ApolloAnimeTrackerServiceKitsu;
+    // Kitsu has no API clients, and a tracker the build carries a client for
+    // asks the user for nothing.
+    return service != ApolloAnimeTrackerServiceKitsu && ApolloAnimeTrackerBuiltInClientID(service) == nil;
 }
 
 + (BOOL)canStartSignInForService:(ApolloAnimeTrackerService)service {
-    return ![self needsClientIDForService:service] || [self clientIDForService:service] != nil;
+    return service == ApolloAnimeTrackerServiceKitsu || [self clientIDForService:service] != nil;
 }
 
 + (NSString *)savedClientIDForService:(ApolloAnimeTrackerService)service {
@@ -174,8 +182,9 @@ static id sAnimeAuthTicket;
 }
 
 + (NSString *)clientIDForService:(ApolloAnimeTrackerService)service {
-    if (![self needsClientIDForService:service]) return nil;
-    return [self savedClientIDForService:service] ?: ApolloAnimeAuthTrimmed(ApolloAnimeTrackerBuiltInClientID(service));
+    if (service == ApolloAnimeTrackerServiceKitsu) return nil;
+    // The build's own client wins: with one, Settings has no row to change a pasted id.
+    return ApolloAnimeTrackerBuiltInClientID(service) ?: [self savedClientIDForService:service];
 }
 
 + (void)saveClientID:(NSString *)clientID forService:(ApolloAnimeTrackerService)service {
@@ -435,7 +444,10 @@ static NSMutableDictionary<NSNumber *, NSMutableArray *> *sRenewalWaiters;
             completion(signedIn, message);
         });
     };
-    NSString *refused = [NSString stringWithFormat:@"%@ didn’t sign you in. Check the Client ID and its redirect URL.", serviceName];
+    // With the build's own client there is no id of the user's to check.
+    NSString *refused = [self needsClientIDForService:service]
+        ? [NSString stringWithFormat:@"%@ didn’t sign you in. Check the Client ID and its redirect URL.", serviceName]
+        : [NSString stringWithFormat:@"%@ didn’t sign you in. Try again.", serviceName];
 
     ASWebAuthenticationSession *session =
         [[ASWebAuthenticationSession alloc] initWithURL:authorizeURL

@@ -74,12 +74,11 @@
         [ApolloSettingsRow valueRowWithID:@"client-id"
                                     title:@"Client ID"
                                    detail:^NSString * {
-            ApolloAnimeTrackerService service = [weakSelf service];
-            if ([ApolloAnimeTrackerAuth savedClientIDForService:service]) return @"Set";
-            return [ApolloAnimeTrackerAuth clientIDForService:service] ? @"Built In" : @"Not Set";
+            return [ApolloAnimeTrackerAuth savedClientIDForService:[weakSelf service]] ? @"Set" : @"Not Set";
         }
                                  onSelect:^{ [weakSelf presentClientIDEditor]; }];
-    // Kitsu has no API clients: its three setup rows go.
+    // The three setup rows are only for a tracker the user must bring a client
+    // to: not Kitsu (it has none) and not one the build carries a client for.
     BOOL (^needsClient)(void) = ^BOOL { return [ApolloAnimeTrackerAuth needsClientIDForService:[weakSelf service]]; };
     clientID.visible = needsClient;
     ApolloSettingsRow *redirect =
@@ -146,10 +145,14 @@
 
 // The setup the tracker asks for, in one place. Rebuilt when the tracker changes.
 - (NSString *)accountFooter {
-    if ([self service] == ApolloAnimeTrackerServiceKitsu) {
+    ApolloAnimeTrackerService service = [self service];
+    if (service == ApolloAnimeTrackerServiceKitsu) {
         return @"Signing in lets you add a series to your list from Apollo. Your email and password go straight to Kitsu and aren’t saved.";
     }
-    if ([self service] == ApolloAnimeTrackerServiceMyAnimeList) {
+    if (![ApolloAnimeTrackerAuth needsClientIDForService:service]) {
+        return @"Signing in lets you add a series to your list from Apollo.";
+    }
+    if (service == ApolloAnimeTrackerServiceMyAnimeList) {
         return @"Signing in lets you add a series to your list from Apollo. Make an API client on MyAnimeList (App Type: other) with the redirect URL above, then paste its Client ID here.";
     }
     return @"Signing in lets you add a series to your list from Apollo. Make an API client on AniList with the redirect URL above, then paste its Client ID here.";

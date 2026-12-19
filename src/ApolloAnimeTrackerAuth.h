@@ -1,10 +1,10 @@
 // ApolloAnimeTrackerAuth — the user's sign-in to their anime tracker, which is
 // what "add to my list" needs (looking a series up needs none).
 //
-// AniList and MyAnimeList sign in with OAuth through an API client the user
-// registers on the tracker's site and whose id they paste into Settings (a
-// build can also carry one: ApolloAnimeTrackerBuiltInClientID). Neither flow
-// uses a secret:
+// AniList and MyAnimeList sign in with OAuth through an API client. The build
+// carries the project's own (ApolloAnimeTrackerBuiltInClientID), so signing in
+// is one tap; a tracker with none there takes an id the user registers on the
+// tracker's site and pastes into Settings. Neither flow uses a secret:
 //   - AniList: the implicit grant. The year-long token comes back in the
 //     redirect's fragment; there is nothing to refresh.
 //   - MyAnimeList: the authorization-code grant with PKCE ("plain", the only
@@ -38,13 +38,14 @@ BOOL ApolloAnimeTrackerOwnsAuthURL(NSURL *_Nullable url);
 // Where on the tracker's site an API client is made.
 + (NSURL *)developerPageURLForService:(ApolloAnimeTrackerService)service;
 
-// The id the user pasted, else the build's own; nil when there is neither.
+// The build's own id, else the one the user pasted; nil when there is neither.
 + (nullable NSString *)clientIDForService:(ApolloAnimeTrackerService)service;
 + (nullable NSString *)savedClientIDForService:(ApolloAnimeTrackerService)service;
 // Saving a different id signs the old sign-in out (its tokens belong to the old client).
 + (void)saveClientID:(nullable NSString *)clientID forService:(ApolloAnimeTrackerService)service;
 
-// NO for Kitsu, which has no API clients.
+// Whether the user has to paste an id of their own: NO for Kitsu, which has
+// no API clients, and for a tracker the build carries a client for.
 + (BOOL)needsClientIDForService:(ApolloAnimeTrackerService)service;
 // Whether Sign In can start now: a tracker that needs a Client ID has one.
 + (BOOL)canStartSignInForService:(ApolloAnimeTrackerService)service;
