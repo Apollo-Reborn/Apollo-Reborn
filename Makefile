@@ -332,6 +332,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloRedditVideoPlaylist.m \
     $(SRC_DIR)/ApolloRedditVideoPlaylistProtocol.xm \
     $(SRC_DIR)/ApolloHouston.xm \
+    $(SRC_DIR)/ApolloOfflineLibrary.m \
     $(SRC_DIR)/ApolloRedgifsTokenRefresh.m \
     $(SRC_DIR)/ApolloSportsClipResolver.m \
     $(SRC_DIR)/ApolloSportsClips.xm \
