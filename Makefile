@@ -598,6 +598,20 @@ $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule 
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
 
+# Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
+# project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its
+# environment (the workflows pass the MAL_CLIENT_ID secret, a maintainer exports
+# it) compiles it in, and MyAnimeList sign-in is one tap. A build without it
+# asks for a pasted Client ID in Settings instead. The notice below says which
+# one a build is, without printing the id. Theos keys object files on the
+# flags, so setting or clearing the variable rebuilds on its own.
+ifneq ($(strip $(APOLLO_MAL_CLIENT_ID)),)
+ApolloReborn_CFLAGS += -DAPOLLO_MAL_CLIENT_ID=$(strip $(APOLLO_MAL_CLIENT_ID))
+$(info [ApolloReborn] Anime Lookup: MyAnimeList client ID set, sign-in is one tap)
+else
+$(info [ApolloReborn] Anime Lookup: no APOLLO_MAL_CLIENT_ID, MyAnimeList sign-in asks for a pasted Client ID)
+endif
+
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:
 #   - FFmpegKit's static libs are device-arm64 only and won't link for the

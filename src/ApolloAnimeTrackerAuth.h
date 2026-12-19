@@ -3,8 +3,9 @@
 //
 // AniList and MyAnimeList sign in with OAuth through an API client. The build
 // carries the project's own (ApolloAnimeTrackerBuiltInClientID), so signing in
-// is one tap; a tracker with none there takes an id the user registers on the
-// tracker's site and pastes into Settings. Neither flow uses a secret:
+// is one tap. MyAnimeList's is only in a build made with APOLLO_MAL_CLIENT_ID
+// set; without it, MyAnimeList takes an id the user registers on its site and
+// pastes into Settings. Neither flow uses a secret:
 //   - AniList: the implicit grant. The year-long token comes back in the
 //     redirect's fragment; there is nothing to refresh.
 //   - MyAnimeList: the authorization-code grant with PKCE ("plain", the only

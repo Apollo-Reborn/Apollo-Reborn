@@ -111,6 +111,8 @@ jobs:
         run: make package FINALPACKAGE=1
         env:
           THEOS: ${{ github.workspace }}/theos
+          # Anime Lookup's MyAnimeList client (see the Makefile). Unset: sign-in asks for a pasted id.
+          APOLLO_MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
 
       - name: Locate built .deb
         if: inputs.inject_tweak

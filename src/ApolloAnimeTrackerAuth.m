@@ -22,15 +22,28 @@ static NSString *const kKitsuTokenURL = @"https://kitsu.io/api/oauth/token";
 // filter[self]=true: the account the token belongs to.
 static NSString *const kKitsuProfileURL = @"https://kitsu.io/api/edge/users?filter%5Bself%5D=true&fields%5Busers%5D=name,slug";
 
-// The project's own API clients, so signing in is one tap on Sign In. A client
-// id is public by design (it rides in every sign-in URL) and neither flow uses
-// a secret. A tracker with no id here falls back to one the user pastes in
-// Settings; MyAnimeList has none yet.
+// The project's own API clients, so signing in is one tap on Sign In. Neither
+// flow uses a secret. AniList's id is public by design (it rides in every
+// sign-in URL) and lives here. MyAnimeList asks that a Client ID isn't
+// published, so the project's is kept out of the repo and comes in at build
+// time: APOLLO_MAL_CLIENT_ID in the build's environment (see the Makefile). A
+// build without it has no MyAnimeList client, and the user pastes their own in
+// Settings.
+#define APOLLO_ANIME_STRINGIFY_(x) #x
+#define APOLLO_ANIME_STRINGIFY(x) APOLLO_ANIME_STRINGIFY_(x)
+
 static NSString *ApolloAnimeTrackerBuiltInClientID(ApolloAnimeTrackerService service) {
     switch (service) {
-        case ApolloAnimeTrackerServiceAniList:     return @"60668";   // "Apollo Reborn" on anilist.co
+        case ApolloAnimeTrackerServiceAniList:
+            return @"60668";   // "Apollo Reborn" on anilist.co
         case ApolloAnimeTrackerServiceMyAnimeList:
-        case ApolloAnimeTrackerServiceKitsu:       break;
+#ifdef APOLLO_MAL_CLIENT_ID
+            return @APOLLO_ANIME_STRINGIFY(APOLLO_MAL_CLIENT_ID);
+#else
+            break;
+#endif
+        case ApolloAnimeTrackerServiceKitsu:
+            break;
     }
     return nil;
 }
