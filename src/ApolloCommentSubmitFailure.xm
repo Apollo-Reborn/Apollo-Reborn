@@ -523,8 +523,9 @@ static void ApolloCommentFailureDeliver(ApolloCommentFailureSubmitCompletion com
     }
 }
 
-// ApolloSubredditIndexPolish.xm hooks this factory too (it rewrites the Hide-row alert's
-// message); the two match disjoint alerts, so their order doesn't matter.
+// ApolloSubredditIndexPolish.xm (the Hide-row alert's message) and ApolloImageUploadHost.xm
+// (the failed-upload alert's host name) hook this factory too; the three match disjoint
+// alerts, so their order doesn't matter.
 %hook UIAlertController
 
 + (id)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)preferredStyle {

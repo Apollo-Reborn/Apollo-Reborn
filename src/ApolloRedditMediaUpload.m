@@ -13,6 +13,27 @@ static NSError *ApolloRedditUploadError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"Reddit media upload failed"}];
 }
 
+// Diagnostics for a lease Reddit refused (#1913): which lease, the HTTP status,
+// the Content-Type and the first 300 characters of Reddit's answer. A refused
+// lease carries no upload fields or signed URLs, only Reddit's error JSON or
+// block page, so the snippet holds nothing secret.
+static void ApolloLogRefusedRedditLease(NSString *lease, NSURLResponse *response, NSData *data) {
+    NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+    NSString *contentType = [http.allHeaderFields[@"Content-Type"] description] ?: @"(none)";
+    NSString *body = data.length > 0 ? ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"(not UTF-8)") : @"(empty)";
+    body = [[body componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+    if (body.length > 300) body = [[body substringToIndex:300] stringByAppendingString:@"…"];
+    ApolloLogError(@"[RedditUpload] %@ lease refused: HTTP %ld, Content-Type %@, %lu bytes: %@",
+                   lease, (long)http.statusCode, contentType, (unsigned long)data.length, body);
+}
+
+static NSError *ApolloRedditUploadLeaseRefusedError(NSInteger statusCode) {
+    NSString *message = statusCode > 0
+        ? [NSString stringWithFormat:@"Reddit refused the upload (HTTP %ld)", (long)statusCode]
+        : @"Reddit refused the upload";
+    return ApolloRedditUploadError(statusCode ?: 20, message);
+}
+
 static NSError *ApolloRedditUploadCancelledError(void) {
     return [NSError errorWithDomain:NSURLErrorDomain
                                code:NSURLErrorCancelled
@@ -174,41 +195,6 @@ static NSString *ApolloNormalizedFilename(NSString *filename, NSString *mimeType
         clean = [clean stringByAppendingPathExtension:ApolloDefaultExtensionForMIMEType(mimeType)];
     }
     return clean;
-}
-
-static void ApolloAppendMultipartField(NSMutableData *body, NSString *boundary, NSString *name, NSString *value) {
-    if (name.length == 0) return;
-    if (!value) value = @"";
-
-    [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"%@\"\r\n\r\n", name] dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:[value dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
-}
-
-static void ApolloAppendMultipartFile(NSMutableData *body, NSString *boundary, NSString *fieldName, NSString *filename, NSString *mimeType, NSData *fileData) {
-    [body appendData:[[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:[[NSString stringWithFormat:@"Content-Disposition: form-data; name=\"%@\"; filename=\"%@\"\r\n", fieldName, filename] dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:[[NSString stringWithFormat:@"Content-Type: %@\r\n\r\n", mimeType] dataUsingEncoding:NSUTF8StringEncoding]];
-    [body appendData:fileData];
-    [body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
-}
-
-static NSData *ApolloMultipartBodyForFields(NSDictionary<NSString *, NSString *> *fields,
-                                            NSData *fileData,
-                                            NSString *filename,
-                                            NSString *mimeType,
-                                            NSString *boundary,
-                                            BOOL includeFile) {
-    NSMutableData *body = [NSMutableData data];
-    for (NSString *key in fields) {
-        ApolloAppendMultipartField(body, boundary, key, fields[key]);
-    }
-    if (includeFile) {
-        ApolloAppendMultipartFile(body, boundary, @"file", filename, mimeType, fileData);
-    }
-    [body appendData:[[NSString stringWithFormat:@"--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
-    return body;
 }
 
 static BOOL ApolloOutputStreamWriteData(NSOutputStream *stream, NSData *data, NSError **error) {
@@ -497,6 +483,15 @@ static void ApolloPerformRedditMediaS3Upload(NSURL *actionURL,
     [s3Task resume];
 }
 
+// Percent-encode a value for an application/x-www-form-urlencoded body. Encodes
+// everything outside the RFC 3986 unreserved set (so "/" in a MIME type and any
+// odd filename characters are escaped).
+static NSString *ApolloFormURLEncode(NSString *value) {
+    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
+    [allowed addCharactersInString:@"-._~"];
+    return [value stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
+}
+
 static void ApolloRequestRedditMediaAsset(NSData *mediaData,
                                           NSURL *mediaFileURL,
                                           NSString *filename,
@@ -523,9 +518,11 @@ static void ApolloRequestRedditMediaAsset(NSData *mediaData,
     [request setValue:[@"Bearer " stringByAppendingString:bearerToken] forHTTPHeaderField:@"Authorization"];
     [request setValue:userAgent forHTTPHeaderField:@"User-Agent"];
 
-    NSString *boundary = ApolloBoundary();
-    [request setValue:[@"multipart/form-data; boundary=" stringByAppendingString:boundary] forHTTPHeaderField:@"Content-Type"];
-    request.HTTPBody = ApolloMultipartBodyForFields(@{@"filepath": filename, @"mimetype": mimeType}, nil, filename, mimeType, boundary, NO);
+    // Form-encoded, not multipart: by December 2026 Reddit answered the
+    // multipart lease with an empty HTTP 400 (#1913). This is the body PRAW sends.
+    [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+    NSString *form = [NSString stringWithFormat:@"filepath=%@&mimetype=%@", ApolloFormURLEncode(filename), ApolloFormURLEncode(mimeType)];
+    request.HTTPBody = [form dataUsingEncoding:NSUTF8StringEncoding];
 
     unsigned long long mediaLength = mediaFileURL ? ApolloFileSizeForURL(mediaFileURL) : (unsigned long long)mediaData.length;
     ApolloLog(@"[RedditUpload] Requesting media asset for %@ (%@, %@ bytes)", filename, mimeType, @(mediaLength));
@@ -542,7 +539,8 @@ static void ApolloRequestRedditMediaAsset(NSData *mediaData,
 
         NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
         if (![response isKindOfClass:[NSHTTPURLResponse class]] || statusCode < 200 || statusCode >= 300 || data.length == 0) {
-            completion(nil, nil, nil, ApolloRedditUploadError(statusCode ?: 20, @"Reddit did not provide upload fields"));
+            ApolloLogRefusedRedditLease(@"OAuth media/asset.json", response, data);
+            completion(nil, nil, nil, ApolloRedditUploadLeaseRefusedError(statusCode));
             return;
         }
 
@@ -597,15 +595,6 @@ static void ApolloRequestRedditMediaAsset(NSData *mediaData,
         return;
     }
     [task resume];
-}
-
-// Percent-encode a value for an application/x-www-form-urlencoded body. Encodes
-// everything outside the RFC 3986 unreserved set (so "/" in a MIME type and any
-// odd filename characters are escaped).
-static NSString *ApolloFormURLEncode(NSString *value) {
-    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
-    [allowed addCharactersInString:@"-._~"];
-    return [value stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
 }
 
 // Keyless lease variant: instead of the oauth media/asset.json lease (which needs
@@ -674,7 +663,8 @@ static void ApolloRequestRedditMediaAssetViaCookie(NSData *mediaData,
         }
 
         if (!http || statusCode < 200 || statusCode >= 300 || data.length == 0) {
-            completion(nil, nil, nil, ApolloRedditUploadError(statusCode ?: 20, @"Reddit did not provide upload fields"));
+            ApolloLogRefusedRedditLease(@"Keyless web image_upload_s3.json", response, data);
+            completion(nil, nil, nil, ApolloRedditUploadLeaseRefusedError(statusCode));
             return;
         }
 
