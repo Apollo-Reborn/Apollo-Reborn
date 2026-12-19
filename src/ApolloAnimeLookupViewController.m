@@ -194,10 +194,22 @@ void ApolloAnimeOpenMediaOnService(ApolloAnimeMedia *media, ApolloAnimeTrackerSe
     };
     // None of the trackers' websites hands its links to an app (no official
     // AniList app exists, and MyAnimeList's and Kitsu's take none), so an
-    // AniList entry is offered to AniHyou by its own link first: anime and
-    // manga share one id space.
+    // AniList entry is offered, in turn, to the AniList apps that take a link
+    // of their own. An app that isn't installed reports NO at once and the
+    // next is tried.
+    //   - MyAniList: myanilist://anime/<id> or myanilist://manga/<id>. Both
+    //     were opened on a phone and landed on the series' own page. It wants
+    //     the kind in the path, so an entry of unknown kind skips it.
+    //   - AniHyou: anihyou://media/<id>, no kind needed (anime and manga share
+    //     one id space on AniList).
     NSMutableArray<NSURL *> *appURLs = [NSMutableArray array];
     if (service == ApolloAnimeTrackerServiceAniList && media.anilistID > 0) {
+        if (media.kind != ApolloAnimeMediaKindUnknown) {
+            NSURL *myAniList = [NSURL URLWithString:[NSString stringWithFormat:@"myanilist://%@/%ld",
+                                                     media.kind == ApolloAnimeMediaKindManga ? @"manga" : @"anime",
+                                                     (long)media.anilistID]];
+            if (myAniList) [appURLs addObject:myAniList];
+        }
         NSURL *aniHyou = [NSURL URLWithString:[NSString stringWithFormat:@"anihyou://media/%ld", (long)media.anilistID]];
         if (aniHyou) [appURLs addObject:aniHyou];
     }
