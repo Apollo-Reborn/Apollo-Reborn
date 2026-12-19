@@ -25,6 +25,7 @@
 #import "ApolloCommon.h"
 #import "ApolloClasses.h"
 #import "ApolloCommentsBatchAnimation.h"
+#import "ApolloNativeGiphyComment.h"
 
 @interface ASDisplayNode : NSObject
 - (BOOL)isNodeLoaded;
@@ -186,15 +187,21 @@ void ApolloCommentsRunWithAnimatedBatch(NSString *reason,
 
 // Every comment submit funnels through here (the onLink: / asReplyToComment: variants tail-call
 // it). ApolloOwnCommentFlair.xm hooks the same funnel to arm its flair backfill; both hooks only
-// observe and call %orig, so their order is irrelevant.
+// wrap and call %orig, so their order is irrelevant. Besides the animation, the wrapped completion
+// puts back a GIF comment's GIF when Reddit's answer left it out (ApolloNativeGiphyRepairPostedComment),
+// which must happen before Apollo's own completion builds the new row.
 - (id)submitComment:(id)body onThingWithFullName:(id)fullName completion:(ApolloPostedCommentCompletion)completion {
     if (!completion) return %orig;
+    NSString *submittedText = [body isKindOfClass:[NSString class]] ? [(NSString *)body copy] : nil;
     ApolloPostedCommentCompletion wrapped = ^(id object, NSError *error) {
         // A failed submit shows an alert instead of inserting; nothing to animate.
         if (error != nil || object == nil) {
             completion(object, error);
             return;
         }
+        // Reddit's answer to a GIF comment can leave the GIF out; put it back
+        // before Apollo builds the new row from it.
+        ApolloNativeGiphyRepairPostedComment(object, submittedText);
         ApolloCommentsRunWithAnimatedBatch(@"posted comment", ^{
             completion(object, error);
         }, nil, nil);
