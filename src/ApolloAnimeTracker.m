@@ -46,6 +46,23 @@ ApolloAnimeTitleLanguage ApolloAnimeTrackerPreferredTitleLanguage(void) {
     return ApolloAnimeTitleLanguageEnglish;
 }
 
+ApolloAnimeOpenDestination ApolloAnimeTrackerPreferredOpenDestination(void) {
+    NSInteger raw = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyAnimeTrackerOpenIn];
+    // Anything unknown (a value from a newer build, a hand-edited backup) is
+    // the default.
+    if (raw == ApolloAnimeOpenDestinationApollo || raw == ApolloAnimeOpenDestinationBrowser) return raw;
+    return ApolloAnimeOpenDestinationTrackerApp;
+}
+
+NSString *ApolloAnimeOpenDestinationName(ApolloAnimeOpenDestination destination) {
+    switch (destination) {
+        case ApolloAnimeOpenDestinationApollo:     return @"Apollo";
+        case ApolloAnimeOpenDestinationBrowser:    return @"Browser";
+        case ApolloAnimeOpenDestinationTrackerApp: break;
+    }
+    return @"Tracker App";
+}
+
 NSString *ApolloAnimeTrackerServiceName(ApolloAnimeTrackerService service) {
     switch (service) {
         case ApolloAnimeTrackerServiceMyAnimeList: return @"MyAnimeList";

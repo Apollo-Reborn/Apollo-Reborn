@@ -192,11 +192,32 @@ void ApolloAnimeOpenMediaOnService(ApolloAnimeMedia *media, ApolloAnimeTrackerSe
         ApolloLog(@"[AnimeTracker] opening the %@ page in the browser", ApolloAnimeTrackerServiceName(service));
         ApolloPresentWebURLFromViewController(host, webURL);
     };
-    // None of the trackers' websites hands its links to an app (no official
-    // AniList app exists, and MyAnimeList's and Kitsu's take none), so an
-    // AniList entry is offered, in turn, to the AniList apps that take a link
-    // of their own. An app that isn't installed reports NO at once and the
-    // next is tried.
+    // Anime Lookup > Open Series In.
+    ApolloAnimeOpenDestination destination = ApolloAnimeTrackerPreferredOpenDestination();
+    if (destination == ApolloAnimeOpenDestinationApollo) {
+        dispatch_async(dispatch_get_main_queue(), openWeb);
+        return;
+    }
+    if (destination == ApolloAnimeOpenDestinationBrowser) {
+        // The phone's own browser (the one set as default), where the user may
+        // be signed in to the tracker's site. No tracker's website hands its
+        // links to an app, so a plain open lands in the browser; if one ever
+        // does, the system would pick that app, which is also fine here.
+        // Should the system refuse, the page still opens in Apollo.
+        [[UIApplication sharedApplication] openURL:webURL options:@{} completionHandler:^(BOOL opened) {
+            if (opened) {
+                ApolloLog(@"[AnimeTracker] opened the %@ page in the phone's browser", ApolloAnimeTrackerServiceName(service));
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), openWeb);
+        }];
+        return;
+    }
+    // Tracker App. None of the trackers' websites hands its links to an app
+    // (no official AniList app exists, and MyAnimeList's and Kitsu's take
+    // none), so an AniList entry is offered, in turn, to the AniList apps that
+    // take a link of their own. An app that isn't installed reports NO at once
+    // and the next is tried; with none, the page opens in Apollo's browser.
     //   - MyAniList: myanilist://anime/<id> or myanilist://manga/<id>. Both
     //     were opened on a phone and landed on the series' own page. It wants
     //     the kind in the path, so an entry of unknown kind skips it.

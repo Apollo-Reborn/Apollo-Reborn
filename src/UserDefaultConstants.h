@@ -1026,6 +1026,10 @@ static NSString *const UDKeyAnimeTrackerLinks = @"AnimeTrackerLinks";
 static NSString *const UDKeyAnimeTrackerService = @"AnimeTrackerService";
 // ApolloAnimeTitleLanguage raw value: 0 = English (default), 1 = Romaji, 2 = Native.
 static NSString *const UDKeyAnimeTrackerTitleLanguage = @"AnimeTrackerTitleLanguage";
+// ApolloAnimeOpenDestination raw value, where "Open in <tracker>" takes a
+// series: 0 = an app for that tracker when one is installed (default),
+// 1 = Apollo's in-app browser, 2 = the phone's own browser.
+static NSString *const UDKeyAnimeTrackerOpenIn = @"AnimeTrackerOpenIn";
 // The user's own API client ids and what signing in with them returned
 // (ApolloAnimeTrackerAuth.m). None has a registered default: absent = not set.
 // The expiry keys hold seconds since 1970 as a double.

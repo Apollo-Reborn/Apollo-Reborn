@@ -54,6 +54,13 @@
             return @"English";
         }
                                  onSelect:^{ [weakSelf presentTitlesPicker]; }];
+    ApolloSettingsRow *openIn =
+        [ApolloSettingsRow valueRowWithID:@"open-in"
+                                    title:@"Open Series In"
+                                   detail:^NSString * {
+            return ApolloAnimeOpenDestinationName(ApolloAnimeTrackerPreferredOpenDestination());
+        }
+                                 onSelect:^{ [weakSelf presentOpenInPicker]; }];
     ApolloSettingsRow *links =
         [ApolloSettingsRow switchRowWithID:@"links"
                                      title:@"Tracker Links"
@@ -125,8 +132,8 @@
                                            rows:@[ enabled ]];
     ApolloSettingsSection *trackerSection =
         [ApolloSettingsSection sectionWithTitle:@"Tracker"
-                                         footer:@"Tracker Links: tapping an AniList, MyAnimeList, Kitsu or AniDB link shows that series on your tracker."
-                                           rows:@[ tracker, titles, links ]];
+                                         footer:@"Open Series In: Tracker App uses MyAniList or AniHyou when one is installed. Tracker Links: tapping an AniList, MyAnimeList, Kitsu or AniDB link shows that series on your tracker."
+                                           rows:@[ tracker, titles, openIn, links ]];
     trackerSection.visible = ^BOOL { return sAnimeLookup; };
     ApolloSettingsSection *accountSection =
         [ApolloSettingsSection sectionWithTitle:@"Account"
@@ -173,6 +180,20 @@
         if (picked < 0 || picked > 2) return;
         [[NSUserDefaults standardUserDefaults] setInteger:picked forKey:UDKeyAnimeTrackerTitleLanguage];
         [weakSelf reloadRowWithID:@"titles"];
+    });
+}
+
+- (void)presentOpenInPicker {
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSInteger raw = 0; raw < ApolloAnimeOpenDestinationCount; raw++) {
+        [names addObject:ApolloAnimeOpenDestinationName((ApolloAnimeOpenDestination)raw)];
+    }
+    ApolloSettingsPresentPicker(self, [self cellForRowID:@"open-in"], @"Open Series In", names,
+                                (NSInteger)ApolloAnimeTrackerPreferredOpenDestination(), ^(NSInteger picked) {
+        if (picked < 0 || picked >= ApolloAnimeOpenDestinationCount) return;
+        [[NSUserDefaults standardUserDefaults] setInteger:picked forKey:UDKeyAnimeTrackerOpenIn];
+        [weakSelf reloadRowWithID:@"open-in"];
     });
 }
 

@@ -31,6 +31,21 @@ typedef NS_ENUM(NSInteger, ApolloAnimeTitleLanguage) {
     ApolloAnimeTitleLanguageNative = 2,
 };
 
+// Where "Open in <tracker>" takes a series. Stored in UDKeyAnimeTrackerOpenIn;
+// the raw values are the order the picker shows.
+typedef NS_ENUM(NSInteger, ApolloAnimeOpenDestination) {
+    // An app for the tracker that takes a link to a series (today only AniList
+    // has any: MyAniList, AniHyou); the page in Apollo's browser when none is
+    // installed.
+    ApolloAnimeOpenDestinationTrackerApp = 0,
+    // Always the tracker's page in Apollo's in-app browser.
+    ApolloAnimeOpenDestinationApollo = 1,
+    // The tracker's page in the phone's own browser, where the user may already
+    // be signed in to the site.
+    ApolloAnimeOpenDestinationBrowser = 2,
+};
+static const NSInteger ApolloAnimeOpenDestinationCount = 3;
+
 // A list a series can be put on. The raw values are the order shown.
 typedef NS_ENUM(NSInteger, ApolloAnimeListStatus) {
     ApolloAnimeListStatusNone = 0,
@@ -53,6 +68,8 @@ typedef NS_ERROR_ENUM(ApolloAnimeTrackerErrorDomain, ApolloAnimeTrackerError) {
 
 ApolloAnimeTrackerService ApolloAnimeTrackerPreferredService(void);
 ApolloAnimeTitleLanguage ApolloAnimeTrackerPreferredTitleLanguage(void);
+ApolloAnimeOpenDestination ApolloAnimeTrackerPreferredOpenDestination(void);
+NSString *ApolloAnimeOpenDestinationName(ApolloAnimeOpenDestination destination);
 NSString *ApolloAnimeTrackerServiceName(ApolloAnimeTrackerService service);
 
 // "Plan to Watch" / "Plan to Read", "Watching" / "Reading", … — the tracker's
