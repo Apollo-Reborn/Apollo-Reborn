@@ -46,6 +46,9 @@
 @property (nonatomic) BOOL nativePreview;
 @property (nonatomic) BOOL ended;
 @property (nonatomic, copy) dispatch_block_t pendingAction;
+// Apollo's own Download Video… or Download GIF… for this post, when its
+// menu has one.
+@property (nonatomic, strong) UIAction *nativeDownload;
 @end
 @implementation ApolloFeedAlbumMenuContext
 @end
@@ -172,7 +175,8 @@ static ApolloFeedAlbumMenuContext *ApolloFeedAlbumContext(UIContextMenuInteracti
     if (!collection && !single) return nil;
     // A feed card keeps Apollo's own menu for a still image, which has the
     // same actions. A video or GIF gets this one (Copy, Save, Share) in place
-    // of Apollo's Copy Link, Share, Open in Safari and Download Video.
+    // of Apollo's Copy Link, Share and Open in Safari; a video also keeps
+    // Apollo's Download Video (Download GIF on a silent one).
     BOOL still = single && !single.isVideo && ![single.URL.pathExtension.lowercaseString isEqualToString:@"gif"];
     if (still && ![cell isKindOfClass:ApolloClassRichMediaHeaderCellNode]) return nil;
     UIViewController *presenter = ApolloSendObject(cell, @selector(closestViewController));
@@ -389,6 +393,22 @@ static UIAction *ApolloFeedAlbumAction(NSString *title, NSString *symbol, Apollo
     }];
 }
 
+// Download Video…, or Download GIF… on a silent video, from the menu Apollo
+// built for the post. It opens the share sheet with a temporary copy of the
+// file, where Save Video adds the video to Photos.
+static UIAction *ApolloFeedAlbumNativeDownload(UIMenu *menu) {
+    NSArray<NSString *> *titles = @[@"Download Video…", @"Download Video", @"Download GIF…", @"Download GIF"];
+    for (UIMenuElement *element in menu.children) {
+        if ([element isKindOfClass:UIMenu.class]) {
+            UIAction *nested = ApolloFeedAlbumNativeDownload((UIMenu *)element);
+            if (nested) return nested;
+        } else if ([element isKindOfClass:UIAction.class] && [titles containsObject:element.title]) {
+            return (UIAction *)element;
+        }
+    }
+    return nil;
+}
+
 static UIMenu *ApolloFeedAlbumMenu(ApolloFeedAlbumMenuContext *context) {
     // Provider albums may not carry native RDKGallery metadata. Resolve once
     // before choosing image/GIF/video actions, rather than treating an unknown
@@ -494,7 +514,9 @@ static UIMenu *ApolloFeedAlbumMenu(ApolloFeedAlbumMenuContext *context) {
         sheet.popoverPresentationController.sourceRect = anchor.bounds;
         [live.presenter presentViewController:sheet animated:YES completion:nil];
     });
-    return [UIMenu menuWithTitle:@"" children:context.collection ? @[copy, save, saveAll, share] : @[copy, save, share]];
+    if (context.collection) return [UIMenu menuWithTitle:@"" children:@[copy, save, saveAll, share]];
+    if (video && context.nativeDownload) return [UIMenu menuWithTitle:@"" children:@[copy, save, context.nativeDownload, share]];
+    return [UIMenu menuWithTitle:@"" children:@[copy, save, share]];
 }
 
 id ApolloFeedMediaMenuSession(id link, NSUInteger index, BOOL album, UIViewController *presenter, UIView *sourceView,
@@ -631,7 +653,8 @@ void ApolloFeedMediaMenuSessionDidEnd(id session) {
 + (instancetype)configurationWithIdentifier:(id<NSCopying>)identifier previewProvider:(UIContextMenuContentPreviewProvider)previewProvider actionProvider:(UIContextMenuActionProvider)actionProvider {
     ApolloFeedAlbumMenuContext *context = sApolloFeedAlbumNativePreviewContext;
     if (!context) return %orig;
-    UIContextMenuActionProvider mediaActions = ^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
+    UIContextMenuActionProvider mediaActions = ^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        context.nativeDownload = ApolloFeedAlbumNativeDownload(actionProvider ? actionProvider(suggested) : nil);
         return ApolloFeedAlbumMenu(context);
     };
     UIContextMenuConfiguration *configuration = %orig(identifier, previewProvider, mediaActions);
