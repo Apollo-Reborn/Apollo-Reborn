@@ -8192,47 +8192,55 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
 %end
 %end
 
-// The Settings list and the page open beside (or over) it. A fold moves them
-// to a column of another width, or drops the page for the list and brings it
-// back at the next unfold. UIKit re-measures their rows either way, which left
-// the page a row or two away from where it was read. The feed's fold anchor
-// (ApolloDuoRail) keeps the same row at the top instead; it stays on a dropped
-// page's table until that page is shown again.
-static NSArray<UITableView *> *ApolloDuoSettingsFoldTables(UITabBarController *tabs) {
+// The pages whose reading position this file keeps through a fold: an open
+// comments thread, and the Settings list with the page open beside (or over)
+// it. A fold moves them to a column of another width, or drops the Settings
+// page for the list and brings it back at the next unfold. Their rows are
+// re-measured either way, which left the page away from where it was read. The
+// feed's fold anchor (ApolloDuoRail) keeps the same row at the top instead; it
+// stays on a dropped page's table until that page is shown again.
+static NSArray<UITableView *> *ApolloDuoFoldTables(UITabBarController *tabs) {
     UINavigationController *navigation = (id)tabs.selectedViewController;
     if (![navigation isKindOfClass:UINavigationController.class]) return @[];
-    ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
-    if (![state.kind isEqualToString:@"settings"]) return @[];
-    NSMutableArray<UITableView *> *tables = [NSMutableArray array];
     UIViewController *top = ApolloDuoSplitDetailNavigation(navigation).topViewController;
-    for (UIViewController *page in [NSArray arrayWithObjects:state.root ?: top, top, nil]) {
+    ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
+    NSArray<UIViewController *> *pages = nil;
+    if ([state.kind isEqualToString:@"settings"]) {
+        pages = [NSArray arrayWithObjects:state.root ?: top, top, nil];
+    } else if (ApolloClassCommentsViewController && [top isKindOfClass:ApolloClassCommentsViewController]) {
+        pages = @[top];
+    } else {
+        return @[];
+    }
+    NSMutableArray<UITableView *> *tables = [NSMutableArray array];
+    for (UIViewController *page in pages) {
         UITableView *table = page.isViewLoaded ? ApolloDuoSplitFindTable(page.view) : nil;
         if (table && ![tables containsObject:table]) [tables addObject:table];
     }
     return tables;
 }
 
-static void ApolloDuoSettingsRestoreFoldAnchors(UITabBarController *tabs, BOOL finalPass) {
-    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailRestoreFoldAnchor(table, finalPass);
+static void ApolloDuoRestoreFoldTables(UITabBarController *tabs, BOOL finalPass) {
+    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailRestoreFoldAnchor(table, finalPass);
 }
 
-// A fold while another tab is up re-hosts the Settings pages unseen, so the
+// A fold while another tab is up re-hosts these pages unseen, so the
 // passes above never reach them: leaving the tab takes the anchors, coming back
 // to it puts the rows back (nothing moves if no fold came in between).
-static void ApolloDuoSettingsTabWillChange(UITabBarController *tabs, UIViewController *next) {
+static void ApolloDuoFoldTabWillChange(UITabBarController *tabs, UIViewController *next) {
     if (!ApolloDeviceIsDuo() || next == tabs.selectedViewController) return;
-    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, NO);
+    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, NO);
 }
 
-static void ApolloDuoSettingsTabDidChange(UITabBarController *tabs, UIViewController *previous) {
+static void ApolloDuoFoldTabDidChange(UITabBarController *tabs, UIViewController *previous) {
     if (!ApolloDeviceIsDuo() || previous == tabs.selectedViewController
-        || !ApolloDuoSettingsFoldTables(tabs).count) return;
-    ApolloDuoSettingsRestoreFoldAnchors(tabs, NO);
+        || !ApolloDuoFoldTables(tabs).count) return;
+    ApolloDuoRestoreFoldTables(tabs, NO);
     __weak UITabBarController *weakTabs = tabs;
-    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoSettingsRestoreFoldAnchors(weakTabs, NO); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoRestoreFoldTables(weakTabs, NO); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         // A fold in flight by now kept the anchors: its own last pass ends them.
-        if (!sDuoSplitSizeCoordinator) ApolloDuoSettingsRestoreFoldAnchors(weakTabs, YES);
+        if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldTables(weakTabs, YES);
     });
 }
 
@@ -8240,11 +8248,11 @@ static void ApolloDuoSettingsTabDidChange(UITabBarController *tabs, UIViewContro
 // size change below (it is in the Duo simulator). UITableView drops its
 // measured row heights on it, so by viewWillTransitionToSize: the rows have
 // already moved under the same contentOffset. The hinge reports first: the
-// Settings anchors are taken when it changes state (ApolloDuoRail).
-static void ApolloDuoSettingsHingeChanged(void) {
+// anchors are taken when it changes state (ApolloDuoRail).
+static void ApolloDuoFoldHingeChanged(void) {
     UITabBarController *tabs = (id)ApolloMainTabBarController();
     if (![tabs isKindOfClass:UITabBarController.class]) return;
-    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, YES);
+    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, YES);
 }
 
 %hook UITabBarController
@@ -8292,7 +8300,7 @@ static void ApolloDuoSettingsHingeChanged(void) {
                   size.width, size.height, sDuoSplitInputHeldSize.width, sDuoSplitInputHeldSize.height);
     }
     ApolloLog(@"[DuoSplit] preparing all tabs for %.0fx%.0f", size.width, size.height);
-    for (UITableView *table in ApolloDuoSettingsFoldTables(self)) ApolloDuoRailCaptureFoldAnchor(table, NO);
+    for (UITableView *table in ApolloDuoFoldTables(self)) ApolloDuoRailCaptureFoldAnchor(table, NO);
     [UIView performWithoutAnimation:^{ ApolloDuoSplitUpdate(); }];
     %orig(size, coordinator);
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
@@ -8317,16 +8325,16 @@ static void ApolloDuoSettingsHingeChanged(void) {
             }
         }
         restoreSectionPosition();
-        ApolloDuoSettingsRestoreFoldAnchors(self, NO);
+        ApolloDuoRestoreFoldTables(self, NO);
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         if (sDuoSplitSizeCoordinator != coordinator) return;
         restoreSectionPosition();
-        ApolloDuoSettingsRestoreFoldAnchors(self, NO);
+        ApolloDuoRestoreFoldTables(self, NO);
         // A restored page can settle its row heights a beat after the columns.
         // A fold that started in the meantime kept these anchors for itself.
         __weak UITabBarController *weakTabs = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!sDuoSplitSizeCoordinator) ApolloDuoSettingsRestoreFoldAnchors(weakTabs, YES);
+            if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldTables(weakTabs, YES);
         });
         sDuoSplitResizingTabs = nil;
         sDuoSplitSizeCoordinator = nil;
@@ -8343,12 +8351,12 @@ static void ApolloDuoSettingsHingeChanged(void) {
     BOOL mainTabs = self == (id)ApolloMainTabBarController();
     UIViewController *previous = self.selectedViewController;
     if (mainTabs) {
-        ApolloDuoSettingsTabWillChange(self, controller);
+        ApolloDuoFoldTabWillChange(self, controller);
         ApolloDuoSplitUpdate();
     }
     %orig(controller);
     if (mainTabs) {
-        ApolloDuoSettingsTabDidChange(self, previous);
+        ApolloDuoFoldTabDidChange(self, previous);
         ApolloDuoSplitScheduleUpdate();
     }
 }
@@ -8356,12 +8364,12 @@ static void ApolloDuoSettingsHingeChanged(void) {
     BOOL mainTabs = self == (id)ApolloMainTabBarController();
     UIViewController *previous = self.selectedViewController;
     if (mainTabs) {
-        ApolloDuoSettingsTabWillChange(self, index < self.viewControllers.count ? self.viewControllers[index] : nil);
+        ApolloDuoFoldTabWillChange(self, index < self.viewControllers.count ? self.viewControllers[index] : nil);
         ApolloDuoSplitUpdate();
     }
     %orig(index);
     if (mainTabs) {
-        ApolloDuoSettingsTabDidChange(self, previous);
+        ApolloDuoFoldTabDidChange(self, previous);
         ApolloDuoSplitScheduleUpdate();
     }
 }
@@ -8762,7 +8770,7 @@ static void ApolloDuoSlideFitDisplay(id builder) {
     // hinge update returns and the display change starts.
     [NSNotificationCenter.defaultCenter addObserverForName:ApolloDuoHingeStatusDidChangeNotification
         object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
-            ApolloDuoSettingsHingeChanged();
+            ApolloDuoFoldHingeChanged();
         }];
     // Editing, or a keyboard with a frame (web inputs post no editing
     // notices), starts a hold; iOS sends a zero-height keyboard notice on
