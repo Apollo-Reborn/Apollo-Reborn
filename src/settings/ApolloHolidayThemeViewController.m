@@ -11,6 +11,12 @@ static NSString *const kRowSnowAmount = @"holiday.snowAmount";
 static NSString *const kRowSnowCap = @"holiday.snowCap";
 static NSString *const kRowTabIcons = @"holiday.tabIcons";
 static NSString *const kRowListIcons = @"holiday.listIcons";
+static NSString *const kRowButtons = @"holiday.buttons";
+static NSString *const kRowCrystalLoader = @"holiday.crystalLoader";
+static NSString *const kRowCandyCaneThreads = @"holiday.candyCaneThreads";
+static NSString *const kRowPeppermintJump = @"holiday.peppermintJump";
+static NSString *const kRowHollyFlairs = @"holiday.hollyFlairs";
+static NSString *const kRowLights = @"holiday.lightsOrnaments";
 
 @interface ApolloHolidayThemeViewController ()
 // One cell, kept: the slider must not be rebuilt under a finger.
@@ -99,12 +105,47 @@ static NSString *const kRowListIcons = @"holiday.listIcons";
                                              title:@"Subreddit List Icons"
                                             symbol:@"list.bullet"
                                              color:UIColor.systemGreenColor];
+    ApolloSettingsRow *buttons = [self optionRow:ApolloHolidayOptionButtons
+                                           rowID:kRowButtons
+                                           title:@"Post Action Buttons"
+                                          symbol:@"arrow.up"
+                                           color:UIColor.systemOrangeColor];
     ApolloSettingsSection *iconsSection =
         [ApolloSettingsSection sectionWithTitle:@"Icons"
-                                         footer:@"Subreddit List Icons are Home, Popular, All and Moderator at the top of the Subreddits list."
-                                           rows:@[ tabIcons, listIcons ]];
+                                         footer:@"Subreddit List Icons are Home, Popular, All and Moderator at the top of the Subreddits list. Post Action Buttons cover votes, saves, replies, shares and swipes."
+                                           rows:@[ tabIcons, listIcons, buttons ]];
 
-    return @[ themeSection, snowSection, iconsSection ];
+    ApolloSettingsRow *loader = [self optionRow:ApolloHolidayOptionCrystalLoader
+                                          rowID:kRowCrystalLoader
+                                          title:@"Crystal Loader"
+                                         symbol:@"arrow.triangle.2.circlepath"
+                                          color:UIColor.systemIndigoColor];
+    ApolloSettingsRow *threads = [self optionRow:ApolloHolidayOptionCandyCaneThreads
+                                           rowID:kRowCandyCaneThreads
+                                           title:@"Candy Cane Threads"
+                                          symbol:@"text.bubble.fill"
+                                           color:UIColor.systemPinkColor];
+    ApolloSettingsRow *jump = [self optionRow:ApolloHolidayOptionPeppermintJump
+                                        rowID:kRowPeppermintJump
+                                        title:@"Peppermint Jump Button"
+                                       symbol:@"chevron.down.circle.fill"
+                                        color:UIColor.systemRedColor];
+    ApolloSettingsRow *flairs = [self optionRow:ApolloHolidayOptionHollyFlairs
+                                          rowID:kRowHollyFlairs
+                                          title:@"Holly Flairs"
+                                         symbol:@"tag.fill"
+                                          color:UIColor.systemGreenColor];
+    ApolloSettingsRow *lights = [self optionRow:ApolloHolidayOptionLights
+                                          rowID:kRowLights
+                                          title:@"Lights & Ornaments"
+                                         symbol:@"star.fill"
+                                          color:UIColor.systemYellowColor];
+    ApolloSettingsSection *effectsSection =
+        [ApolloSettingsSection sectionWithTitle:@"Effects"
+                                         footer:@"Lights need Modern Subreddit Dividers. Nothing moves with Reduce Motion on."
+                                           rows:@[ loader, threads, jump, flairs, lights ]];
+
+    return @[ themeSection, snowSection, iconsSection, effectsSection ];
 }
 
 #pragma mark - Snowfall amount
@@ -182,6 +223,12 @@ static NSString *const kRowListIcons = @"holiday.listIcons";
         kRowSnowCap: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionSnowCap)),
         kRowTabIcons: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionTabIcons)),
         kRowListIcons: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionListIcons)),
+        kRowButtons: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionButtons)),
+        kRowCrystalLoader: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionCrystalLoader)),
+        kRowCandyCaneThreads: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionCandyCaneThreads)),
+        kRowPeppermintJump: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionPeppermintJump)),
+        kRowHollyFlairs: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionHollyFlairs)),
+        kRowLights: @(ApolloHolidayThemeOptionIsOn(ApolloHolidayOptionLights)),
     };
     [states enumerateKeysAndObjectsUsingBlock:^(NSString *rowID, NSNumber *on, BOOL *stop) {
         UISwitch *toggle = (UISwitch *)[self cellForRowID:rowID].accessoryView;

@@ -1,6 +1,9 @@
 #import "ApolloHolidayTheme.h"
 
 #import "ApolloCommon.h"
+#import "ApolloHolidayButtons.h"
+#import "ApolloHolidayEffects.h"
+#import "ApolloHolidayLights.h"
 #import "ApolloHolidaySnow.h"
 #import "ApolloHolidayTabIcons.h"
 #import "ApolloRebornThemes.h"
@@ -13,22 +16,34 @@ NSString *const ApolloHolidayThemeID = @"holiday";
 // An option's settings key: what the remembered set stores it under.
 static NSString *ApolloHolidayOptionKey(ApolloHolidayOption option) {
     switch (option) {
-        case ApolloHolidayOptionSnowfall:  return UDKeyHolidaySnowfallEnabled;
-        case ApolloHolidayOptionSnowCap:   return UDKeyHolidaySnowCapEnabled;
-        case ApolloHolidayOptionTabIcons:  return UDKeyHolidayTabIconsEnabled;
-        case ApolloHolidayOptionListIcons: return UDKeyHolidayFeedIconsEnabled;
-        case ApolloHolidayOptionCount:     break;
+        case ApolloHolidayOptionSnowfall:         return UDKeyHolidaySnowfallEnabled;
+        case ApolloHolidayOptionSnowCap:          return UDKeyHolidaySnowCapEnabled;
+        case ApolloHolidayOptionTabIcons:         return UDKeyHolidayTabIconsEnabled;
+        case ApolloHolidayOptionListIcons:        return UDKeyHolidayFeedIconsEnabled;
+        case ApolloHolidayOptionButtons:          return UDKeyHolidayButtonsEnabled;
+        case ApolloHolidayOptionCrystalLoader:    return UDKeyHolidayCrystalLoaderEnabled;
+        case ApolloHolidayOptionCandyCaneThreads: return UDKeyHolidayCandyCaneThreadsEnabled;
+        case ApolloHolidayOptionPeppermintJump:   return UDKeyHolidayPeppermintJumpEnabled;
+        case ApolloHolidayOptionHollyFlairs:      return UDKeyHolidayHollyFlairsEnabled;
+        case ApolloHolidayOptionLights:           return UDKeyHolidayLightsEnabled;
+        case ApolloHolidayOptionCount:            break;
     }
     return nil;
 }
 
 BOOL ApolloHolidayThemeOptionIsOn(ApolloHolidayOption option) {
     switch (option) {
-        case ApolloHolidayOptionSnowfall:  return sHolidaySnowfallEnabled;
-        case ApolloHolidayOptionSnowCap:   return sHolidaySnowCapEnabled;
-        case ApolloHolidayOptionTabIcons:  return sHolidayTabIconsEnabled;
-        case ApolloHolidayOptionListIcons: return sHolidayFeedIconsEnabled;
-        case ApolloHolidayOptionCount:     break;
+        case ApolloHolidayOptionSnowfall:         return sHolidaySnowfallEnabled;
+        case ApolloHolidayOptionSnowCap:          return sHolidaySnowCapEnabled;
+        case ApolloHolidayOptionTabIcons:         return sHolidayTabIconsEnabled;
+        case ApolloHolidayOptionListIcons:        return sHolidayFeedIconsEnabled;
+        case ApolloHolidayOptionButtons:          return sHolidayButtonsEnabled;
+        case ApolloHolidayOptionCrystalLoader:    return sHolidayCrystalLoaderEnabled;
+        case ApolloHolidayOptionCandyCaneThreads: return sHolidayCandyCaneThreadsEnabled;
+        case ApolloHolidayOptionPeppermintJump:   return sHolidayPeppermintJumpEnabled;
+        case ApolloHolidayOptionHollyFlairs:      return sHolidayHollyFlairsEnabled;
+        case ApolloHolidayOptionLights:           return sHolidayLightsEnabled;
+        case ApolloHolidayOptionCount:            break;
     }
     return NO;
 }
@@ -54,6 +69,24 @@ static void ApolloHolidayThemeApplyOption(ApolloHolidayOption option, BOOL on) {
             // shortcuts on this, as they do for a picked Icon Style.
             [NSNotificationCenter.defaultCenter postNotificationName:ApolloFeedShortcutsChangedNotification
                                                               object:nil];
+            break;
+        case ApolloHolidayOptionButtons:
+            ApolloHolidayButtonsSetEnabled(on);
+            break;
+        case ApolloHolidayOptionCrystalLoader:
+            ApolloHolidaySetCrystalLoaderEnabled(on);
+            break;
+        case ApolloHolidayOptionCandyCaneThreads:
+            ApolloHolidaySetCandyCaneThreadsEnabled(on);
+            break;
+        case ApolloHolidayOptionPeppermintJump:
+            ApolloHolidaySetPeppermintJumpEnabled(on);
+            break;
+        case ApolloHolidayOptionHollyFlairs:
+            ApolloHolidaySetHollyFlairsEnabled(on);
+            break;
+        case ApolloHolidayOptionLights:
+            ApolloHolidaySetLightsEnabled(on);
             break;
         case ApolloHolidayOptionCount:
             break;

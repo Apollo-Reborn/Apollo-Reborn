@@ -12,6 +12,7 @@
 #import "ApolloMetaFeedRowRecovery.h"
 #import "ApolloMultiredditEdit.h"
 #import "ApolloFeedShortcutsAppearance.h"
+#import "ApolloHolidayLights.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
@@ -2831,6 +2832,8 @@ static void ApolloSubredditIndexStyleHeaderView(UIView *header, UITableView *tab
     gradientLayer.locations = usesDuoTrailingRail
         ? @[@0.0, @0.62, @1.0]
         : @[@0.0, @0.93, @1.0];
+    // Holiday > Lights & Ornaments hangs its lights on the line.
+    ApolloHolidayLightsStyleHeaderLine(separator, gradientLayer, usesDuoTrailingRail ? 0.62 : 0.93);
 
     [header bringSubviewToFront:separator];
     [header bringSubviewToFront:label];

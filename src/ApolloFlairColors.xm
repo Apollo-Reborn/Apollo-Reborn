@@ -31,6 +31,7 @@
 // left untouched.
 
 #import "ApolloCommon.h"
+#import "ApolloHolidayEffects.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloOwnCommentFlair.h"
@@ -305,7 +306,9 @@ static BOOL ApolloFlairResolveColors(NSArray *flairs, UIColor **outBackground, U
 static void ApolloFlairSetBackground(id node, UIColor *background) {
     ((void (*)(id, SEL, id))objc_msgSend)(node, @selector(setBackgroundColor:), background);
     ((void (*)(id, SEL, double))objc_msgSend)(node, @selector(setCornerRadius:), 4.0);
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(node, @selector(setClipsToBounds:), YES);
+    // A holly sprig (Holiday > Holly Flairs) hangs over the corner; the corner
+    // radius still rounds the fill without clipping.
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(node, @selector(setClipsToBounds:), !ApolloHolidayHollyKeepsFlairUnclipped(node));
 }
 
 static CGFloat ApolloFlairMaxTextHeight(NSArray *contentNodes) {
@@ -557,6 +560,7 @@ static void ApolloFlairRecoverForModel(id model, NSDictionary *json) {
 // which path issued the grey write. Strict no-op for any flair we never colored
 // and when the feature is off.
 - (void)setBackgroundColor:(UIColor *)color {
+    ApolloHolidayHollyFlairRethemed(self);
     if (!sEnableFlairColors) {
         %orig;
         return;
@@ -582,7 +586,7 @@ static void ApolloFlairRecoverForModel(id model, NSDictionary *json) {
     // geometry ApolloFlairSetBackground normally sets.
     %orig(memo);
     ((void (*)(id, SEL, double))objc_msgSend)(self, @selector(setCornerRadius:), 4.0);
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(self, @selector(setClipsToBounds:), YES);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(self, @selector(setClipsToBounds:), !ApolloHolidayHollyKeepsFlairUnclipped(self));
 
     // Apollo rebuilds the content text nodes on the same re-theme; the rebuilt
     // nodes are fresh and untagged, so the setAttributedText: chokepoint no-ops on
