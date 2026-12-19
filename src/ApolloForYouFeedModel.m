@@ -148,6 +148,20 @@ NSArray<NSDictionary *> *ApolloForYouFeedOrderedChildren(id infoResponse, NSArra
     return ordered;
 }
 
+NSArray<NSDictionary *> *ApolloForYouFeedChildrenExcludingSubreddits(NSArray<NSDictionary *> *children,
+                                                                     NSSet<NSString *> *filteredSubreddits) {
+    if (filteredSubreddits.count == 0) return children;
+    NSMutableArray<NSDictionary *> *kept = [NSMutableArray arrayWithCapacity:children.count];
+    for (NSDictionary *child in children) {
+        id data = child[@"data"];
+        id subreddit = [data isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)data)[@"subreddit"] : nil;
+        if ([subreddit isKindOfClass:[NSString class]] &&
+            [filteredSubreddits containsObject:[(NSString *)subreddit lowercaseString]]) continue;
+        [kept addObject:child];
+    }
+    return kept;
+}
+
 NSDictionary *ApolloForYouFeedListing(NSArray<NSDictionary *> *children, NSString *after) {
     return @{
         @"kind": @"Listing",

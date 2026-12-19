@@ -160,7 +160,7 @@ static NSArray *ApolloGallerySourceArray(UIViewController *owner, const char *na
     return [links copy];
 }
 
-static NSArray *ApolloGallerySourceLinks(UIViewController *owner) {
+NSArray *ApolloGallerySourceLinks(UIViewController *owner) {
     return ApolloGallerySourceArray(owner, "links", NO);
 }
 
