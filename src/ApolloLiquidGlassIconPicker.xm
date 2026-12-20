@@ -4370,13 +4370,25 @@ static void LGNormalizeNativeIconCellBackground(UITableViewCell *cell,
 }
 
 // Not viewWillDisappear: a cancelled swipe-back hasn't left the pack.
+//
+// Nor has a Duo fold: it takes this screen off one pane's stack and puts it on
+// another's a layout pass later, with a viewDidDisappear: in between. So the
+// dots clear a moment after, and only if the pack isn't back on screen by then
+// (a popped pack is gone or off its window; a tab switch leaves it windowless).
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     if (_didEnterBackgroundObserver) {
         [NSNotificationCenter.defaultCenter removeObserver:_didEnterBackgroundObserver];
         _didEnterBackgroundObserver = nil;
     }
-    [self lg_markNewIconsSeen];
+    const LGRuntimeGroup *group = LGGroupAt(_gi);
+    if (!group) return;
+    NSString *title = group->title;
+    __weak LGGroupIconsViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakSelf.viewIfLoaded.window) return;
+        ApolloNewSettingsScreenSeen(title);
+    });
 }
 
 - (void)viewDidLayoutSubviews {
