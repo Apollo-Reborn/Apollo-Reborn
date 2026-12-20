@@ -5,15 +5,17 @@
 //
 // The snowfall is one touch-through view per app window, raised with a large
 // zPosition so presented screens (added later as window subviews) stay under
-// it without re-ordering subviews. It pauses while fullscreen media or a
-// screen another process draws (pickers, share sheet, Mail, Safari) is up, in
-// Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
+// it without re-ordering subviews. It pauses while fullscreen media, Gallery
+// View or a screen another process draws (pickers, share sheet, Mail, Safari)
+// is up, in Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <SafariServices/SafariServices.h>
 #import <objc/runtime.h>
 #import "ApolloCommon.h"
+#import "ApolloGalleryImageViewer.h"
+#import "ApolloGalleryViewController.h"
 #import "ApolloHolidaySnow.h"
 #import "ApolloSnow.h"
 #import "ApolloState.h"
@@ -1190,6 +1192,20 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %end
 %end
 
+// Resuming restarts the emitter, so it waits a main-queue turn: restarted
+// inside a screen's own dismissal (Done in Post & Comments' Full Screen), the
+// emitter layer never drew another flake, whatever was set on it later.
+static BOOL sApolloHolidaySnowResumeQueued;
+
+static void ApolloHolidaySnowQueueResume(void) {
+    if (sApolloHolidaySnowResumeQueued) return;
+    sApolloHolidaySnowResumeQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sApolloHolidaySnowResumeQueued = NO;
+        if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    });
+}
+
 %group ApolloHolidaySnowMedia
 %hook _TtC6Apollo21MediaViewerController
 - (void)viewWillAppear:(BOOL)animated {
@@ -1200,7 +1216,7 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     [sApolloHolidaySnowPausingScreens removeObject:(id)self];
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    if (sHolidaySnowfallEnabled) ApolloHolidaySnowQueueResume();
 }
 %end
 %end
@@ -1217,6 +1233,13 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 // keyboard's suggestion bar uses it too and doesn't report disappearing when the
 // keyboard closes, so typing once would leave the snow off.
 static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
+    // Gallery View's grid is all media, like the fullscreen viewer, and so is
+    // its pager full screen. The pager embedded in the Duo's Post & Comments
+    // column keeps the snow, which stops once that column opens it full screen.
+    if ([controller isKindOfClass:ApolloGalleryViewController.class]) return YES;
+    if ([controller isKindOfClass:ApolloGalleryImageViewer.class]) {
+        return !((ApolloGalleryImageViewer *)controller).embedded;
+    }
     if ([controller isKindOfClass:PHPickerViewController.class] ||
         [controller isKindOfClass:UIDocumentPickerViewController.class] ||
         [controller isKindOfClass:UIActivityViewController.class] ||
@@ -1250,7 +1273,7 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
     [sApolloHolidaySnowPausingScreens removeObject:self];
     if (!sHolidaySnowfallEnabled) return;
     ApolloLog(@"[HolidaySnow] Resumed after %@", NSStringFromClass([self class]));
-    ApolloHolidaySnowSyncAllWindows();
+    ApolloHolidaySnowQueueResume();
 }
 %end
 %end
