@@ -64,6 +64,15 @@ BOOL ApolloTranslationPrefetchCommentsForInsertion(id commentsController, NSArra
 // translation to use. Disarm with the token (nil is a no-op).
 id ApolloTranslationArmInsertedComments(id commentsController, NSArray *things);
 void ApolloTranslationDisarmInsertedComments(id token);
+
+// The composer Translate button's online leg: `text` (the user's own, already
+// placeholder-protected) into `targetLanguage` through the provider chosen in
+// Translation settings, with the usual fallback to another provider. Ignores
+// the Don't Translate list. Apple as the provider counts as Google (the
+// composer runs Apple Translate itself). `provider` names who translated it
+// ("google", "microsoft", "libre"). Main-queue callback.
+void ApolloTranslationTranslateUserText(NSString *text, NSString *targetLanguage,
+                                        void (^completion)(NSString *translated, NSString *provider, NSError *error));
 __END_DECLS
 
 #if APOLLO_SIM_BUILD

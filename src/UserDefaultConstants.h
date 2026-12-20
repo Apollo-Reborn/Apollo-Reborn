@@ -621,6 +621,16 @@ static NSString *const UDKeyTranslationSkipLanguages = @"TranslationSkipLanguage
 // has no effect while Bulk Translation is on, since that already removes the
 // native Translate action from the sheet. Default OFF via registerDefaults.
 static NSString *const UDKeyAppleTranslateSheet = @"AppleTranslateSheet";
+// Composer Translate button (ApolloComposerTranslate.xm): translates the text
+// being written into another language. Default ON via registerDefaults.
+static NSString *const UDKeyComposerTranslateButton = @"ComposerTranslateButton";
+// Which engine it uses: "auto" (default: Apple Intelligence, then Apple
+// Translate when the language is on the phone, then the Translation provider),
+// "ai", "apple" or "online" (the Translation provider, with its fallback).
+static NSString *const UDKeyComposerTranslateEngine = @"ComposerTranslateEngine";
+// Array<String>: the languages last picked from the button, newest first. Not a
+// setting; the button's menu offers them again.
+static NSString *const UDKeyComposerTranslateRecentLanguages = @"ComposerTranslateRecentLanguages";
 
 // On-device AI summaries (Apple FoundationModels, iOS 26+). Off by default.
 static NSString *const UDKeyEnableAISummaries = @"EnableAISummaries";

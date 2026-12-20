@@ -238,7 +238,8 @@ final class ApolloAppleTranslationCoordinator: ObservableObject {
         }
     }
 
-    private static func hostBridgeTranslate(text: String, source: String, target: String) async throws -> String {
+    // Also the composer Translate button's sim path (ApolloComposerTranslation.swift).
+    static func hostBridgeTranslate(text: String, source: String, target: String) async throws -> String {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:8765/translate")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
