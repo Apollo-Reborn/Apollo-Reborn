@@ -1192,9 +1192,10 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %end
 %end
 
-// Resuming restarts the emitter, so it waits a main-queue turn: restarted
-// inside a screen's own dismissal (Done in Post & Comments' Full Screen), the
-// emitter layer never drew another flake, whatever was set on it later.
+// Resuming waits a main-queue turn and brings the snowfall back as a new view:
+// a stopped emitter restarted inside a screen's own dismissal (Done in Post &
+// Comments' Full Screen), and now and then a turn later too (back from Gallery
+// View), never drew another flake, whatever was set on it later.
 static BOOL sApolloHolidaySnowResumeQueued;
 
 static void ApolloHolidaySnowQueueResume(void) {
@@ -1202,7 +1203,14 @@ static void ApolloHolidaySnowQueueResume(void) {
     sApolloHolidaySnowResumeQueued = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         sApolloHolidaySnowResumeQueued = NO;
-        if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+        if (!sHolidaySnowfallEnabled) return;
+        if (ApolloHolidaySnowShouldFall()) {
+            for (UIWindow *window in ApolloAllWindows()) {
+                [objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey) removeFromSuperview];
+                objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+        ApolloHolidaySnowSyncAllWindows();
     });
 }
 
