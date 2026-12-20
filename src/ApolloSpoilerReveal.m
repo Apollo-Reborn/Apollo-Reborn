@@ -141,15 +141,9 @@ BOOL ApolloSpoilerTextIsUniqueAmong(NSAttributedString *text, NSArray<NSAttribut
     return YES;
 }
 
-NSString *ApolloSpoilerCommentForMarkdown(NSString *markdown, NSDictionary<NSString *, NSString *> *bodyByComment) {
+NSString *ApolloSpoilerCommentForSelectText(NSString *markdown, NSString *menuComment, NSString *menuCommentBody) {
     if (![markdown isKindOfClass:[NSString class]] || markdown.length == 0) return nil;
-    if (![bodyByComment isKindOfClass:[NSDictionary class]]) return nil;
-    __block NSString *match = nil;
-    __block BOOL ambiguous = NO;
-    [bodyByComment enumerateKeysAndObjectsUsingBlock:^(NSString *comment, NSString *body, BOOL *stop) {
-        if (![body isKindOfClass:[NSString class]] || ![body isEqualToString:markdown]) return;
-        if (match) { ambiguous = YES; *stop = YES; return; }
-        match = comment;
-    }];
-    return ambiguous ? nil : match;
+    if (![menuComment isKindOfClass:[NSString class]] || menuComment.length == 0) return nil;
+    if (![menuCommentBody isKindOfClass:[NSString class]] || ![menuCommentBody isEqualToString:markdown]) return nil;
+    return menuComment;
 }

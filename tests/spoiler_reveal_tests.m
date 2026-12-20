@@ -140,15 +140,33 @@ static void TestAnotherCommentsSpoilerIsNeverCopied(void) {
     }
 }
 
-static void TestCommentForMarkdown(void) {
-    NSDictionary *bodies = @{@"t1_a": @"The winner is >!Alice!<", @"t1_c": @"Other >!x!<"};
-    CHECK([ApolloSpoilerCommentForMarkdown(@"The winner is >!Alice!<", bodies) isEqualToString:@"t1_a"],
-          "unique body matches its comment");
-    CHECK(ApolloSpoilerCommentForMarkdown(@"The winner is >!Bob!<", bodies) == nil, "another body matches nothing");
-    CHECK(ApolloSpoilerCommentForMarkdown(nil, bodies) == nil, "no markdown, no comment");
-    CHECK(ApolloSpoilerCommentForMarkdown(@"", bodies) == nil, "empty markdown, no comment");
-    NSDictionary *twins = @{@"t1_a": @">!Alice!<", @"t1_d": @">!Alice!<"};
-    CHECK(ApolloSpoilerCommentForMarkdown(@">!Alice!<", twins) == nil, "two comments with one body are ambiguous");
+// Jordan's case (PR #1890 review): comments A and B are both
+// "Answer: >!red!<" and only A is revealed. Select Text is tied to the comment
+// whose action menu opened it, so B's stays hidden and A's still shows the
+// answer; matching by body alone picked A for both.
+static void TestSelectTextUsesTheMenusComment(void) {
+    NSString *markdown = @"Answer: >!red!<";
+    NSAttributedString *liveA = Render(@[B(@"Answer:"), R(@"red")], kBodyFont, kBodyColor);
+    NSAttributedString *selectText = Render(@[B(@"Answer:"), H(@"red")], kBodyFont, kBodyColor);
+    NSDictionary *revealed = @{@"t1_a": @[liveA]};
+
+    NSString *fromB = ApolloSpoilerCommentForSelectText(markdown, @"t1_b", markdown);
+    CHECK([fromB isEqualToString:@"t1_b"], "B's menu ties Select Text to B");
+    NSAttributedString *copyB = ApolloSpoilerRevealCopy(selectText, fromB, revealed);
+    CHECK(copyB == nil, "Select Text on B stays hidden: %s", copyB.string.UTF8String);
+
+    NSString *fromA = ApolloSpoilerCommentForSelectText(markdown, @"t1_a", markdown);
+    NSAttributedString *copyA = ApolloSpoilerRevealCopy(selectText, fromA, revealed);
+    CHECK([copyA.string containsString:@"red"] && ![copyA.string containsString:@"SPOILER"],
+          "Select Text on A shows the answer: %s", copyA.string.UTF8String);
+
+    // A menu comment whose body isn't the text Select Text shows (the menu
+    // was for something else) ties nothing.
+    CHECK(ApolloSpoilerCommentForSelectText(markdown, @"t1_a", @"Something else >!x!<") == nil, "other body, no comment");
+    CHECK(ApolloSpoilerCommentForSelectText(markdown, nil, markdown) == nil, "no menu comment, no comment");
+    CHECK(ApolloSpoilerCommentForSelectText(markdown, @"", markdown) == nil, "empty menu comment, no comment");
+    CHECK(ApolloSpoilerCommentForSelectText(nil, @"t1_a", markdown) == nil, "no markdown, no comment");
+    CHECK(ApolloSpoilerCommentForSelectText(@"", @"t1_a", @"") == nil, "empty markdown, no comment");
 }
 
 // Two text nodes of one comment that look alike (here two spoiler-only
@@ -176,7 +194,7 @@ int main(void) {
         TestOtherCommentsAreLeftAlone();
         TestNothingRevealedMeansNoChange();
         TestAnotherCommentsSpoilerIsNeverCopied();
-        TestCommentForMarkdown();
+        TestSelectTextUsesTheMenusComment();
         TestLookAlikeNodeInTheSameComment();
     }
     if (sFailures) { fprintf(stderr, "%d failure(s)\n", sFailures); return 1; }

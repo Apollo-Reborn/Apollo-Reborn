@@ -53,12 +53,14 @@ NSAttributedString *_Nullable ApolloSpoilerRevealCopy(
 // that are unique in their comment are recorded as revealed.
 BOOL ApolloSpoilerTextIsUniqueAmong(NSAttributedString *text, NSArray<NSAttributedString *> *others);
 
-// The comment whose raw markdown body is `markdown`, out of `bodyByComment`
-// (fullname -> body), or nil when none or more than one has that body. Select
-// Text is given the markdown of the comment it was opened for, not the comment
-// itself, so this is how its text view is tied back to a comment.
-NSString *_Nullable ApolloSpoilerCommentForMarkdown(NSString *_Nullable markdown,
-                                                    NSDictionary<NSString *, NSString *> *bodyByComment);
+// The comment Select Text renders: `menuComment` (the fullname of the comment
+// whose action menu opened last) while its raw markdown body
+// `menuCommentBody` is exactly `markdown`, the text Select Text was given;
+// nil otherwise. Select Text gets only the markdown, and two comments can share
+// one body, so it is tied to the comment whose menu opened it, never to some
+// other comment with the same body.
+NSString *_Nullable ApolloSpoilerCommentForSelectText(NSString *_Nullable markdown, NSString *_Nullable menuComment,
+                                                      NSString *_Nullable menuCommentBody);
 
 #ifdef __cplusplus
 }

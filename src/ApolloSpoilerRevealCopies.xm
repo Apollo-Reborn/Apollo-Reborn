@@ -18,15 +18,22 @@
 //     node is in the cell, so the copy is made when that cell lays out, keyed
 //     by the cell's own `comment`.
 //   * Select Text (SelectModeViewController) holds the comment's raw markdown,
-//     not the comment, so its text view is tied to the one revealed comment
-//     with exactly that body.
+//     not the comment. It is tied to the comment whose action menu (•••, long
+//     press or context menu) opened it, and only while that comment's body is
+//     exactly that markdown. Two comments can share a body, so the body alone
+//     never picks the comment.
 // A revealed spoiler is only recorded when no other text node of the same
 // comment looks like the one it's in (same spoiler count and text around the
 // spoilers), so it can't land in the wrong paragraph either. When a rendering
-// can't be tied to a comment that way, its spoilers stay hidden. Nothing is remembered past the node that shows it: when that comment
-// cell goes away, or the reader taps the spoiler to hide it again, the copies
-// go back to Apollo's own behaviour. A spoiler that was never revealed still
-// renders as Apollo's pill everywhere.
+// can't be tied to a comment that way, its spoilers stay hidden.
+//
+// Only those copies change. A row of the comments list (a cell with an
+// owningNode) is never rewritten: collapsing and expanding a comment rebuilds
+// its row, and a copied spoiler there would be plain text that can't be hidden
+// again. Nothing is remembered past the node that shows it: when that node
+// leaves the screen or goes away, or the reader taps the spoiler to hide it
+// again, the copies go back to Apollo's own behaviour. A spoiler that was
+// never revealed still renders as Apollo's pill everywhere.
 //
 // The node a spoiler was revealed in is never rewritten itself, so Apollo's own
 // tap-to-hide keeps working there.
@@ -46,7 +53,6 @@
 
 @interface ApolloSpoilerRevealedEntry : NSObject
 @property (nonatomic, copy) NSString *comment;        // fullname, e.g. t1_abc
-@property (nonatomic, copy) NSString *body;           // raw markdown, may be nil
 @property (nonatomic, copy) NSAttributedString *text; // what the node shows
 @end
 
@@ -68,6 +74,11 @@ static _Atomic NSUInteger sApolloSpoilerRevealedCount = 0;
 static char kApolloSpoilerCopyCommentKey;
 
 static Class sApolloSpoilerSelectModeClass;
+
+// The RDKComment whose action menu (•••, long press, context menu) opened
+// last: the comment a Select Text opened from that menu renders. Weak, and
+// only touched on the main thread (menus and Select Text are UIKit).
+static __weak id sApolloSpoilerMenuComment;
 
 static BOOL ApolloSpoilerAnyRevealed(void) {
     return atomic_load_explicit(&sApolloSpoilerRevealedCount, memory_order_acquire) > 0;
@@ -100,10 +111,19 @@ static id ApolloSpoilerCellForAttachedNode(id node) {
     return nil;
 }
 
-// The RDKComment of the CommentCellNode `node` sits in, or nil.
-static id ApolloSpoilerCommentForAttachedNode(id node) {
-    id cell = ApolloSpoilerCellForAttachedNode(node);
-    return cell ? ApolloObjectIvar(cell, "comment") : nil;
+// YES for a row of a list (the comments list): Texture gives a cell in a
+// table or collection its owningNode. The cells Share as Image and the
+// long-press preview make stand alone and have none.
+static BOOL ApolloSpoilerCellIsListRow(id cell) {
+    if (!cell || ![cell respondsToSelector:@selector(owningNode)]) return NO;
+    return ((id (*)(id, SEL))objc_msgSend)(cell, @selector(owningNode)) != nil;
+}
+
+// YES while `node` is on screen. Texture's isInHierarchy takes the node's own
+// lock, so never call this with sApolloSpoilerRevealedLock held.
+static BOOL ApolloSpoilerNodeIsOnScreen(id node) {
+    if (![node respondsToSelector:@selector(isInHierarchy)]) return YES;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(node, @selector(isInHierarchy));
 }
 
 static void ApolloSpoilerCollectBodyTextNodes(id bodyNode, NSMutableArray *out);
@@ -123,31 +143,34 @@ static BOOL ApolloSpoilerTextIsUniqueInCell(id node, id cell, NSAttributedString
     return ApolloSpoilerTextIsUniqueAmong(text, others);
 }
 
-// Revealed texts by comment, leaving out `node`'s own, and (when `bodies` is
-// given) each comment's raw markdown.
-static NSDictionary<NSString *, NSArray<NSAttributedString *> *> *
-ApolloSpoilerRevealedSnapshot(id node, NSDictionary<NSString *, NSString *> **bodies) {
-    if (bodies) *bodies = @{};
+// Revealed texts by comment, leaving out `node`'s own and those of nodes that
+// are off screen (a revealed comment scrolled away, or a row that was rebuilt).
+static NSDictionary<NSString *, NSArray<NSAttributedString *> *> *ApolloSpoilerRevealedSnapshot(id node) {
     if (!ApolloSpoilerAnyRevealed()) return @{};
-    NSMutableDictionary<NSString *, NSMutableArray<NSAttributedString *> *> *texts = [NSMutableDictionary dictionary];
-    NSMutableDictionary<NSString *, NSString *> *bodyByComment = [NSMutableDictionary dictionary];
-    NSUInteger live = 0;
+    NSMutableArray *nodes = [NSMutableArray array];
+    NSMutableArray<ApolloSpoilerRevealedEntry *> *entries = [NSMutableArray array];
     os_unfair_lock_lock(&sApolloSpoilerRevealedLock);
     for (id key in sApolloSpoilerRevealedEntries) {
         ApolloSpoilerRevealedEntry *entry = [sApolloSpoilerRevealedEntries objectForKey:key];
         if (!entry) continue;
-        live++;
-        if (key == node) continue;
+        [nodes addObject:key];
+        [entries addObject:entry];
+    }
+    // Deallocated nodes are gone from the table by now; once none are left,
+    // the hooks go back to skipping the lock, and the table drops its slots.
+    atomic_store_explicit(&sApolloSpoilerRevealedCount, nodes.count, memory_order_release);
+    if (nodes.count == 0) [sApolloSpoilerRevealedEntries removeAllObjects];
+    os_unfair_lock_unlock(&sApolloSpoilerRevealedLock);
+
+    NSMutableDictionary<NSString *, NSMutableArray<NSAttributedString *> *> *texts = [NSMutableDictionary dictionary];
+    for (NSUInteger index = 0; index < nodes.count; index++) {
+        id recorded = nodes[index];
+        if (recorded == node || !ApolloSpoilerNodeIsOnScreen(recorded)) continue;
+        ApolloSpoilerRevealedEntry *entry = entries[index];
         NSMutableArray *list = texts[entry.comment];
         if (!list) texts[entry.comment] = list = [NSMutableArray array];
         [list addObject:entry.text];
-        if (entry.body) bodyByComment[entry.comment] = entry.body;
     }
-    // Deallocated nodes are gone from the table by now; once none are left,
-    // the hooks go back to skipping the lock.
-    atomic_store_explicit(&sApolloSpoilerRevealedCount, live, memory_order_release);
-    os_unfair_lock_unlock(&sApolloSpoilerRevealedLock);
-    if (bodies) *bodies = bodyByComment;
     return texts;
 }
 
@@ -177,7 +200,6 @@ static void ApolloSpoilerRevealedRecord(id node, NSAttributedString *text) {
         } else if (fullName) {
             entry = [ApolloSpoilerRevealedEntry new];
             entry.comment = fullName;
-            entry.body = ApolloSpoilerCommentBody(comment);
             entry.text = text;
         } else {
             ApolloLog(@"[SpoilerReveal] revealed spoiler in text node %p has no comment, not recorded", node);
@@ -195,12 +217,15 @@ static void ApolloSpoilerRevealedRecord(id node, NSAttributedString *text) {
     os_unfair_lock_unlock(&sApolloSpoilerRevealedLock);
 }
 
-// The comment a markdown text node renders: the one its cell was laid out
-// for, else the cell it is in.
+// The comment a markdown text node renders a copy of: the one its cell was
+// laid out for, else the cell it is in. nil for a row of the comments list,
+// which only ever shows Apollo's own text.
 static NSString *ApolloSpoilerCommentForTextNode(id node) {
     NSString *assigned = objc_getAssociatedObject(node, &kApolloSpoilerCopyCommentKey);
     if (assigned) return assigned;
-    return ApolloSpoilerCommentFullName(ApolloSpoilerCommentForAttachedNode(node));
+    id cell = ApolloSpoilerCellForAttachedNode(node);
+    if (!cell || ApolloSpoilerCellIsListRow(cell)) return nil;
+    return ApolloSpoilerCommentFullName(ApolloObjectIvar(cell, "comment"));
 }
 
 %hook ASTextNode
@@ -221,7 +246,7 @@ static NSString *ApolloSpoilerCommentForTextNode(id node) {
     if (ApolloSpoilerAnyRevealed()) {
         NSString *comment = ApolloSpoilerCommentForTextNode(self);
         if (comment) {
-            copied = ApolloSpoilerRevealCopy(attributedText, comment, ApolloSpoilerRevealedSnapshot(self, NULL));
+            copied = ApolloSpoilerRevealCopy(attributedText, comment, ApolloSpoilerRevealedSnapshot(self));
         }
     }
     if (copied) {
@@ -267,18 +292,26 @@ static void ApolloSpoilerCollectBodyTextNodes(id bodyNode, NSMutableArray *out) 
     ApolloSpoilerCollectMarkdownTextNodes(bodyNode, 0, out);
 }
 
+// Remembers the comment whose action menu is opening (see
+// sApolloSpoilerMenuComment). Anything that isn't an RDKComment clears it.
+static void ApolloSpoilerNoteMenuComment(id comment) {
+    if (![NSThread isMainThread]) return;
+    sApolloSpoilerMenuComment = ApolloSpoilerCommentFullName(comment) ? comment : nil;
+}
+
 %hook _TtC6Apollo15CommentCellNode
 
 // Share as Image and the long-press preview make their own cell for the
 // comment, and its body text is set before the text node is in the cell. When
 // the cell lays out, the text is in its bodyNode, so this is where a copy
 // learns which comment it renders. Only cells of a comment with a revealed
-// spoiler do anything here.
+// spoiler do anything here. Rows of the comments list are left alone (see the
+// top of this file): this also runs when a collapsed comment's row is rebuilt.
 - (id)layoutSpecThatFits:(struct ApolloTextureSizeRange)constrainedSize {
-    if (ApolloSpoilerAnyRevealed()) {
+    if (ApolloSpoilerAnyRevealed() && !ApolloSpoilerCellIsListRow(self)) {
         NSString *comment = ApolloSpoilerCommentFullName(ApolloObjectIvar(self, "comment"));
         NSDictionary<NSString *, NSArray<NSAttributedString *> *> *revealed =
-            comment ? ApolloSpoilerRevealedSnapshot(nil, NULL) : nil;
+            comment ? ApolloSpoilerRevealedSnapshot(nil) : nil;
         if (comment && revealed[comment]) {
             NSMutableArray *textNodes = [NSMutableArray array];
             ApolloSpoilerCollectBodyTextNodes(ApolloObjectIvar(self, "bodyNode"), textNodes);
@@ -294,6 +327,29 @@ static void ApolloSpoilerCollectBodyTextNodes(id bodyNode, NSMutableArray *out) 
             }
         }
     }
+    return %orig;
+}
+
+// The comment's ••• button and long press open its action menu, which offers
+// Select Text.
+- (void)moreOptionsTappedWithSender:(id)sender {
+    ApolloSpoilerNoteMenuComment(ApolloObjectIvar(self, "comment"));
+    %orig;
+}
+
+- (void)longPressedWithGestureRecognizer:(UIGestureRecognizer *)recognizer {
+    ApolloSpoilerNoteMenuComment(ApolloObjectIvar(self, "comment"));
+    %orig;
+}
+
+%end
+
+// The context menu (press and hold on iOS 13+) is CommentSectionController's.
+%hook _TtC6Apollo24CommentSectionController
+
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                        configurationForMenuAtLocation:(CGPoint)location {
+    ApolloSpoilerNoteMenuComment(ApolloObjectIvar(self, "comment"));
     return %orig;
 }
 
@@ -317,19 +373,20 @@ static id ApolloSpoilerSelectModeControllerForView(UIView *view) {
 // Select Text puts the comment's rendered markdown, spoiler runs included, into
 // a plain UITextView in a SelectModeViewController. Any other text view is left
 // alone: only Apollo's markdown renderer adds the Spoiler attribute, and only
-// SelectModeViewController carries the markdown that ties the text to a comment.
+// SelectModeViewController carries the markdown that ties the text to the
+// comment whose menu opened it (sApolloSpoilerMenuComment).
 - (void)setAttributedText:(NSAttributedString *)attributedText {
     NSAttributedString *copied = nil;
-    if (ApolloSpoilerAnyRevealed() && ApolloSpoilerRuns(attributedText).count > 0) {
+    if (ApolloSpoilerAnyRevealed() && [NSThread isMainThread] && ApolloSpoilerRuns(attributedText).count > 0) {
         id controller = ApolloSpoilerSelectModeControllerForView(self.superview);
         NSString *markdown = controller ? ApolloReadSwiftStringIvar(controller, "markdown") : nil;
-        NSDictionary<NSString *, NSString *> *bodies = nil;
-        NSDictionary<NSString *, NSArray<NSAttributedString *> *> *revealed = ApolloSpoilerRevealedSnapshot(nil, &bodies);
-        NSString *comment = ApolloSpoilerCommentForMarkdown(markdown, bodies);
-        copied = ApolloSpoilerRevealCopy(attributedText, comment, revealed);
+        id menuComment = sApolloSpoilerMenuComment;
+        NSString *comment = ApolloSpoilerCommentForSelectText(markdown, ApolloSpoilerCommentFullName(menuComment),
+                                                              ApolloSpoilerCommentBody(menuComment));
+        copied = comment ? ApolloSpoilerRevealCopy(attributedText, comment, ApolloSpoilerRevealedSnapshot(nil)) : nil;
         if (!comment) {
-            ApolloLog(@"[SpoilerReveal] text view %p not tied to a revealed comment (controller=%d, markdown %lu chars)",
-                      self, controller != nil, (unsigned long)markdown.length);
+            ApolloLog(@"[SpoilerReveal] text view %p not tied to the menu's comment (controller=%d, menu comment=%d, markdown %lu chars)",
+                      self, controller != nil, menuComment != nil, (unsigned long)markdown.length);
         }
     }
     if (copied) {
