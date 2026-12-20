@@ -528,8 +528,6 @@ void ApolloHolidaySetCandyCaneThreadsEnabled(BOOL enabled) {
 
 static char kPeppermintViewKey;
 static char kPeppermintNewKey;
-static NSHashTable<UIButton *> *sPeppermintButtons;
-
 // Apollo masks the 70 pt button to a centered 44 pt circle (an image mask,
 // measured at runtime); the rest is touch target. The art is drawn half a
 // point past the mask's edge so the accent fill behind it can't fringe.
@@ -545,7 +543,6 @@ BOOL ApolloHolidayPeppermintActive(void) {
 
 void ApolloHolidayPeppermintStyleJumpButton(UIButton *button) {
     if (!button) return;
-    HolidayTrack(&sPeppermintButtons, button);
     UIImageView *mint = objc_getAssociatedObject(button, &kPeppermintViewKey);
     if (!sHolidayPeppermintJumpEnabled) {
         if (!mint) return;

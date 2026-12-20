@@ -39,6 +39,7 @@
 - (BOOL)isNodeLoaded;
 - (CGRect)frame;
 - (void)setFrame:(CGRect)frame;
+- (CATransform3D)transform;
 @end
 
 @interface ASImageNode : ASDisplayNode
@@ -413,16 +414,11 @@ static BOOL HolidayFoundIcon(ASButtonNode *button, UIImage *image, ApolloHoliday
     return YES;
 }
 
-// Apollo colors the score orange while upvoted and blue-violet while
-// downvoted; that hue is the vote.
-static BOOL HolidayTitleIsDownvote(NSAttributedString *title) {
-    if (title.length == 0) return NO;
-    UIColor *color = [title attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
-    if (![color isKindOfClass:UIColor.class]) return NO;
-    color = [color resolvedColorWithTraitCollection:UITraitCollection.currentTraitCollection];
-    CGFloat hue = 0, saturation = 0, brightness = 0, alpha = 0;
-    if (![color getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha]) return NO;
-    return saturation > 0.3 && hue > 0.55 && hue < 0.8;
+// Apollo gives a downvoted score's arrow its half turn right before it sets
+// the score's title, so the turn is the vote. (The title's color isn't: some
+// themes' plain text is blue-violet too.)
+static BOOL HolidayScoreIsDownvote(ASButtonNode *button) {
+    return button.imageNode.transform.m11 < 0;
 }
 
 #pragma mark - Media viewer
@@ -599,7 +595,7 @@ void ApolloHolidayButtonsSetEnabled(BOOL enabled) {
     %orig;
     NSNumber *points = objc_getAssociatedObject(self, &kPointsKey);
     if (!points || state != 0) return;
-    BOOL down = HolidayTitleIsDownvote(title);
+    BOOL down = HolidayScoreIsDownvote((ASButtonNode *)self);
     if (down == points.boolValue) return;
     objc_setAssociatedObject(self, &kPointsKey, @(down), OBJC_ASSOCIATION_RETAIN);
     if (sHolidayButtonsEnabled && objc_getAssociatedObject(self, &kPlainArtKey)) {
