@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "version": "4.2.2",
+  "headline": "What's New in Apollo Reborn",
+  "items": [
+    { "icon": "gift.fill", "title": "Holiday in One Place", "subtitle": "All the holiday extras now sit in Theme Manager → Reborn Themes, with one switch and a slider for the snow." },
+    { "icon": "hand.tap.fill", "title": "Press, Hold and Slide", "subtitle": "Hold •••, Sort or the feed title and slide to an option before letting go, like iOS menus." },
+    { "icon": "magnifyingglass", "title": "Search Bars Your Way", "subtitle": "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
+    { "icon": "speedometer", "title": "A Smoother Feed", "subtitle": "The feed no longer freezes for a moment each time more posts load, however far you scroll." },
+    { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." }
+  ]
+}

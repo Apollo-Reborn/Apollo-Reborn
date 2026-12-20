@@ -4,6 +4,42 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v4.2.2] - 2026-12-??
+
+### Features
+
+- Put the **Holiday** extras on one page under Settings → Appearance → Theme Manager → **Reborn Themes** → Holiday, with a **Holiday Theme** switch for all of them and a **Snowfall** slider for how much snow falls (#1936: @icpryde)
+  - The slider's middle is today's amount and the right end is four times that; dragging it all the way left turns Snowfall off
+  - **Subreddit List Icons** replaces the Holiday choice in Feed Shortcuts → Icon Style, and your holiday settings carry over
+- Cap the **iPhone Duo** side rail's Back button and its trophy and ••• pill with **Snow on Tab Bar** too; the caps follow the buttons through presses, menus and folds (#1905: @IllIIllIllIllII)
+- Press and hold **•••**, **Sort** and the other menu buttons in the navigation bar, or the **feed title**, and slide to an option before letting go, the way iOS menus work, instead of the menu opening only once you lift your finger (#1921: @icpryde)
+  - Works on Liquid Glass, with both subreddit switcher styles. With Collapse Navigation Actions on, a tap on ••• still expands the buttons and a hold opens its menu
+- Add a **Search Bars** setting under Settings → Apollo Reborn → Interface → Display & Navigation on Liquid Glass: keep the search field under feed titles and Find in Comments in threads (**On**), hide them until you pull down (**Hidden**), or turn them **Off** (#1899: @IllIIllIllIllII, @Dragooon)
+  - With Off, ••• → Find in Comments still opens a search bar for that one search, and Settings' own search field hides like Hidden instead
+
+### Fixes
+
+- Attach photos in the **comment composer** again, instead of "Error Uploading Album … Reddit did not provide upload fields", on API-key and API-Key-Free accounts (#1934: @EricKirschenmann, @icpryde)
+- Stop the **feed** freezing for a moment each time more posts load, a freeze that grew the further you scrolled and could make a tap to stop the feed land late (#1926: @icpryde)
+- Bring back **Download Video…** in the hold menu of feed videos and the video at the top of a post, between Save Video and Share (#1917: @Thetromboneman1)
+- Unmute the video in **Gallery View**'s viewer and in the **iPhone Duo**'s post column with a **volume button**, as the feed and the fullscreen viewer already do (#1932: @icpryde)
+- Leave subreddits on your **Filtered Subreddits** list out of **For You**, as on All Posts and Popular, and move on to the next page when a whole page is filtered (#1924: @icpryde)
+- Keep the **subreddits you moderate** when Reddit fails to answer one of the requests for them after a launch or sign-in, instead of the Moderator section, Moderator Posts and mod tools disappearing until a refresh (#1928: @icpryde)
+- Show the lock from the first frame when you come back to Apollo the first time after turning on **Lock with Face ID & Passcode**, instead of the feed showing for a moment (#1931: @icpryde)
+- Spread **NSFW posts** through r/all with **All+** on, instead of an occasional run of dozens in a row when one post on a page ranked far below the rest (#1933: @icpryde)
+- Suggest subreddits in the **Search** tab when a whole word goes in at once, as with a paste or dictation, instead of only the ones Apollo already knew (#1923: @icpryde)
+- Animate opening and closing a **multireddit** in the Subreddits list again: the arrow flips and its subreddits slide in and out instead of popping (#1914: @icpryde, @ayelvs)
+- Keep the **favorite star** on the right in the Subreddits list when Hide Bars on Scroll hides the bars with Liquid Glass off, instead of one landing on top of a subreddit's name (#1909: @icpryde)
+- Dim read post titles in every **Theme Gallery** theme, so you can tell read posts from unread ones; in 65 of the 100 theme modes they looked almost the same (#1900: @icpryde)
+- Pause **Snowfall** while the photo picker, the Files picker or the share sheet is open, so taps work in them again on a device, such as picking a photo, saving a backup or sending from Messages (#1902, #1915: @IllIIllIllIllII, @EricKirschenmann)
+- With **Use GraphQL (Beta)** on, show a subreddit's banner and its sharp icon, draw pictures and videos in post text and comments instead of "[Unknown Image]", and stop a subreddit you left or joined snapping back when you reopen it (#1929, #1937: @DeltAndy123)
+  - A "more replies" row that fails to load tries once more instead of staying put until a pull to refresh
+- Hide the tab bar on the first scroll down from the top with **Hide Bars on Scroll** set to Left or Right, instead of it staying up after you go Back (#1920: @IllIIllIllIllII)
+- Keep your place in a thread's comments when you fold or unfold the **iPhone Duo**, instead of the first fold jumping to the top of the thread and later unfolds moving it a few lines (#1925: @icpryde)
+- Bring the tab names back when **Icon-Only Tab Bar** is turned off on the **iPhone Duo** after the side rail has shown, even while the bar is minimized (#1919: @IllIIllIllIllII)
+- Keep **Back**'s glass bubble in the **iPhone Duo**'s side rail after a menu or a scroll with Collapse Navigation Actions on (#1918: @IllIIllIllIllII)
+- Fix **Icon-Only Tab Bar** on the iPad with Liquid Glass off or on iPadOS 18: the icons are whole and evenly spaced, and turning it off brings the tab names back (#1922: @icpryde)
+
 ## [v4.2.1] - 2026-12-14
 
 ### Features
@@ -1421,6 +1457,7 @@ There are currently a few limitations:
 ## [v1.0.0] - 2023-10-13
 - Initial release
 
+[v4.2.2]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.1...v1.15.11_4.2.2
 [v4.2.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.0...v1.15.11_4.2.1
 [v4.2.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.1.0...v1.15.11_4.2.0
 [v4.1.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.0.1...v1.15.11_4.1.0
