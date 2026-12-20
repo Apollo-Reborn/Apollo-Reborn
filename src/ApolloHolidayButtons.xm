@@ -304,7 +304,7 @@ static void HolidayVotePlay(id button, BOOL activating) {
 
 static char kPlainArtKey;      // on an ASButtonNode: NSNumber, the icon it shows
 static char kPlainOriginalKey; // its Apollo image
-static char kPointsKey;        // on a score button: its vote, as Apollo's title color says
+static char kPointsKey;        // on a score button: its vote, as its arrow's half turn says
 static char kCommentsKey;      // on a comment count: NSNumber, its bubble icon
 static NSHashTable *sPlainButtons;
 static os_unfair_lock sPlainLock = OS_UNFAIR_LOCK_INIT;

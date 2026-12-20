@@ -528,6 +528,7 @@ void ApolloHolidaySetCandyCaneThreadsEnabled(BOOL enabled) {
 
 static char kPeppermintViewKey;
 static char kPeppermintNewKey;
+
 // Apollo masks the 70 pt button to a centered 44 pt circle (an image mask,
 // measured at runtime); the rest is touch target. The art is drawn half a
 // point past the mask's edge so the accent fill behind it can't fringe.
