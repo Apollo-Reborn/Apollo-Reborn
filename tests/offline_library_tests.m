@@ -512,6 +512,120 @@ static void TestLibraryServesOnlyItsAccount(void) {
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 }
 
+static NSString *const kInboxMarkerB = @"SYNTHETIC-INBOX-MARKER-ACCOUNT-B";
+
+static NSString *Text(NSData *data) {
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+}
+
+// Review repro 1: A's index is loaded, then B commits a batch into the same
+// directory. Until A's library reloads, its index still names A's files; none
+// of those names may now point at B's bytes.
+static void TestStaleIndexAfterAnotherCommit(void) {
+    NSURL *dir = TempDirectory();
+    WriteAccountBatch(dir, TestOwner(), kInboxMarker);
+    ApolloOfflineLibrary *asA = OpenLibrary(dir);
+    NSURL *webInbox = [NSURL URLWithString:@"https://www.reddit.com/message/inbox.json?limit=25"];
+    NSString *inboxKey = ApolloOfflineKeyForURL(webInbox);
+    CHECK([Text([asA dataForKey:inboxKey contentType:NULL]) containsString:kInboxMarker], "A reads its inbox before B commits");
+
+    // B commits; A has not reloaded yet.
+    WriteAccountBatch(dir, ApolloOfflineOwnerForUsername(@"TestAccountB"), kInboxMarkerB);
+    CHECK(![Text([asA dataForKey:inboxKey contentType:NULL]) containsString:kInboxMarkerB],
+          "A's stale index never returns B's inbox");
+    CHECK(![Text([asA dataForKey:Key(@"https://oauth.reddit.com/api/v1/me") contentType:NULL]) containsString:kInboxMarkerB],
+          "A's stale index never returns B's account read");
+    // A cursor into a saved page goes through the same reader.
+    CHECK([asA dataForKey:@"feed:home|t3_a1" contentType:NULL] == nil, "A's stale cursor returns nothing from B's page");
+    CHECK([asA fileURLForKey:inboxKey] == nil, "A's stale index has no file for the key");
+
+    // After reloading, A sees B's batch as another account's: still nothing.
+    [asA reload];
+    CHECK(!ServesAnything(asA), "after reload A gets nothing from B's batch");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// Review repro 2: what a batch holds (its posts, feeds, videos, pages) is
+// account data too, so those getters answer only for the batch's account.
+static void TestMetadataOnlyForItsAccount(void) {
+    NSURL *dir = TempDirectory();
+    WriteAccountBatch(dir, TestOwner(), kInboxMarker);
+
+    ApolloOfflineLibrary *asA = OpenLibrary(dir);
+    CHECK([asA.savedPostIDs isEqualToArray:@[ @"a1" ]], "A sees its saved post ids");
+    CHECK([asA.feedTitles isEqualToArray:@[ @"Home" ]] && asA.postCount == 1 && asA.downloadedAt != nil,
+          "A sees its batch metadata");
+
+    NSArray<NSString *> *others = @[ ApolloOfflineOwnerForUsername(@"TestAccountB"), ApolloOfflineSignedOutOwner ];
+    for (NSString *owner in others) {
+        ApolloOfflineLibrary *other = OpenLibraryAs(dir, owner);
+        CHECK(other.savedPostIDs.count == 0, "another account sees no saved post ids");
+        CHECK(other.feedTitles.count == 0 && other.postCount == 0, "another account sees no feeds or posts");
+        CHECK(other.videoCount == 0 && other.videoSeconds == 0 && other.pageCount == 0 && other.downloadedAt == nil,
+              "another account sees no videos, pages or date");
+    }
+    ApolloOfflineLibrary *unknown = OpenLibraryAs(dir, nil);
+    CHECK(unknown.savedPostIDs.count == 0 && unknown.feedTitles.count == 0 && unknown.postCount == 0,
+          "a nil active owner sees no batch metadata");
+    // Storage facts stay visible, so Settings can still show and delete the batch.
+    CHECK(unknown.hasContent && unknown.totalBytes > 0, "a nil active owner still sees a batch is on disk");
+
+    // The same object follows a switch away and back.
+    asA.activeOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+    CHECK(asA.savedPostIDs.count == 0 && asA.feedTitles.count == 0 && asA.postCount == 0, "switching to B hides A's metadata");
+    asA.activeOwner = TestOwner();
+    CHECK(asA.savedPostIDs.count == 1 && asA.postCount == 1, "switching back to A shows it again");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
+// Review repro 3: an alias shares its key's file, so overwriting the key must
+// not leave the alias pointing at a deleted file.
+static void TestAliasFollowsOverwrittenKey(void) {
+    NSURL *dir = TempDirectory();
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
+    NSData *one = [@"one" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *two = [@"twotwo" dataUsingEncoding:NSUTF8StringEncoding];
+    CHECK([writer storeData:one contentType:@"text/plain" forKey:@"k"], "store key");
+    CHECK([writer storeAlias:@"k-alias" forKey:@"k"], "alias");
+    CHECK([writer storeAlias:@"k-alias-2" forKey:@"k-alias"], "alias of an alias");
+    CHECK(![writer storeAlias:@"nothing-alias" forKey:@"missing"], "no alias for a missing key");
+    CHECK([writer storeData:two contentType:@"text/plain" forKey:@"k"], "overwrite key");
+    CHECK(writer.bytesWritten == two.length, "aliases add no bytes: %llu", writer.bytesWritten);
+
+    // Videos share files the same way (redgifs and Streamable HD + mobile URLs).
+    NSURL *firstVideo = [writer scratchFileURLWithExtension:@"mp4"];
+    [Bytes(4) writeToURL:firstVideo atomically:YES];
+    CHECK([writer storeVideoFile:firstVideo forKey:@"v" pathExtension:@"mp4" duration:3], "store video");
+    CHECK([writer storeAlias:@"v-alias" forKey:@"v"], "video alias");
+    NSURL *secondVideo = [writer scratchFileURLWithExtension:@"mp4"];
+    [Bytes(9) writeToURL:secondVideo atomically:YES];
+    CHECK([writer storeVideoFile:secondVideo forKey:@"v" pathExtension:@"mp4" duration:3], "overwrite video");
+
+    // Storing under an alias key gives the alias its own file and leaves the key alone.
+    CHECK([writer storeData:one contentType:@"text/plain" forKey:@"k-alias-2"], "replace an alias with its own data");
+    [writer noteFeedTitle:@"Home" posts:1];
+    CHECK([writer commit:nil], "commit");
+
+    ApolloOfflineLibrary *library = OpenLibrary(dir);
+    NSString *type = nil;
+    CHECK([library hasEntryForKey:@"k-alias"], "alias still listed");
+    CHECK([Text([library dataForKey:@"k-alias" contentType:&type]) isEqualToString:@"twotwo"] && [type isEqualToString:@"text/plain"],
+          "alias reads the key's current data");
+    CHECK([Text([library dataForKey:@"k" contentType:NULL]) isEqualToString:@"twotwo"], "key reads its current data");
+    CHECK([Text([library dataForKey:@"k-alias-2" contentType:NULL]) isEqualToString:@"one"], "replaced alias reads its own data");
+    CHECK(![library hasEntryForKey:@"nothing-alias"], "no entry for a refused alias");
+    NSURL *aliasFile = [library fileURLForKey:@"v-alias"];
+    CHECK(aliasFile && [[NSData dataWithContentsOfURL:aliasFile] length] == 9, "video alias plays the current file");
+    CHECK([[library fileURLForKey:@"v"] isEqual:aliasFile], "video alias and key share one file");
+    CHECK(library.videoCount == 1, "an overwritten video counts once: %lu", (unsigned long)library.videoCount);
+
+    // An alias answers only for the batch's account, like its key.
+    library.activeOwner = ApolloOfflineOwnerForUsername(@"TestAccountB");
+    CHECK(![library hasEntryForKey:@"k-alias"] && [library dataForKey:@"k-alias" contentType:NULL] == nil &&
+          [library fileURLForKey:@"v-alias"] == nil, "another account gets nothing through an alias");
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
 static void TestUnownedBatches(void) {
     NSURL *dir = TempDirectory();
     // A writer with no account can't replace anything.
@@ -664,6 +778,9 @@ int main(void) {
         TestOwnerStamps();
         TestLibraryServesOnlyItsAccount();
         TestUnownedBatches();
+        TestStaleIndexAfterAnotherCommit();
+        TestMetadataOnlyForItsAccount();
+        TestAliasFollowsOverwrittenKey();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

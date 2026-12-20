@@ -928,25 +928,42 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     return has;
 }
 
+// The stored entry `key` names, following an alias ({ "aliasOf": key }) to the
+// entry it shares a file with. Aliases are one hop: the writer stores the
+// canonical key. Call with _lock held.
+- (NSDictionary *)lockedResolvedEntryForKey:(NSString *)key {
+    NSDictionary *entry = ApolloOfflineDict(_entries[key]);
+    NSString *target = ApolloOfflineString(entry[@"aliasOf"]);
+    if (!target) return entry;
+    NSDictionary *shared = ApolloOfflineDict(_entries[target]);
+    return shared[@"aliasOf"] ? nil : shared;
+}
+
 // The entry for `key`, read together with the ownership check (one lock), so
 // an account switch can't slip between deciding to answer and reading what to
 // answer with. nil for another account's batch.
 - (NSDictionary *)ownedEntryForKey:(NSString *)key {
     if (key.length == 0) return nil;
     [_lock lock];
-    NSDictionary *entry = ApolloOfflineOwnerMatches(_owner, _activeOwner) ? ApolloOfflineDict(_entries[key]) : nil;
+    NSDictionary *entry = ApolloOfflineOwnerMatches(_owner, _activeOwner) ? [self lockedResolvedEntryForKey:key] : nil;
     [_lock unlock];
     return entry;
 }
 
-- (NSUInteger)postCount { [_lock lock]; NSUInteger v = _postCount; [_lock unlock]; return v; }
+// Storage facts: what's on disk, whoever it belongs to (Settings shows the
+// size so another account's batch can still be deleted).
 - (unsigned long long)totalBytes { [_lock lock]; unsigned long long v = _totalBytes; [_lock unlock]; return v; }
-- (NSDate *)downloadedAt { [_lock lock]; NSDate *v = _downloadedAt; [_lock unlock]; return v; }
-- (NSArray<NSString *> *)feedTitles { [_lock lock]; NSArray *v = _feedTitles; [_lock unlock]; return v; }
-- (NSUInteger)videoCount { [_lock lock]; NSUInteger v = _videoCount; [_lock unlock]; return v; }
-- (NSTimeInterval)videoSeconds { [_lock lock]; NSTimeInterval v = _videoSeconds; [_lock unlock]; return v; }
 
-- (NSUInteger)pageCount { [_lock lock]; NSUInteger v = _pageCount; [_lock unlock]; return v; }
+// What the batch holds is account data too: these answer only for the batch's
+// own account, each read under the same lock as the owner check (0 / nil /
+// empty for another account, signed out, or an unknown one).
+- (BOOL)lockedOwned { return ApolloOfflineOwnerMatches(_owner, _activeOwner); }
+- (NSUInteger)postCount { [_lock lock]; NSUInteger v = [self lockedOwned] ? _postCount : 0; [_lock unlock]; return v; }
+- (NSDate *)downloadedAt { [_lock lock]; NSDate *v = [self lockedOwned] ? _downloadedAt : nil; [_lock unlock]; return v; }
+- (NSArray<NSString *> *)feedTitles { [_lock lock]; NSArray *v = [self lockedOwned] ? _feedTitles : @[]; [_lock unlock]; return v; }
+- (NSUInteger)videoCount { [_lock lock]; NSUInteger v = [self lockedOwned] ? _videoCount : 0; [_lock unlock]; return v; }
+- (NSTimeInterval)videoSeconds { [_lock lock]; NSTimeInterval v = [self lockedOwned] ? _videoSeconds : 0; [_lock unlock]; return v; }
+- (NSUInteger)pageCount { [_lock lock]; NSUInteger v = [self lockedOwned] ? _pageCount : 0; [_lock unlock]; return v; }
 
 - (NSURL *)videoFileURLForURL:(NSURL *)url {
     NSString *videoID = ApolloOfflineRedditVideoIDForURL(url);
@@ -1003,7 +1020,7 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 
 - (NSArray<NSString *> *)savedPostIDs {
     [_lock lock];
-    NSArray<NSString *> *cursorKeys = _cursors.allKeys;
+    NSArray<NSString *> *cursorKeys = [self lockedOwned] ? _cursors.allKeys : @[];
     [_lock unlock];
     NSMutableSet<NSString *> *ids = [NSMutableSet set];
     for (NSString *key in cursorKeys) {
@@ -1017,7 +1034,8 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 - (BOOL)hasEntryForKey:(NSString *)key {
     if (key.length == 0) return NO;
     [_lock lock];
-    BOOL has = ApolloOfflineOwnerMatches(_owner, _activeOwner) && (_entries[key] != nil || _cursors[key] != nil);
+    BOOL has = ApolloOfflineOwnerMatches(_owner, _activeOwner) &&
+               ([self lockedResolvedEntryForKey:key] != nil || _cursors[key] != nil);
     [_lock unlock];
     return has;
 }
@@ -1096,6 +1114,11 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
     NSMutableDictionary<NSString *, NSDictionary *> *_entries;
     NSMutableArray<NSString *> *_feedTitles;
     NSUInteger _nextFile;
+    // Prefix of every file name in this batch. A library that still has an
+    // older index loaded (between another batch's commit and its reload) then
+    // finds none of its file names in the new batch, instead of a file of the
+    // same name holding another account's bytes.
+    NSString *_filePrefix;
     NSUInteger _videoCount;
     NSTimeInterval _videoSeconds;
     NSUInteger _pageCount;
@@ -1115,8 +1138,28 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
         }
         _entries = [NSMutableDictionary dictionary];
         _feedTitles = [NSMutableArray array];
+        NSString *uuid = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+        _filePrefix = [uuid substringToIndex:16].lowercaseString;
     }
     return self;
+}
+
+// "<batch prefix>-e<n>", unique to this batch.
+- (NSString *)nextFileName {
+    return [NSString stringWithFormat:@"%@-e%lu", _filePrefix, (unsigned long)++_nextFile];
+}
+
+// Before `key` gets a new file: drop what it held. An alias owns no file (its
+// key's file stays); a stored entry's file goes, and any alias of it follows
+// the key to the new file, since aliases name the key, not the file.
+- (void)releaseEntryForKey:(NSString *)key {
+    NSDictionary *previous = _entries[key];
+    if (!previous) return;
+    _bytesWritten -= [previous[@"bytes"] unsignedLongLongValue];
+    NSString *file = ApolloOfflineString(previous[@"file"]);
+    if (!previous[@"aliasOf"] && file.length > 0) {
+        [NSFileManager.defaultManager removeItemAtURL:[_stagingDirectory URLByAppendingPathComponent:file] error:nil];
+    }
 }
 
 - (BOOL)hasKey:(NSString *)key {
@@ -1125,15 +1168,9 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 
 - (BOOL)storeData:(NSData *)data contentType:(NSString *)contentType forKey:(NSString *)key {
     if (_finished || data.length == 0 || key.length == 0) return NO;
-    NSString *file = [NSString stringWithFormat:@"e%lu", (unsigned long)++_nextFile];
+    NSString *file = [self nextFileName];
     if (![data writeToURL:[_stagingDirectory URLByAppendingPathComponent:file] atomically:NO]) return NO;
-    NSDictionary *previous = _entries[key];
-    if (previous) {
-        _bytesWritten -= [previous[@"bytes"] unsignedLongLongValue];
-        if (![previous[@"alias"] boolValue]) {
-            [NSFileManager.defaultManager removeItemAtURL:[_stagingDirectory URLByAppendingPathComponent:previous[@"file"]] error:nil];
-        }
-    }
+    [self releaseEntryForKey:key];
     _entries[key] = @{ @"file": file, @"type": contentType ?: @"application/octet-stream", @"bytes": @(data.length) };
     _bytesWritten += data.length;
     return YES;
@@ -1155,30 +1192,29 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
     NSFileManager *fm = NSFileManager.defaultManager;
     unsigned long long bytes = [[fm attributesOfItemAtPath:file.path error:nil] fileSize];
     if (bytes == 0) return NO;
-    NSString *name = [NSString stringWithFormat:@"e%lu", (unsigned long)++_nextFile];
+    NSString *name = [self nextFileName];
     if (pathExtension.length > 0) name = [name stringByAppendingPathExtension:pathExtension];
     if (![fm moveItemAtURL:file toURL:[_stagingDirectory URLByAppendingPathComponent:name] error:nil]) return NO;
     NSDictionary *previous = _entries[key];
-    if (previous) {
-        _bytesWritten -= [previous[@"bytes"] unsignedLongLongValue];
-        if (![previous[@"alias"] boolValue]) [fm removeItemAtURL:[_stagingDirectory URLByAppendingPathComponent:previous[@"file"]] error:nil];
-    } else {
+    if (!previous || previous[@"aliasOf"]) {
+        // A new video (an alias replaced by its own file is one too).
         _videoCount++;
         _videoSeconds += MAX(0, duration);
     }
+    [self releaseEntryForKey:key];
     _entries[key] = @{ @"file": name, @"type": @"video/mp4", @"bytes": @(bytes) };
     _bytesWritten += bytes;
     return YES;
 }
 
+// An alias names the key it shares a file with ({ "aliasOf": key }), never
+// the file itself, so storing `key` again later moves every alias with it.
+// An alias of an alias names the original key (one hop for the reader).
 - (BOOL)storeAlias:(NSString *)alias forKey:(NSString *)key {
     NSDictionary *entry = _entries[key];
-    if (_finished || !entry || alias.length == 0 || [alias isEqualToString:key] || _entries[alias]) return NO;
-    NSMutableDictionary *copy = [entry mutableCopy];
-    copy[@"bytes"] = @0;     // the file is counted once, under `key`
-    copy[@"alias"] = @YES;   // never delete the shared file through this key
-    [copy removeObjectForKey:@"names"];
-    _entries[alias] = copy;
+    NSString *canonical = ApolloOfflineString(entry[@"aliasOf"]) ?: key;
+    if (_finished || !entry || alias.length == 0 || [alias isEqualToString:canonical] || _entries[alias]) return NO;
+    _entries[alias] = @{ @"aliasOf": canonical, @"bytes": @0 }; // the file is counted once, under `canonical`
     return YES;
 }
 

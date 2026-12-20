@@ -264,8 +264,12 @@ BOOL ApolloOfflineReplySignedByPin(NSString * _Nullable pinnedBearer, NSString *
 @property (atomic, copy, nullable) NSString *activeOwner;
 // hasContent, and the batch belongs to the active account.
 @property (nonatomic, readonly) BOOL hasContentForActiveOwner;
-@property (nonatomic, readonly) NSUInteger postCount;
+// Size on disk, whoever the batch belongs to (so Settings can show and delete it).
 @property (nonatomic, readonly) unsigned long long totalBytes;
+// What the batch holds is account data: postCount, downloadedAt, feedTitles,
+// savedPostIDs, videoCount, videoSeconds and pageCount answer only while the
+// active account owns the batch (0, nil or empty otherwise), like every lookup.
+@property (nonatomic, readonly) NSUInteger postCount;
 @property (nonatomic, readonly, nullable) NSDate *downloadedAt;
 // Human titles of the feeds in this batch, in download order ("Home", "r/pics").
 @property (nonatomic, readonly) NSArray<NSString *> *feedTitles;
@@ -344,6 +348,7 @@ BOOL ApolloOfflineReplySignedByPin(NSString * _Nullable pinnedBearer, NSString *
 - (NSURL *)scratchFileURLWithExtension:(NSString *)pathExtension;
 // Another key for an already-stored entry, sharing its file (no extra bytes):
 // redgifs and Streamable each offer an HD and a mobile URL for one saved mp4.
+// The alias follows `key`: storing `key` again later is what the alias reads.
 - (BOOL)storeAlias:(NSString *)alias forKey:(NSString *)key;
 // A web archive of the page at `url` (counted as one saved page).
 - (BOOL)storePageArchive:(NSData *)archive forURL:(NSURL *)url;
