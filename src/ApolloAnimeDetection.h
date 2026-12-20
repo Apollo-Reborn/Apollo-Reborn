@@ -62,14 +62,20 @@ typedef NS_ENUM(NSInteger, ApolloAnimeSite) {
 @property (nonatomic, copy) NSArray<NSString *> *titleCandidates;
 // The same candidates grouped by how sure the reading is, surest group first
 // (a "[Series]" source tag, then the name in a discussion thread or headline,
-// then a guess from the subreddit or a short title). A tracker charges for
-// every name searched, so the client asks a later group only when the one
-// before it found nothing that fits. Empty groups are left out.
+// then shorter readings of that name, then a guess from the subreddit or a
+// short title). A tracker charges for every name searched, so the client asks
+// a later group only when the one before it found nothing that fits. Empty
+// groups are left out, and no group is longer than one request can search.
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *candidateTiers;
 // What the subreddit and title say the post is about; Unknown when neither does.
 @property (nonatomic, assign) ApolloAnimeMediaKind preferredKind;
 // "Season 2" / "2nd Season" / "S2" in the title; 0 when it names none.
 @property (nonatomic, assign) NSInteger seasonHint;
+// The title says "movie" or "film": between a series and its film, the film.
+@property (nonatomic, assign) BOOL prefersMovie;
+// The post's title as written (entities decoded), for a reader that wants
+// another go at it; nil for a detection that came from typed text.
+@property (nonatomic, copy, nullable) NSString *postTitle;
 @end
 
 extern const NSUInteger ApolloAnimeMaxTitleCandidates;
@@ -106,6 +112,12 @@ NSString *ApolloAnimeStripSeason(NSString *title, NSInteger *_Nullable season);
 // (0 for none) prefers the entry of that season among a franchise's.
 double ApolloAnimeTitleMatchScore(NSString *candidate, NSInteger seasonHint,
                                   NSArray<NSString *> *entryTitles);
+
+// Checks a series name that something else read out of a post title (the
+// on-device model, see ApolloAnimeTitleAssist) against that title. Returns the
+// name as the title spells it, or nil when any of it is not in the title: an
+// answer made up of other words is a guess, and is not searched.
+NSString *_Nullable ApolloAnimeNameWrittenInTitle(NSString *_Nullable answer, NSString *_Nullable postTitle);
 
 __END_DECLS
 NS_ASSUME_NONNULL_END

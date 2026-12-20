@@ -367,6 +367,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloFloatingTabs.xm \
     $(SRC_DIR)/ApolloAnimeDetection.m \
     $(SRC_DIR)/ApolloAnimeTracker.m \
+    $(SRC_DIR)/ApolloAnimeTitleAssist.m \
     $(SRC_DIR)/ApolloAnimeTrackerAuth.m \
     $(SRC_DIR)/ApolloAnimeLookupViewController.m \
     $(SRC_DIR)/ApolloAnimeTrackerMenu.xm \

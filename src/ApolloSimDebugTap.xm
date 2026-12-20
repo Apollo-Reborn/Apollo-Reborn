@@ -2846,12 +2846,19 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
     // "anime <subreddit>|<title>[|<link url>]": the Anime Lookup sheet for a
     // made-up post, as its "Look Up Anime" menu row would open it. Logs what
     // the post was read as, so title conventions can be checked from a script.
+    // Trailer titles are full of bars ("Name | Official Trailer"), so only a
+    // last part that is a web address is the link; the rest is the title.
     if ([contents hasPrefix:@"anime "]) {
-        NSArray<NSString *> *parts = [[[contents substringFromIndex:6]
-            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@"|"];
+        NSMutableArray<NSString *> *parts = [[[[contents substringFromIndex:6]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@"|"] mutableCopy];
         NSString *subreddit = parts.count > 0 ? parts[0] : nil;
-        NSString *title = parts.count > 1 ? parts[1] : nil;
-        NSURL *link = parts.count > 2 ? [NSURL URLWithString:parts[2]] : nil;
+        if (parts.count) [parts removeObjectAtIndex:0];
+        NSURL *link = nil;
+        if (parts.count > 1 && [parts.lastObject.lowercaseString hasPrefix:@"http"]) {
+            link = [NSURL URLWithString:parts.lastObject];
+            [parts removeLastObject];
+        }
+        NSString *title = parts.count ? [parts componentsJoinedByString:@"|"] : nil;
         ApolloAnimeDetection *detection = ApolloAnimeDetect(title, subreddit, link, nil);
         ApolloLog(@"[SimDebugTap] anime: %lu link(s), candidates=[%@], kind=%ld, season=%ld",
                   (unsigned long)detection.references.count, [detection.titleCandidates componentsJoinedByString:@" | "],

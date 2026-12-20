@@ -1,5 +1,6 @@
 #import "ApolloAnimeLookupViewController.h"
 
+#import "ApolloAnimeTitleAssist.h"
 #import "ApolloAnimeTrackerAuth.h"
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
@@ -13,6 +14,9 @@ static const CGFloat kAnimeRowCoverWidth = 40.0;
 static const CGFloat kAnimeRowCoverHeight = 56.0;
 // A best match under this is offered as a guess, not as the answer.
 static const double kAnimeConfidentScore = 0.85;
+// Under this, nothing the lookup found really fits the post (the tracker
+// client's own "good enough"): worth a second reading of the title.
+static const double kAnimeSecondReadingBelowScore = 0.6;
 
 #pragma mark - Colors
 
@@ -481,6 +485,13 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 // still showing what the post itself named.
 @property (nonatomic, copy, nullable) NSString *typedQuery;
 @property (nonatomic, assign) NSUInteger generation;   // drops answers to a superseded lookup
+// The on-device model's reading of the post's title (ApolloAnimeTitleAssist),
+// asked at most once a sheet: whether it has answered, the name it found (nil
+// for none), and who is waiting on an answer still on its way.
+@property (nonatomic, assign) BOOL assistAnswered;
+@property (nonatomic, copy, nullable) NSString *assistName;
+@property (nonatomic, strong, nullable) NSMutableArray<void (^)(NSString *_Nullable)> *assistWaiters;
+@property (nonatomic, copy) NSString *assistRequestID;
 @property (nonatomic, assign) BOOL savingList;
 @property (nonatomic, assign) BOOL signingIn;
 // Entries whose place on the user's list is being read, or couldn't be.
@@ -499,6 +510,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
         _statusLoadingIDs = [NSMutableSet set];
         _statusFailedIDs = [NSMutableSet set];
         _pageAskedIDs = [NSMutableSet set];
+        _assistRequestID = [NSString stringWithFormat:@"anime-title-%p", (void *)self];
         ApolloAnimeReference *reference = _detection.references.firstObject;
         _kind = reference.kind != ApolloAnimeMediaKindUnknown ? reference.kind : _detection.preferredKind;
         if (_kind == ApolloAnimeMediaKindUnknown) _kind = ApolloAnimeMediaKindAnime;
@@ -547,6 +559,10 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
     [super viewDidAppear:animated];
     // Nothing to look up: the sheet is a search box, so put the cursor in it.
     if (self.state == ApolloAnimeLookupStateIdle) [self.searchBar becomeFirstResponder];
+}
+
+- (void)dealloc {
+    if (_assistWaiters) ApolloAnimeTitleAssistCancel(_assistRequestID);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -644,13 +660,114 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
         return;
     }
     if (self.detection.references.count == 0 && self.detection.titleCandidates.count == 0) {
+        // The rules found no name in the title. Where the iPhone has Apple's
+        // on-device model, it gets to read the title before the sheet gives up.
+        if ([self canAskForSecondReading]) {
+            self.state = ApolloAnimeLookupStateLoading;
+            [self.tableView reloadData];
+            [self lookUpSecondReadingForGeneration:generation insteadOf:@[] completion:completion];
+            return;
+        }
         self.state = ApolloAnimeLookupStateIdle;
         [self.tableView reloadData];
         return;
     }
     self.state = ApolloAnimeLookupStateLoading;
     [self.tableView reloadData];
-    [ApolloAnimeTrackerClient lookUpDetection:self.detection kind:self.kind completion:completion];
+    [ApolloAnimeTrackerClient lookUpDetection:self.detection kind:self.kind
+                                   completion:^(NSArray<ApolloAnimeMedia *> *results, NSError *error) {
+        typeof(self) self = weakSelf;
+        if (!self || self.generation != generation) return;
+        // Nothing found, or nothing that fits what the rules took for the name.
+        ApolloAnimeMedia *best = results.firstObject;
+        BOOL poor = !error && (!best || (!best.exact && best.matchScore < kAnimeSecondReadingBelowScore));
+        if (poor && [self canAskForSecondReading]) {
+            [self lookUpSecondReadingForGeneration:generation insteadOf:results ?: @[] completion:completion];
+            return;
+        }
+        completion(results, error);
+    }];
+}
+
+#pragma mark A second reading of the title
+
+// Only for the post's own title (a typed search is exactly what the user
+// meant), and only on an iPhone with the model. Once it has answered, there
+// is a point only if it found a name.
+- (BOOL)canAskForSecondReading {
+    if (self.typedQuery || self.detection.postTitle.length < 3) return NO;
+    if (self.assistAnswered) return self.assistName.length > 0;
+    return ApolloAnimeTitleAssistIsAvailable();
+}
+
+// Searches the name the on-device model reads in the post's title and shows
+// what that finds when it beats `earlier` (what the rules' reading found,
+// possibly nothing). Otherwise the sheet ends where it would have without the
+// model: on `earlier`, or on the empty search box.
+- (void)lookUpSecondReadingForGeneration:(NSUInteger)generation
+                               insteadOf:(NSArray<ApolloAnimeMedia *> *)earlier
+                              completion:(ApolloAnimeLookupCompletion)completion {
+    __weak typeof(self) weakSelf = self;
+    void (^giveUp)(void) = ^{
+        typeof(self) self = weakSelf;
+        if (!self || self.generation != generation) return;
+        if (earlier.count || self.detection.references.count || self.detection.titleCandidates.count) {
+            completion(earlier, nil);
+            return;
+        }
+        self.state = ApolloAnimeLookupStateIdle;
+        [self.tableView reloadData];
+        if (self.viewIfLoaded.window) [self.searchBar becomeFirstResponder];
+    };
+    void (^search)(NSString *) = ^(NSString *name) {
+        typeof(self) self = weakSelf;
+        if (!self || self.generation != generation) return;
+        // No name, or the one the rules already searched: nothing new to ask.
+        NSString *key = ApolloAnimeNormalizeTitle(name);
+        for (NSString *candidate in self.detection.titleCandidates) {
+            if ([ApolloAnimeNormalizeTitle(candidate) isEqualToString:key]) key = @"";
+        }
+        if (key.length < 2) {
+            giveUp();
+            return;
+        }
+        [ApolloAnimeTrackerClient searchTitle:name kind:self.kind
+                                   completion:^(NSArray<ApolloAnimeMedia *> *results, NSError *error) {
+            typeof(self) self = weakSelf;
+            if (!self || self.generation != generation) return;
+            ApolloAnimeMedia *best = results.firstObject, *before = earlier.firstObject;
+            if (best && (!before || best.matchScore > before.matchScore)) {
+                self.searchBar.text = name;
+                completion(results, nil);
+            } else if (earlier.count) {
+                completion(earlier, nil);
+            } else {
+                // Nothing either way: the box shows the name that was tried.
+                self.searchBar.text = name;
+                completion(results, error);
+            }
+        }];
+    };
+    if (self.assistAnswered) {
+        search(self.assistName);
+        return;
+    }
+    // One question a sheet: a lookup that starts while it is out (the Anime /
+    // Manga switch) waits for the same answer.
+    BOOL asking = self.assistWaiters != nil;
+    if (!asking) self.assistWaiters = [NSMutableArray array];
+    [self.assistWaiters addObject:[search copy]];
+    if (asking) return;
+    ApolloAnimeTitleAssistRead(self.detection.postTitle, self.assistRequestID, ^(NSString *name) {
+        typeof(self) self = weakSelf;
+        if (!self) return;
+        self.assistAnswered = YES;
+        self.assistName = name;
+        NSArray<void (^)(NSString *)> *waiters = [self.assistWaiters copy];
+        self.assistWaiters = nil;
+        // (Each one drops out by itself when its lookup has been superseded.)
+        for (void (^waiter)(NSString *) in waiters) waiter(name);
+    });
 }
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {

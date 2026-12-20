@@ -1,6 +1,8 @@
 #import "ApolloAnimeDetection.h"
 
-const NSUInteger ApolloAnimeMaxTitleCandidates = 4;
+const NSUInteger ApolloAnimeMaxTitleCandidates = 6;
+// How many names one request to a tracker searches (ApolloAnimeTracker's limit).
+static const NSUInteger kApolloAnimeNamesPerTier = 3;
 
 @implementation ApolloAnimeReference
 - (NSString *)description {
@@ -426,12 +428,348 @@ static NSArray<ApolloAnimeReference *> *ApolloAnimeReferencesInHTML(NSString *ht
     return found;
 }
 
+#pragma mark - Labels around a name
+
+// ApolloAnimeTrim for a name cut out of a longer title: a closing dash that
+// pairs with an opening one stays ("Re:ZERO -Starting Life in Another World-").
+static NSString *ApolloAnimeTrimName(NSString *text) {
+    NSString *trimmed = ApolloAnimeTrim(text);
+    NSString *spaced = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([spaced hasPrefix:trimmed] && spaced.length == trimmed.length + 1 && [spaced hasSuffix:@"-"] &&
+        [ApolloAnimeRegex(@"\\s-\\S") firstMatchInString:trimmed options:0 range:NSMakeRange(0, trimmed.length)]) {
+        return spaced;
+    }
+    return trimmed;
+}
+
+// A trailer or news post wraps the series' name in words that label the post:
+// "KAGURABACHI | Official First Trailer - Anime Coming April 3, 2027",
+// "Girl meets Rock! Anime Teaser PV", "Haikyu!! VS The Little Giant | Movie
+// Teaser PV". A tracker's search wants the name alone (one extra word and it
+// finds nothing), so these helpers tell the label from the name.
+typedef NS_OPTIONS(NSUInteger, ApolloAnimeWordKind) {
+    ApolloAnimeWordName     = 0,
+    // Only ever a label: "trailer", "teaser", "PV", "official", "anime".
+    ApolloAnimeWordAnchor   = 1 << 0,
+    // Describes a label and rarely ends a name: "new", "key", "main", "TV", "2nd".
+    ApolloAnimeWordModifier = 1 << 1,
+    // Sits inside a label but ends plenty of names too ("the", "first", "song",
+    // "April", a bare number): dropped only with a surer label word to its left.
+    ApolloAnimeWordWeak     = 1 << 2,
+    // What the work is ("movie", "OVA"): a label, but worth one search with it kept.
+    ApolloAnimeWordFormat   = 1 << 3,
+    // Language and picture quality ("English", "dub", "4K"): a label by itself in brackets.
+    ApolloAnimeWordTech     = 1 << 4,
+    // Joins a label to the name ("PV for …", "Trailer of …") and ends no name.
+    ApolloAnimeWordFiller   = 1 << 5,
+};
+
+// A word without the punctuation around it: "(English" -> "English", "#2" -> "2".
+static NSString *ApolloAnimeWordCore(NSString *token) {
+    static NSCharacterSet *edge;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+        [set addCharactersInString:@"()[]{}:;,.!?#\"'“”‘’`-–—|/+*~&・「」『』"];
+        edge = [set copy];
+    });
+    return [token stringByTrimmingCharactersInSet:edge];
+}
+
+static ApolloAnimeWordKind ApolloAnimeClassifyWord(NSString *token) {
+    NSString *core = ApolloAnimeWordCore(token);
+    if (core.length == 0) return ApolloAnimeWordWeak | ApolloAnimeWordFiller;   // a bare "-" or "&"
+    static NSDictionary<NSString *, NSNumber *> *kinds;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary<NSString *, NSNumber *> *table = [NSMutableDictionary dictionary];
+        void (^add)(NSUInteger, NSArray<NSString *> *) = ^(NSUInteger kind, NSArray<NSString *> *words) {
+            for (NSString *word in words) table[word] = @(kind);
+        };
+        add(ApolloAnimeWordAnchor, @[
+            @"trailer", @"trailers", @"teaser", @"teasers", @"pv", @"cm", @"tvcm", @"promo", @"promotional",
+            @"preview", @"previews", @"clip", @"clips", @"visual", @"visuals", @"announcement", @"announcements",
+            @"announced", @"official", @"officially", @"anime", @"creditless", @"ncop", @"nced", @"ost", @"amv",
+            @"mv", @"blu-ray", @"bluray", @"dvd", @"subbed", @"dubbed",
+        ]);
+        add(ApolloAnimeWordModifier, @[
+            @"tv", @"key", @"main", @"new", @"full", @"exclusive", @"sneak", @"peek", @"anniversary",
+            @"commemoration", @"commemorative", @"additional", @"character", @"cast", @"staff", @"version",
+            @"ver", @"adaptation", @"project", @"streaming", @"release", @"releases", @"airing", @"broadcast",
+            @"premiere", @"premieres", @"coming", @"soon", @"reveal", @"revealed", @"reveals", @"confirmed",
+            @"announce", @"announces", @"non-credit", @"textless", @"tv-size", @"season", @"part", @"cour",
+            @"poster", @"countdown", @"live-action",
+        ]);
+        add(ApolloAnimeWordModifier | ApolloAnimeWordFormat, @[
+            @"movie", @"film", @"ova", @"ona", @"oad", @"special", @"specials",
+        ]);
+        add(ApolloAnimeWordWeak | ApolloAnimeWordTech, @[
+            @"english", @"japanese", @"eng", @"jp", @"sub", @"dub", @"subs", @"subtitles", @"subtitled", @"hd",
+            @"4k", @"uhd", @"1080p", @"60fps",
+        ]);
+        add(ApolloAnimeWordWeak | ApolloAnimeWordFiller, @[
+            @"the", @"a", @"an", @"of", @"for", @"to", @"in", @"on", @"at", @"and", @"with", @"from", @"by",
+        ]);
+        add(ApolloAnimeWordWeak, @[
+            @"is", @"this", @"its", @"first", @"second", @"third", @"fourth", @"final", @"song", @"music",
+            @"video", @"look", @"short", @"long", @"theme", @"date", @"series",
+            @"january", @"february", @"march", @"april", @"may", @"june", @"july", @"august", @"september",
+            @"october", @"november", @"december", @"jan", @"feb", @"mar", @"apr", @"jun", @"jul", @"aug",
+            @"sep", @"sept", @"oct", @"nov", @"dec", @"spring", @"summer", @"fall", @"autumn", @"winter",
+            @"netflix", @"crunchyroll", @"hidive", @"hulu", @"toonami", @"aniplex", @"funimation", @"abema",
+            @"bilibili",
+        ]);
+        kinds = [table copy];
+    });
+    // "OP" and "ED" are words in lower case ("the op art"): labels only in capitals.
+    if ([core isEqualToString:@"OP"] || [core isEqualToString:@"ED"]) return ApolloAnimeWordAnchor;
+    NSString *lower = core.lowercaseString;
+    // "Creditless Opening" labels a video; "that ending" is somebody's sentence.
+    if ([lower isEqualToString:@"opening"] || [lower isEqualToString:@"ending"]) {
+        return [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:[core characterAtIndex:0]]
+            ? ApolloAnimeWordAnchor : ApolloAnimeWordName;
+    }
+    NSNumber *kind = kinds[lower];
+    if (kind) return kind.unsignedIntegerValue;
+    NSRange all = NSMakeRange(0, lower.length);
+    if ([ApolloAnimeRegex(@"^(?:pv|cm|op|ed)\\d{1,2}$") firstMatchInString:lower options:0 range:all]) {
+        return ApolloAnimeWordAnchor;                                           // "PV2", "CM3"
+    }
+    if ([ApolloAnimeRegex(@"^\\d{1,2}(?:st|nd|rd|th)$") firstMatchInString:lower options:0 range:all]) {
+        return ApolloAnimeWordModifier;                                         // "2nd", "10th"
+    }
+    if ([ApolloAnimeRegex(@"^\\d{1,4}$|^\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?$") firstMatchInString:lower options:0 range:all]) {
+        return ApolloAnimeWordWeak;                                             // "2", "2027", "4/3"
+    }
+    return ApolloAnimeWordName;
+}
+
+static NSArray<NSTextCheckingResult *> *ApolloAnimeWords(NSString *text) {
+    return [ApolloAnimeRegex(@"\\S+") matchesInString:text options:0 range:NSMakeRange(0, text.length)];
+}
+
+// "Season 2", "2nd Season", "Final Season", "Part 2", "Cour 2", "S2", and two of them in a row.
+static NSString *const kApolloAnimeSeasonMarker =
+    @"(?:(?:the\\s+)?(?:final|\\d{1,2}(?:st|nd|rd|th)|second|third|fourth|fifth|sixth)\\s+(?:season|cour)"
+    @"|(?:season|part|cour)\\s+(?:\\d{1,2}|ii|iii|iv)\\b|s\\d{1,2}\\b)";
+
+// Splits "One Punch Man Season 3 Part 2" into "One Punch Man" and "Season 3
+// Part 2". Returns the text unchanged, and no marker, when it ends in none.
+static NSString *ApolloAnimeSplitSeasonTail(NSString *text, NSString **marker) {
+    if (marker) *marker = nil;
+    NSString *pattern = [NSString stringWithFormat:@"^(.+?)(?:\\s+[:,\\-–—]*\\s*|[:,]\\s*)(%@(?:[\\s:,\\-–—]+%@)*)$",
+                         kApolloAnimeSeasonMarker, kApolloAnimeSeasonMarker];
+    NSTextCheckingResult *match = [ApolloAnimeRegex(pattern) firstMatchInString:text options:0
+                                                                          range:NSMakeRange(0, text.length)];
+    if (!match) return text;
+    NSString *base = ApolloAnimeTrimName([text substringWithRange:[match rangeAtIndex:1]]);
+    if (base.length < 2) return text;
+    if (marker) *marker = ApolloAnimeTrim([text substringWithRange:[match rangeAtIndex:2]]);
+    return base;
+}
+
+static BOOL ApolloAnimeEndsWithSeasonMarker(NSString *text) {
+    NSString *pattern = [NSString stringWithFormat:@"(?:^|[\\s:,\\-–—])%@$", kApolloAnimeSeasonMarker];
+    return [ApolloAnimeRegex(pattern) firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] != nil;
+}
+
+// A streamer or studio credited by itself after the name ("… | Netflix").
+static BOOL ApolloAnimeIsPlatformName(NSString *text) {
+    static NSSet<NSString *> *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = [NSSet setWithArray:@[
+            @"netflix", @"netflix anime", @"netflix japan", @"crunchyroll", @"crunchyroll anime", @"hidive",
+            @"hulu", @"disney", @"disney plus", @"adult swim", @"toonami", @"aniplex", @"aniplex usa",
+            @"aniplex of america", @"toho animation", @"toei animation", @"kadokawa", @"kadokawa anime",
+            @"viz", @"viz media", @"sentai", @"sentai filmworks", @"gkids", @"muse asia", @"ani one",
+            @"ani one asia", @"youtube", @"abema", @"funimation", @"bilibili", @"prime video",
+            @"amazon prime video", @"amazon prime", @"mappa", @"mappa channel", @"science saru",
+            @"kyoto animation", @"kyoani", @"ufotable", @"wit studio", @"studio trigger", @"trigger", @"bones",
+            @"studio bones", @"madhouse", @"cloverworks", @"a 1 pictures", @"sunrise", @"production i g",
+            @"studio ghibli", @"ghibli", @"comix wave films", @"shaft", @"p a works", @"david production",
+            @"studio pierrot", @"pierrot", @"tms entertainment", @"j c staff", @"doga kobo", @"white fox",
+            @"studio khara", @"khara", @"studio orange", @"orange",
+        ]];
+    });
+    return [names containsObject:ApolloAnimeNormalizeTitle(text)];
+}
+
+// A piece of a title that is a label and nothing else: "Official First
+// Trailer", "Movie Teaser PV", "Season 2", "English Dub", "Netflix".
+static BOOL ApolloAnimeIsLabelGroup(NSString *text) {
+    NSString *trimmed = ApolloAnimeTrim(text);
+    if (trimmed.length == 0) return NO;
+    if (ApolloAnimeIsPlatformName(trimmed)) return YES;
+    BOOL anchor = NO, allTech = YES;
+    for (NSTextCheckingResult *word in ApolloAnimeWords(trimmed)) {
+        ApolloAnimeWordKind kind = ApolloAnimeClassifyWord([trimmed substringWithRange:word.range]);
+        if (kind == ApolloAnimeWordName) return NO;
+        if (kind & ApolloAnimeWordAnchor) anchor = YES;
+        if (!(kind & ApolloAnimeWordTech)) allTech = NO;
+    }
+    if (anchor || allTech) return YES;
+    NSString *onlyMarker = [NSString stringWithFormat:@"^%@$", kApolloAnimeSeasonMarker];
+    return [ApolloAnimeRegex(onlyMarker) firstMatchInString:trimmed options:0 range:NSMakeRange(0, trimmed.length)] != nil;
+}
+
+// Drops the label that trails a name: "Girl meets Rock! Anime Teaser PV" ->
+// "Girl meets Rock!". Only a run of label words with a sure one in it goes, and
+// a word that also ends names stays unless a surer label stands to its left
+// ("Lupin III: The First Official Trailer" keeps "The First"; "Your Lie in
+// April" loses nothing). A season marker is left for the caller. `format`
+// gets "Movie" / "OVA" when that was the word right after the name.
+// `endsInLabel` is for a caller that already knows the last word is a label.
+static NSString *ApolloAnimeStripTrailingLabel(NSString *text, BOOL endsInLabel, NSString *_Nullable *_Nullable format) {
+    if (format) *format = nil;
+    NSArray<NSTextCheckingResult *> *words = ApolloAnimeWords(text);
+    NSUInteger start = words.count;   // first word of the label run
+    while (start > 0) {
+        NSRange range = words[start - 1].range;
+        if (ApolloAnimeEndsWithSeasonMarker([text substringToIndex:NSMaxRange(range)])) break;
+        if (ApolloAnimeClassifyWord([text substringWithRange:range]) == ApolloAnimeWordName) break;
+        start--;
+    }
+    // Words that also end names stay with the name…
+    NSUInteger keptFrom = start;
+    BOOL keptOnlyFillers = YES;
+    while (start < words.count) {
+        ApolloAnimeWordKind kind = ApolloAnimeClassifyWord([text substringWithRange:words[start].range]);
+        if (kind & (ApolloAnimeWordAnchor | ApolloAnimeWordModifier)) break;
+        if (!(kind & ApolloAnimeWordFiller)) keptOnlyFillers = NO;
+        start++;
+    }
+    // …unless they are only what joined the label on ("X the Official Trailer").
+    if (keptOnlyFillers) start = keptFrom;
+    BOOL anchor = endsInLabel;
+    for (NSUInteger i = start; i < words.count; i++) {
+        if (ApolloAnimeClassifyWord([text substringWithRange:words[i].range]) & ApolloAnimeWordAnchor) anchor = YES;
+    }
+    if (!anchor || start == 0 || start >= words.count) return text;
+    NSString *first = [text substringWithRange:words[start].range];
+    if (format && (ApolloAnimeClassifyWord(first) & ApolloAnimeWordFormat)) {
+        *format = ApolloAnimeWordCore(first);
+        // "… Special 2 Official Trailer": the second special.
+        NSString *next = start + 1 < words.count ? ApolloAnimeWordCore([text substringWithRange:words[start + 1].range]) : @"";
+        if ([ApolloAnimeRegex(@"^\\d{1,2}$") firstMatchInString:next options:0 range:NSMakeRange(0, next.length)]) {
+            *format = [NSString stringWithFormat:@"%@ %@", *format, next];
+        }
+    }
+    NSString *name = ApolloAnimeTrimName([text substringToIndex:words[start].range.location]);
+    return name.length >= 2 ? name : text;
+}
+
+// Drops the label that leads a name: "TV Anime Witch Watch" -> "Witch Watch",
+// "New PV for Sakamoto Days" -> "Sakamoto Days". One label word alone is left
+// ("Visual Prison", "New Game!") unless it ends in a colon, a joining word
+// follows it ("Trailer for …"), or it is "Anime" in what `sure` says is a
+// headline already.
+static NSString *ApolloAnimeStripLeadingLabel(NSString *text, BOOL sure) {
+    NSArray<NSTextCheckingResult *> *words = ApolloAnimeWords(text);
+    NSUInteger nameAt = 0;
+    while (nameAt < words.count &&
+           ApolloAnimeClassifyWord([text substringWithRange:words[nameAt].range]) != ApolloAnimeWordName) nameAt++;
+    if (nameAt == 0 || nameAt >= words.count) return text;
+    NSInteger last = -1;
+    BOOL anchor = NO;
+    for (NSUInteger i = 0; i < nameAt; i++) {
+        ApolloAnimeWordKind kind = ApolloAnimeClassifyWord([text substringWithRange:words[i].range]);
+        if (kind & (ApolloAnimeWordAnchor | ApolloAnimeWordModifier)) last = (NSInteger)i;
+        if (kind & ApolloAnimeWordAnchor) anchor = YES;
+    }
+    if (last < 0 || !anchor) return text;
+    NSString *lastWord = [text substringWithRange:words[(NSUInteger)last].range];
+    NSUInteger end = (NSUInteger)last + 1;
+    while (end < nameAt) {
+        NSString *joiner = ApolloAnimeWordCore([text substringWithRange:words[end].range]).lowercaseString;
+        if (joiner.length && ![@[@"for", @"of", @"from", @"to", @"on", @"with"] containsObject:joiner]) break;
+        end++;
+    }
+    BOOL alone = end == 1;
+    BOOL leadIn = sure && [ApolloAnimeWordCore(lastWord).lowercaseString isEqualToString:@"anime"];
+    if (alone && !leadIn && ![lastWord hasSuffix:@":"]) return text;
+    NSString *name = ApolloAnimeTrim([text substringFromIndex:words[end].range.location]);
+    return name.length >= 2 ? name : text;
+}
+
+// "(Official Trailer)", "(English Dub)": labels in round brackets, anywhere.
+static NSString *ApolloAnimeRemoveLabelParens(NSString *text) {
+    NSRegularExpression *paren = ApolloAnimeRegex(@"[(（]([^()（）]{1,60})[)）]");
+    NSMutableString *out = [text mutableCopy];
+    for (NSTextCheckingResult *match in [paren matchesInString:text options:0 range:NSMakeRange(0, text.length)].reverseObjectEnumerator) {
+        if (ApolloAnimeIsLabelGroup([text substringWithRange:[match rangeAtIndex:1]])) {
+            [out replaceCharactersInRange:match.range withString:@" "];
+        }
+    }
+    return ApolloAnimeTrim(out);
+}
+
+static NSArray<NSString *> *ApolloAnimeSplit(NSString *text, NSString *separatorPattern) {
+    NSMutableArray<NSString *> *pieces = [NSMutableArray array];
+    NSUInteger from = 0;
+    for (NSTextCheckingResult *match in [ApolloAnimeRegex(separatorPattern) matchesInString:text options:0
+                                                                                      range:NSMakeRange(0, text.length)]) {
+        if (match.range.location > from) [pieces addObject:[text substringWithRange:NSMakeRange(from, match.range.location - from)]];
+        from = NSMaxRange(match.range);
+    }
+    if (from < text.length) [pieces addObject:[text substringFromIndex:from]];
+    return pieces;
+}
+
+static NSString *const kApolloAnimeBar = @"\\s*\\|+\\s*";
+static NSString *const kApolloAnimeDash = @"\\s+[\\-–—~]+\\s+|\\s+//\\s+";
+
+// The name's share of a headline whose pieces are set apart by bars or spaced
+// dashes. Between bars it is the first piece that is not a label ("KAGURABACHI
+// | Official First Trailer", "Official Trailer | To Your Eternity Season 3").
+// Inside that, dashes can belong to the name, so it runs from the first piece
+// that is not a label up to the next one that is ("Chainsaw Man – The Movie:
+// Reze Arc - Official Trailer 2" keeps its first two). `cut` says a label
+// piece was left out; `firstPiece` is the name's first dash piece when it has
+// several, which is often the series by itself.
+static NSString *ApolloAnimeNamePieces(NSString *text, NSString *_Nullable *_Nonnull firstPiece, BOOL *cut) {
+    *firstPiece = nil;
+    *cut = NO;
+    NSString *segment = text;
+    NSArray<NSString *> *bars = ApolloAnimeSplit(text, kApolloAnimeBar);
+    if (bars.count > 1) {
+        segment = nil;
+        for (NSString *bar in bars) {
+            if (ApolloAnimeTrim(bar).length >= 2 && !ApolloAnimeIsLabelGroup(bar)) {
+                segment = bar;
+                break;
+            }
+        }
+        if (!segment) return text;   // labels all the way: nothing to tell apart
+        *cut = YES;
+    }
+    NSArray<NSString *> *dashes = ApolloAnimeSplit(segment, kApolloAnimeDash);
+    if (dashes.count < 2) return ApolloAnimeTrim(segment);
+    NSUInteger first = 0;
+    while (first < dashes.count && ApolloAnimeIsLabelGroup(dashes[first])) first++;
+    if (first >= dashes.count) return ApolloAnimeTrim(segment);
+    NSUInteger last = first + 1;
+    while (last < dashes.count && !ApolloAnimeIsLabelGroup(dashes[last])) last++;
+    if (first > 0 || last < dashes.count) *cut = YES;
+    if (last - first == 1) return ApolloAnimeTrim(dashes[first]);
+    *firstPiece = ApolloAnimeTrim(dashes[first]);
+    // The pieces with whatever dash joined them, as written.
+    NSRange start = [segment rangeOfString:dashes[first]];
+    NSRange end = [segment rangeOfString:dashes[last - 1] options:NSBackwardsSearch];
+    if (start.location == NSNotFound || end.location == NSNotFound || NSMaxRange(end) <= start.location) {
+        return ApolloAnimeTrim(dashes[first]);
+    }
+    return ApolloAnimeTrim([segment substringWithRange:NSMakeRange(start.location, NSMaxRange(end) - start.location)]);
+}
+
 #pragma mark - Title candidates
 
 // Bracketed words that label the post, not the series.
 static BOOL ApolloAnimeIsTag(NSString *content) {
     NSString *text = ApolloAnimeTrim(content).lowercaseString;
     if (text.length < 2) return YES;
+    // "[English Sub]", "[Official Trailer]", "[Netflix]", "[OP]".
+    if (ApolloAnimeIsLabelGroup(content)) return YES;
     static NSSet<NSString *> *tags;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -453,6 +791,7 @@ static BOOL ApolloAnimeIsTag(NSString *content) {
             @"wallpaper", @"animated", @"sketch", @"wip", @"commission", @"infographic", @"guide",
             @"interview", @"rumor", @"leak", @"leaks", @"announcement", @"art by me", @"my art",
             @"mine", @"repost", @"source", @"sauce", @"unknown", @"various", @"multiple", @"mixed",
+            @"movie", @"film", @"ova", @"ona", @"special", @"tv",
         ]];
     });
     if ([tags containsObject:text]) return YES;
@@ -512,18 +851,117 @@ static NSString *ApolloAnimeWordsFromSubreddit(NSString *subreddit) {
     return ApolloAnimeTrim(spaced);
 }
 
-// The part of a headline before the words that start talking ABOUT the series
-// ("… Anime Adaptation Announced", "… - New Key Visual", "… Gets a Season 2").
-static NSString *ApolloAnimeHeadlineSubject(NSString *text) {
+// The part of a headline before the verb that starts talking ABOUT the series
+// ("… Gets a Season 2", "… Anime Adaptation Announced").
+static NSString *ApolloAnimeSubjectBeforeVerb(NSString *text) {
     NSString *pattern =
         @"^(.{2,80}?)[\\s\\-–—:|,]+(?:"
         @"(?:tv\\s+|new\\s+|original\\s+)?anime(?:\\s+(?:adaptation|series|film|movie|project))?\\s+(?:announced|confirmed|revealed|gets|to\\s|is\\s|will|reveals|unveils|premieres|adaptation)"
         @"|(?:gets|is\\s+getting|to\\s+get|will\\s+get|receives|announces|announced|confirms|confirmed|reveals|revealed|unveils|unveiled|premieres|premiered|returns|ends|is\\s+ending|will\\s+end|to\\s+end|enters|goes\\s+on|delayed|postponed|cancelled|canceled|licensed)\\b"
-        @"|(?:new\\s+|main\\s+|official\\s+|1st\\s+|2nd\\s+|3rd\\s+|first\\s+|second\\s+|final\\s+)*(?:key\\s+visual|teaser\\s+visual|visual|teaser|trailer|pv\\b|promotional\\s+video|preview|opening|ending|creditless|blu-?ray|bd\\b|character\\s+(?:visual|pv|trailer)|cast\\b|staff\\b|poster|announcement|ed\\b|op\\b|ost\\b)"
         @").*$";
-    NSString *subject = ApolloAnimeFirstGroup(pattern, text);
-    subject = ApolloAnimeTrim(subject ?: @"");
+    NSString *subject = ApolloAnimeTrim(ApolloAnimeFirstGroup(pattern, text) ?: @"");
     return subject.length >= 2 ? subject : nil;
+}
+
+// Where a label word in the middle of a headline ends ("Dandadan Trailer
+// Reveals …" -> after "Trailer"); NSNotFound when the headline has none.
+static NSUInteger ApolloAnimeLabelKeywordEnd(NSString *text) {
+    NSString *pattern =
+        @"^.{2,80}?[\\s\\-–—:|,]+(key\\s+visual|teaser\\s+visual|visual|teaser|trailer|pv\\d?\\b|promotional\\s+video"
+        @"|preview|opening|ending|creditless|blu-?ray|bd\\b|character\\s+(?:visual|pv|trailer)|cast\\b|staff\\b|poster"
+        @"|announcement|ed\\b|op\\b|ost\\b)";
+    NSTextCheckingResult *match = [ApolloAnimeRegex(pattern) firstMatchInString:text options:0
+                                                                          range:NSMakeRange(0, text.length)];
+    if (!match) return NSNotFound;
+    // To the end of the word the keyword is in ("trailers", "PV2:").
+    NSUInteger end = NSMaxRange([match rangeAtIndex:1]);
+    NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    while (end < text.length && ![space characterIsMember:[text characterAtIndex:end]]) end++;
+    return end;
+}
+
+// A headline down to the name it is about. "Witch Watch TV Anime 2nd Cour Key
+// Visual" comes back as "Witch Watch" with `marker` "2nd Cour"; "Shirobako
+// Movie Teaser PV" as "Shirobako" with `format` "Movie". `withMarker` is the
+// name and its season marker as the post wrote them (nil without a marker).
+// `cut` says words were dropped: without that, nothing here says the text is
+// a headline at all.
+static NSString *ApolloAnimeCutHeadline(NSString *text, NSString *_Nullable *_Nonnull withMarker,
+                                        NSString *_Nullable *_Nonnull format, BOOL *cut) {
+    NSString *name = text, *marker = nil, *written = nil;
+    *format = nil;
+    for (NSUInteger round = 0; round < 6; round++) {
+        NSString *found = nil;
+        NSString *stripped = ApolloAnimeStripTrailingLabel(name, NO, &found);
+        if (![stripped isEqualToString:name]) {
+            name = stripped;
+            *format = found;
+            *cut = YES;
+            written = nil;          // a label stood between the name and its marker
+            continue;
+        }
+        if (!marker) {
+            NSString *base = ApolloAnimeSplitSeasonTail(name, &marker);
+            if (marker) {
+                written = name;
+                name = base;
+                continue;           // a label may sit just before the marker
+            }
+        }
+        NSString *bare = ApolloAnimeStripLeadingLabel(name, *cut);
+        if (![bare isEqualToString:name]) {
+            name = bare;
+            *cut = YES;
+            written = nil;
+            continue;
+        }
+        NSUInteger keywordEnd = ApolloAnimeLabelKeywordEnd(name);
+        if (keywordEnd != NSNotFound) {
+            NSString *through = [name substringToIndex:keywordEnd];
+            stripped = ApolloAnimeStripTrailingLabel(through, YES, &found);
+            if (![stripped isEqualToString:through]) {
+                name = stripped;
+                *format = found;
+                *cut = YES;
+                written = nil;
+                continue;
+            }
+        }
+        NSString *subject = ApolloAnimeSubjectBeforeVerb(name);
+        if (subject) {
+            name = subject;
+            *format = nil;
+            *cut = YES;
+            // "… Gets a Third Season": that season is news, not part of a name.
+            marker = nil;
+            written = nil;
+            continue;
+        }
+        break;
+    }
+    *withMarker = marker ? (written ?: [NSString stringWithFormat:@"%@ %@", name, marker]) : nil;
+    return name;
+}
+
+// Whether `prefix` already reads as a name and its label ("Gintama: … -
+// Opening |", "Dandadan OP"): what is quoted after it is a song or an episode,
+// not the series.
+static BOOL ApolloAnimeLabelFollowsName(NSString *prefix) {
+    NSString *text = ApolloAnimeTrim(prefix);
+    if (text.length < 2) return NO;
+    BOOL sawName = NO;
+    NSString *lastPiece = nil;
+    NSString *separators = [NSString stringWithFormat:@"%@|%@", kApolloAnimeBar, kApolloAnimeDash];
+    for (NSString *piece in ApolloAnimeSplit(text, separators)) {
+        if (ApolloAnimeTrim(piece).length == 0) continue;
+        BOOL label = ApolloAnimeIsLabelGroup(piece);
+        if (label && sawName) return YES;
+        if (!label) sawName = YES;
+        lastPiece = piece;
+    }
+    if (!lastPiece) return NO;
+    NSString *trimmed = ApolloAnimeTrim(lastPiece);
+    return ![ApolloAnimeStripTrailingLabel(trimmed, NO, NULL) isEqualToString:trimmed];
 }
 
 // "Title - Episode 5 discussion", "Title - Chapter 12", "Title Ch. 100 - Group".
@@ -531,6 +969,9 @@ static NSString *ApolloAnimeSubjectBeforeInstallment(NSString *text) {
     NSString *pattern = @"^(.{2,120}?)[\\s\\-–—:|,(]+(?:episode|episodes|ep\\.?|chapter|chapters|chap\\.?|ch\\.?|volume|vol\\.?)\\s*#?\\d+(?:\\.\\d+)?\\b.*$";
     NSString *subject = ApolloAnimeTrim(ApolloAnimeFirstGroup(pattern, text) ?: @"");
     if (subject.length < 2) return nil;
+    // `"To Be Hero X" Episode 1 Preview`.
+    NSString *unquoted = ApolloAnimeFirstGroup(@"^[\"“「『](.{2,})[\"”」』]$", subject);
+    if (unquoted) subject = ApolloAnimeTrim(unquoted);
     // The rewatch threads' "<Title> Rewatch - Episode 5 Discussion".
     NSString *withoutRewatch = ApolloAnimeFirstGroup(@"^(.+?)\\s+rewatch$", subject);
     return ApolloAnimeTrim(withoutRewatch ?: subject);
@@ -556,10 +997,17 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
 
     // --- Title ---------------------------------------------------------------
     NSString *text = ApolloAnimeTrim(ApolloAnimeDecodeEntities(title ?: @""));
+    detection.postTitle = text;
+    // Video titles copied from Japanese channels divide their parts with a
+    // full-width bar and no spaces ("KAGURABACHI｜Official First Trailer").
+    text = ApolloAnimeTrim([ApolloAnimeRegex(@"[｜│┃¦]") stringByReplacingMatchesInString:text options:0
+                                                                                  range:NSMakeRange(0, text.length)
+                                                                           withTemplate:@" | "]);
     ApolloAnimeMediaKind kind = ApolloAnimeKindForSubreddit(subreddit);
 
     NSMutableArray<NSString *> *strong = [NSMutableArray array];   // [Series] source tags
     NSMutableArray<NSString *> *medium = [NSMutableArray array];   // discussion / quoted / headline
+    NSMutableArray<NSString *> *fallback = [NSMutableArray array]; // shorter readings of a headline's name
     NSMutableArray<NSString *> *weak = [NSMutableArray array];     // trailing (…), subreddit, the rest
 
     // Square and corner brackets: a tag ("[DISC]") or the source ("[Frieren]").
@@ -594,7 +1042,8 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
         }
         [remainder replaceCharactersInRange:match.range withString:@" "];
     }
-    NSString *rest = ApolloAnimeTrim(remainder);
+    // "(Official Trailer)" and "(English Dub)" say nothing about which series.
+    NSString *rest = ApolloAnimeRemoveLabelParens(ApolloAnimeTrim(remainder));
 
     // A closing "(Series)" — r/manga's habit for art posts.
     NSString *trailingParen = ApolloAnimeFirstGroup(@"\\(([^()]{2,90})\\)\\s*$", rest);
@@ -629,23 +1078,74 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
         [medium addObjectsFromArray:parts];
     }
 
+    BOOL isHeadline = NO;
     if (!isInstallmentThread) {
-        // A name in quotation marks or Japanese title brackets.
-        NSRegularExpression *quoted = ApolloAnimeRegex(@"[\"“「『]([^\"“”「」『』]{2,80})[\"”」』]");
-        for (NSTextCheckingResult *match in [quoted matchesInString:rest options:0 range:NSMakeRange(0, rest.length)]) {
-            NSString *content = ApolloAnimeTrim([rest substringWithRange:[match rangeAtIndex:1]]);
-            if (content.length >= 2 && !ApolloAnimeIsTag(content)) [medium addObject:content];
+        // A name in quotation marks or Japanese title brackets. Single quotes
+        // count only around whole words, so an apostrophe is not one.
+        NSRegularExpression *quoted = ApolloAnimeRegex(@"[\"“「『]([^\"“”「」『』]{2,80})[\"”」』]|(?<!\\S)['‘](.{2,80}?)['’](?!\\w)");
+        NSArray<NSTextCheckingResult *> *quotes = [quoted matchesInString:rest options:0 range:NSMakeRange(0, rest.length)];
+        NSMutableArray<NSString *> *quotedNames = [NSMutableArray array];
+        NSMutableString *unquoted = [rest mutableCopy];
+        for (NSTextCheckingResult *match in quotes.reverseObjectEnumerator) {
+            [unquoted replaceCharactersInRange:NSMakeRange(NSMaxRange(match.range) - 1, 1) withString:@" "];
+            [unquoted replaceCharactersInRange:NSMakeRange(match.range.location, 1) withString:@" "];
         }
-        NSString *subject = ApolloAnimeHeadlineSubject(rest);
-        if (subject) {
-            // `"Title" TV Anime …` leaves the quotes on; the quoted pass already has it bare.
-            NSString *bare = [ApolloAnimeRegex(@"[\"“”「」『』]") stringByReplacingMatchesInString:subject options:0
-                                                                                        range:NSMakeRange(0, subject.length)
-                                                                                 withTemplate:@" "];
-            bare = ApolloAnimeTrim(bare);
-            // "The <Title>" / "TV Anime <Title>" lead-ins.
-            NSString *withoutLead = ApolloAnimeFirstGroup(@"^(?:the\\s+)?(?:tv\\s+|new\\s+|original\\s+)?anime\\s+(.+)$", bare);
-            [medium addObject:ApolloAnimeTrim(withoutLead ?: bare)];
+        for (NSTextCheckingResult *match in quotes) {
+            BOOL single = [match rangeAtIndex:1].location == NSNotFound;
+            NSString *content = ApolloAnimeTrim([rest substringWithRange:[match rangeAtIndex:single ? 2 : 1]]);
+            if (content.length < 2 || ApolloAnimeIsTag(content)) continue;
+            // 'like this' in a sentence is not a title: those start with a capital or are not Latin at all.
+            unichar first = [content characterAtIndex:0];
+            if (single && first < 0x80 && ![[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:first]) continue;
+            // `Series - Opening | "Song"`: the name came first, this is the song.
+            if (ApolloAnimeLabelFollowsName([rest substringToIndex:match.range.location])) continue;
+            [quotedNames addObject:content];
+        }
+        [medium addObjectsFromArray:quotedNames];
+
+        // A headline: the name with labels around it ("KAGURABACHI | Official
+        // First Trailer - Anime Coming April 3, 2027", "Girl meets Rock! Anime
+        // Teaser PV", "Solo Leveling Gets a Third Season").
+        NSString *firstPiece = nil, *withMarker = nil, *format = nil;
+        BOOL cut = NO;
+        NSString *pieces = ApolloAnimeNamePieces(ApolloAnimeTrim(unquoted), &firstPiece, &cut);
+        NSString *name = ApolloAnimeCutHeadline(pieces, &withMarker, &format, &cut);
+        // (A question is somebody asking, whatever words it ends in.)
+        if (cut && name.length >= 2 && ![rest hasSuffix:@"?"]) {
+            isHeadline = YES;
+            // `Crunchyroll to Stream 'Kagurabachi' Anime`: the quoted name is
+            // the series and what leads up to it is a sentence, not more name.
+            BOOL sentenceAroundQuote = NO;
+            for (NSString *quotedName in quotedNames) {
+                NSRange inside = [name rangeOfString:quotedName options:NSCaseInsensitiveSearch];
+                if (inside.location == NSNotFound || inside.location == 0) continue;
+                NSString *lead = ApolloAnimeTrim([name substringToIndex:inside.location]);
+                if (lead.length && !ApolloAnimeIsLabelGroup(lead)) sentenceAroundQuote = YES;
+            }
+            if (!sentenceAroundQuote) {
+                // "Shirobako Movie Teaser PV": the film is filed as "Shirobako Movie".
+                if (format && !withMarker) [medium addObject:[NSString stringWithFormat:@"%@ %@", name, format]];
+                if (withMarker) [medium addObject:withMarker];
+                [medium addObject:name];
+                // Shorter readings, asked only when those find nothing that fits:
+                // the series ahead of a subtitle, and a sequel without its number.
+                if (firstPiece.length >= 2) [fallback addObject:ApolloAnimeStripLeadingLabel(firstPiece, YES)];
+                NSString *withoutNumber = ApolloAnimeFirstGroup(@"^(.{2,}?)\\s+[2-9]$", name);
+                // ("Kaiju No. 8" is not the eighth of anything.)
+                if (withoutNumber && ![withoutNumber.lowercaseString hasSuffix:@"no."] &&
+                    ![withoutNumber.lowercaseString hasSuffix:@" no"]) {
+                    [fallback addObject:ApolloAnimeTrim(withoutNumber)];
+                }
+                NSString *beforeColon = ApolloAnimeFirstGroup(@"^(.{3,}?):\\s", name);
+                if (beforeColon) [fallback addObject:ApolloAnimeTrim(beforeColon)];
+                // "Science SARU's Ghost in the Shell": the studio is not in the name
+                // ("Takopi's Original Sin" is all name, so only known studios count).
+                NSTextCheckingResult *owned = [ApolloAnimeRegex(@"^(\\S+(?:\\s\\S+)?)['’]s\\s+(.{3,})$")
+                    firstMatchInString:name options:0 range:NSMakeRange(0, name.length)];
+                if (owned && ApolloAnimeIsPlatformName([name substringWithRange:[owned rangeAtIndex:1]])) {
+                    [fallback addObject:ApolloAnimeTrim([name substringWithRange:[owned rangeAtIndex:2]])];
+                }
+            }
         }
     }
 
@@ -660,8 +1160,9 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
     // Nor is a title that only repeats the subreddit's name (every r/anime_irl
     // post is titled "anime_irl").
     BOOL namesSubreddit = subreddit.length && [rest caseInsensitiveCompare:subreddit] == NSOrderedSame;
+    // Nor one whose labels have just been taken off.
     if (rest.length >= 2 && rest.length <= 48 && words <= 6 && ![rest hasSuffix:@"?"] && !isInstallmentThread &&
-        !namesSubreddit) {
+        !isHeadline && !namesSubreddit) {
         [weak addObject:rest];
     }
 
@@ -671,22 +1172,34 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
         ?: ApolloAnimeFirstGroup(@"\\b(\\d{1,2})(?:st|nd|rd|th)\\s+season\\b", text)
         ?: ApolloAnimeFirstGroup(@"\\bs(\\d{1,2})(?:\\s*e\\d{1,3})?\\b", text);
     if (seasonText) season = seasonText.integerValue;
+    if (!seasonText) {
+        NSString *word = ApolloAnimeFirstGroup(@"\\b(second|third|fourth|fifth|sixth)\\s+season\\b", text);
+        if (word) season = ApolloAnimeOrdinalValue(word);
+    }
     if (season < 1 || season > 30) season = 0;
     detection.seasonHint = season;
+    detection.prefersMovie = [ApolloAnimeRegex(@"\\b(?:movie|film)\\b|劇場版|映画") firstMatchInString:text options:0
+                                                                                       range:NSMakeRange(0, text.length)] != nil;
 
     NSMutableArray<NSString *> *ordered = [NSMutableArray array];
     NSMutableArray<NSArray<NSString *> *> *tiers = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    for (NSArray<NSString *> *tier in @[strong, medium, weak]) {
+    for (NSArray<NSString *> *tier in @[strong, medium, fallback, weak]) {
         NSMutableArray<NSString *> *kept = [NSMutableArray array];
         for (NSString *candidate in tier) {
-            NSString *clean = ApolloAnimeTrim(candidate);
+            NSString *clean = ApolloAnimeTrimName(candidate);
             if (clean.length > 80) clean = ApolloAnimeTrim([clean substringToIndex:80]);
             NSString *key = ApolloAnimeNormalizeTitle(clean);
             if (key.length < 2 || [seen containsObject:key]) continue;
             [seen addObject:key];
             [ordered addObject:clean];
             [kept addObject:clean];
+            // One request searches only so many names: the rest of a long
+            // group becomes a group of its own.
+            if (kept.count == kApolloAnimeNamesPerTier) {
+                [tiers addObject:[kept copy]];
+                [kept removeAllObjects];
+            }
             if (ordered.count >= ApolloAnimeMaxTitleCandidates) break;
         }
         if (kept.count) [tiers addObject:kept];
@@ -696,4 +1209,57 @@ ApolloAnimeDetection *ApolloAnimeDetect(NSString *title, NSString *subreddit, NS
     detection.candidateTiers = tiers;
     detection.preferredKind = kind;
     return detection;
+}
+
+#pragma mark - A name someone else read out of the title
+
+NSString *ApolloAnimeNameWrittenInTitle(NSString *answer, NSString *postTitle) {
+    if (answer.length == 0 || postTitle.length == 0) return nil;
+    // The first line, without the quotation marks and full stop a model likes to add.
+    NSString *line = nil;
+    for (NSString *part in [answer componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *trimmed = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trimmed.length) {
+            line = trimmed;
+            break;
+        }
+    }
+    NSCharacterSet *wrapping = [NSCharacterSet characterSetWithCharactersInString:@"\"“”'‘’「」『』*`_ "];
+    line = [line stringByTrimmingCharactersInSet:wrapping];
+    if (line.length < 2 || line.length > 80) return nil;
+    NSString *normalized = ApolloAnimeNormalizeTitle(line);
+    NSString *title = ApolloAnimeNormalizeTitle(postTitle);
+    if (normalized.length < 2 || title.length == 0 || [normalized isEqualToString:@"none"]) return nil;
+    if (ApolloAnimeIsLabelGroup(line)) return nil;   // "Official Trailer" is no series
+
+    // Every word of it has to be in the title. The model swaps a name it
+    // does not know for one it does ("Kagurabachi" comes back "Kagurazaka
+    // Monogatari"), and that must not be searched in the post's name. A word a
+    // letter or two off its spelling in the title still counts ("Haikyuu").
+    NSArray<NSString *> *titleWords = [title componentsSeparatedByString:@" "];
+    for (NSString *word in [normalized componentsSeparatedByString:@" "]) {
+        BOOL written = NO;
+        for (NSString *titleWord in titleWords) {
+            if ([titleWord isEqualToString:word]) {
+                written = YES;
+            } else if ([word canBeConvertedToEncoding:NSASCIIStringEncoding]) {
+                NSUInteger longer = MAX(word.length, titleWord.length);
+                NSUInteger shared = [word commonPrefixWithString:titleWord options:0].length;
+                written = shared >= 4 && shared * 10 >= longer * 7;
+            } else {
+                // Japanese, Chinese and Korean titles run into the words around them.
+                written = [titleWord containsString:word];
+            }
+            if (written) break;
+        }
+        if (!written) return nil;
+    }
+    // As the post spells it, where it is there letter for letter.
+    for (NSString *spelling in @[line, [line stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@".!?,:; "]]]) {
+        if (spelling.length < 2) continue;
+        NSRange inTitle = [postTitle rangeOfString:spelling
+                                           options:(NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch)];
+        if (inTitle.location != NSNotFound) return [postTitle substringWithRange:inTitle];
+    }
+    return line;
 }

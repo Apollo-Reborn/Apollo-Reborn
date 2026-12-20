@@ -338,7 +338,8 @@ ApolloAnimeMedia *ApolloAnimeMediaFromAniListJSON(NSDictionary *json) {
 
 NSArray<ApolloAnimeMedia *> *ApolloAnimeRankMedia(NSArray<ApolloAnimeMedia *> *media,
                                                  NSArray<NSString *> *candidates,
-                                                 NSInteger seasonHint) {
+                                                 NSInteger seasonHint,
+                                                 BOOL prefersMovie) {
     NSMutableArray<ApolloAnimeMedia *> *unique = [NSMutableArray array];
     NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
     for (ApolloAnimeMedia *entry in media) {
@@ -367,6 +368,9 @@ NSArray<ApolloAnimeMedia *> *ApolloAnimeRankMedia(NSArray<ApolloAnimeMedia *> *m
         NSString *format = entry.format ?: @"";
         if ([@[@"TV", @"MOVIE", @"MANGA", @"NOVEL"] containsObject:format]) key += 0.015;
         else if ([@[@"MUSIC", @"SPECIAL", @"ONE_SHOT"] containsObject:format]) key -= 0.015;
+        // The post said "movie": a series' film goes ahead of the series its
+        // name was searched by, though not ahead of a much closer name.
+        if (prefersMovie && format.length && ![format isEqualToString:@"MOVIE"]) key -= 0.2;
         if (entry.popularity > 0) key += MIN(0.02, log10((double)entry.popularity) / 300.0);
         key -= 0.0001 * position++;
         sortKeys[@(entry.anilistID)] = @(key);
@@ -408,6 +412,7 @@ static BOOL ApolloAnimeErrorIsTransient(NSError *error) {
 // One lookup's bookkeeping, shared by its steps (they run one after another).
 @interface ApolloAnimeLookupPass : NSObject
 @property (atomic, assign) BOOL partial;
+@property (atomic, assign) BOOL prefersMovie;
 @end
 @implementation ApolloAnimeLookupPass
 @end
@@ -770,7 +775,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
                    completion:^(NSArray<ApolloAnimeMedia *> *more, NSError *error) {
         NSArray<ApolloAnimeMedia *> *all = [found arrayByAddingObjectsFromArray:more];
         NSArray<NSString *> *allAsked = [asked arrayByAddingObjectsFromArray:tier];
-        NSArray<ApolloAnimeMedia *> *ranked = ApolloAnimeRankMedia(all, allAsked, seasonHint);
+        NSArray<ApolloAnimeMedia *> *ranked = ApolloAnimeRankMedia(all, allAsked, seasonHint, pass.prefersMovie);
         ApolloAnimeMedia *best = ranked.firstObject;
         BOOL settled = best.exact || best.matchScore >= kAnimeGoodEnoughScore;
         if (!error && !settled && index + 1 < tiers.count) {
@@ -846,9 +851,9 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     for (NSArray<NSString *> *tier in tiers) [tierKeys addObject:[tier componentsJoinedByString:@"\x1f"]];
     // Signed-in answers carry the user's list, so they are their own entries.
     // So are the chosen tracker's: an entry's list status is that tracker's.
-    NSString *cacheKey = [NSString stringWithFormat:@"%ld|%ld|%ld|%ld|%@|%ld%d%d%d", (long)kind,
+    NSString *cacheKey = [NSString stringWithFormat:@"%ld|%ld|%ld|%ld%d|%@|%ld%d%d%d", (long)kind,
                           referenceApplies ? (long)reference.site : 0L, referenceApplies ? (long)reference.numericID : 0L,
-                          (long)seasonHint, [tierKeys componentsJoinedByString:@"\x1e"],
+                          (long)seasonHint, detection.prefersMovie, [tierKeys componentsJoinedByString:@"\x1e"],
                           (long)ApolloAnimeTrackerPreferredService(),
                           [ApolloAnimeTrackerAuth isSignedInToService:ApolloAnimeTrackerServiceAniList],
                           [ApolloAnimeTrackerAuth isSignedInToService:ApolloAnimeTrackerServiceMyAnimeList],
@@ -861,6 +866,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     // Only a whole answer is kept: one built while a step was unreachable
     // (a later name group, an id map) would otherwise stand in for it all session.
     ApolloAnimeLookupPass *pass = [ApolloAnimeLookupPass new];
+    pass.prefersMovie = kind == ApolloAnimeMediaKindAnime && detection.prefersMovie;
     ApolloAnimeLookupCompletion finish = ^(NSArray<ApolloAnimeMedia *> *results, NSError *error) {
         if (!error && results.count && !pass.partial) [[self cache] setObject:results forKey:cacheKey];
         completion(results, error);

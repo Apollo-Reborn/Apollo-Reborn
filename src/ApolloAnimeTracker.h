@@ -186,10 +186,12 @@ typedef void (^ApolloAnimeLookupCompletion)(NSArray<ApolloAnimeMedia *> *results
 
 // Pure ranking step of a lookup, exposed for the host test: orders `media` by
 // how well each answers the candidates (earlier candidates count a little
-// more), sets every matchScore, and drops duplicates.
+// more), sets every matchScore, and drops duplicates. `prefersMovie` puts a
+// film ahead of a series with a similar name (the post said "movie").
 NSArray<ApolloAnimeMedia *> *ApolloAnimeRankMedia(NSArray<ApolloAnimeMedia *> *media,
                                                  NSArray<NSString *> *candidates,
-                                                 NSInteger seasonHint);
+                                                 NSInteger seasonHint,
+                                                 BOOL prefersMovie);
 // One AniList `Media` JSON object as a model; nil when it has no id.
 ApolloAnimeMedia *_Nullable ApolloAnimeMediaFromAniListJSON(NSDictionary *_Nullable json);
 

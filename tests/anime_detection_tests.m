@@ -192,6 +192,158 @@ static void TestTitles(void) {
           @"candidates are capped");
 }
 
+static void CheckNames(NSString *title, NSArray<NSString *> *expected) {
+    NSArray<NSString *> *got = Detect(title, @"anime").titleCandidates;
+    Check([got isEqualToArray:expected],
+          [NSString stringWithFormat:@"\"%@\": candidates %@ (got %@)", title, expected, got]);
+}
+
+// Trailer and news posts: the name with the labels around it taken off. A
+// tracker's search finds nothing when one label word is left on.
+static void TestHeadlines(void) {
+    // The three a user sent in: a full-width bar with no spaces, "Anime"
+    // before the label, and "Movie" in a second part.
+    CheckNames(@"KAGURABACHI｜Official First Trailer - Anime Coming April 3, 2027", @[@"KAGURABACHI"]);
+    CheckNames(@"Girl meets Rock! Anime Teaser PV", @[@"Girl meets Rock!"]);
+    CheckNames(@"Haikyu!! VS The Little Giant | Movie Teaser PV", @[@"Haikyu!! VS The Little Giant"]);
+    Check(Detect(@"Haikyu!! VS The Little Giant | Movie Teaser PV", @"anime").prefersMovie, @"\"Movie\" in a label: the film");
+    Check(!Detect(@"Girl meets Rock! Anime Teaser PV", @"anime").prefersMovie, @"no \"movie\": no preference");
+
+    // Labels after the name, with and without a separator.
+    CheckNames(@"Kagurabachi Anime Official Teaser Trailer", @[@"Kagurabachi"]);
+    CheckNames(@"Trigun Stargaze - Official Trailer", @[@"Trigun Stargaze"]);
+    CheckNames(@"The First Slam Dunk | Official Trailer", @[@"The First Slam Dunk"]);
+    CheckNames(@"Sanda | Official Trailer | Prime Video", @[@"Sanda"]);
+    CheckNames(@"Lazarus (Official Trailer) | Adult Swim", @[@"Lazarus"]);
+    CheckNames(@"Zenshu – Official Clip (English Dub)", @[@"Zenshu"]);
+    CheckNames(@"Kimi no Na wa. 10th Anniversary Special PV", @[@"Kimi no Na wa."]);
+    CheckNames(@"Mono - Non-credit Opening", @[@"Mono"]);
+    CheckNames(@"Kowloon Generic Romance Anime & Live-Action Film Announced", @[@"Kowloon Generic Romance"]);
+    // …before it, and on both sides.
+    CheckNames(@"Official Trailer | To Your Eternity Season 3", @[@"To Your Eternity Season 3", @"To Your Eternity"]);
+    CheckNames(@"New PV for Sakamoto Days Season 2", @[@"Sakamoto Days Season 2", @"Sakamoto Days"]);
+    CheckNames(@"Trailer: Witch Hat Atelier", @[@"Witch Hat Atelier"]);
+    CheckNames(@"TV Anime \"Witch Hat Atelier\" Main PV", @[@"Witch Hat Atelier"]);
+    CheckNames(@"Anime 'Tongari Boushi no Atelier' PV 2", @[@"Tongari Boushi no Atelier"]);
+    // A label in the middle of a sentence.
+    CheckNames(@"Dandadan Trailer Reveals New Cast Member", @[@"Dandadan"]);
+    CheckNames(@"Frieren Trailer for Season 2", @[@"Frieren Season 2", @"Frieren"]);
+
+    // A season marker stays with the name, then the name is tried without it.
+    CheckNames(@"Sakamoto Days Season 2 - Official Trailer | Netflix", @[@"Sakamoto Days Season 2", @"Sakamoto Days"]);
+    CheckNames(@"One Punch Man Season 3 Part 2 - Announcement PV", @[@"One Punch Man Season 3 Part 2", @"One Punch Man"]);
+    CheckNames(@"Solo Leveling Season 3 Officially Announced!", @[@"Solo Leveling Season 3", @"Solo Leveling"]);
+    CheckNames(@"Kaiju No. 8 Final Season Announced", @[@"Kaiju No. 8 Final Season", @"Kaiju No. 8"]);
+    CheckNames(@"Witch Watch TV Anime 2nd Cour Key Visual", @[@"Witch Watch 2nd Cour", @"Witch Watch"]);
+    CheckNames(@"Re:ZERO -Starting Life in Another World- Season 4 | Official Trailer",
+               @[@"Re:ZERO -Starting Life in Another World- Season 4", @"Re:ZERO -Starting Life in Another World-"]);
+    // "… Gets a Third Season" is news about the series, not its name.
+    CheckNames(@"Solo Leveling Gets a Third Season", @[@"Solo Leveling"]);
+    Check(Detect(@"Solo Leveling Gets a Third Season", @"anime").seasonHint == 3, @"a season in words");
+    Check(Detect(@"SAKAMOTO DAYS | Season 2 Teaser | Netflix Anime", @"anime").seasonHint == 2 &&
+          [Detect(@"SAKAMOTO DAYS | Season 2 Teaser | Netflix Anime", @"anime").titleCandidates isEqualToArray:@[@"SAKAMOTO DAYS"]],
+          @"a season in a label of its own is a hint, not a name");
+
+    // "Movie" right after the name is how the film is often filed.
+    CheckNames(@"Shirobako Movie Teaser PV", @[@"Shirobako Movie", @"Shirobako"]);
+    CheckNames(@"The Apothecary Diaries Movie Announced for December 2026",
+               @[@"The Apothecary Diaries Movie", @"The Apothecary Diaries"]);
+    CheckNames(@"Attack on Titan Final Season THE FINAL CHAPTERS Special 2 Official Trailer",
+               @[@"Attack on Titan Final Season THE FINAL CHAPTERS Special 2", @"Attack on Titan Final Season THE FINAL CHAPTERS"]);
+    CheckNames(@"Gundam GQuuuuuuX -Beginning- Movie Trailer 2",
+               @[@"Gundam GQuuuuuuX -Beginning- Movie", @"Gundam GQuuuuuuX -Beginning-"]);
+
+    // Shorter readings wait in a later group: the series ahead of a subtitle,
+    // a sequel without its number, a series without the studio.
+    ApolloAnimeDetection *reze = Detect(@"Chainsaw Man – The Movie: Reze Arc | Official Trailer 2", @"anime");
+    Check(reze.candidateTiers.count == 2 && [reze.candidateTiers[0] isEqualToArray:@[@"Chainsaw Man – The Movie: Reze Arc"]] &&
+          [reze.candidateTiers[1] isEqualToArray:@[@"Chainsaw Man", @"Chainsaw Man – The Movie"]],
+          [NSString stringWithFormat:@"a subtitle: whole name first, the series as a fallback (got %@)", reze.candidateTiers]);
+    ApolloAnimeDetection *nagi = Detect(@"Blue Lock: Episode Nagi 2 - Movie Announcement Teaser", @"anime");
+    Check(nagi.candidateTiers.count == 2 && [nagi.candidateTiers[0] isEqualToArray:@[@"Blue Lock: Episode Nagi 2"]] &&
+          [nagi.candidateTiers[1] isEqualToArray:@[@"Blue Lock: Episode Nagi", @"Blue Lock"]],
+          [NSString stringWithFormat:@"a numbered sequel (got %@)", nagi.candidateTiers]);
+    ApolloAnimeDetection *studio = Detect(@"Science SARU's Ghost in the Shell TV Anime Teaser", @"anime");
+    Check([studio.candidateTiers.lastObject isEqualToArray:@[@"Ghost in the Shell"]],
+          [NSString stringWithFormat:@"a studio's name in front (got %@)", studio.candidateTiers]);
+    CheckNames(@"Takopi's Original Sin Anime Reveals 1st Promo Video", @[@"Takopi's Original Sin"]);
+
+    // A quoted name wins; what is quoted after the name and its label is a song.
+    CheckNames(@"Crunchyroll to Stream 'Kagurabachi' Anime in April 2027", @[@"Kagurabachi"]);
+    CheckNames(@"A new 'Ghost in the Shell' anime is coming in 2026", @[@"Ghost in the Shell"]);
+    CheckNames(@"Dandadan OP \"Otonoke\" by Creepy Nuts", @[@"Dandadan"]);
+    CheckNames(@"Gintama: Mr. Ginpachi's Zany Class - Opening | \"Bring It On!\"",
+               @[@"Gintama: Mr. Ginpachi's Zany Class", @"Gintama"]);
+    CheckNames(@"\"To Be Hero X\" Episode 1 Preview", @[@"To Be Hero X"]);
+    // Bracketed labels are tags, not the source.
+    CheckNames(@"Frieren: Beyond Journey's End Season 2 – Official Trailer #2 [English Sub]",
+               @[@"Frieren: Beyond Journey's End Season 2", @"Frieren: Beyond Journey's End", @"Frieren"]);
+    CheckNames(@"Clevatess Season 2 Teaser PV [Eng Sub]", @[@"Clevatess Season 2", @"Clevatess"]);
+
+    // Names that end or begin in a word a label also uses lose nothing.
+    CheckNames(@"Lupin III: The First Official Trailer", @[@"Lupin III: The First", @"Lupin III"]);
+    CheckNames(@"Visual Prison Official Trailer", @[@"Visual Prison"]);
+    CheckNames(@"New Game! Official PV", @[@"New Game!"]);
+    CheckNames(@"Mob Psycho 100 III - Official Trailer", @[@"Mob Psycho 100 III"]);
+    CheckNames(@"Steins;Gate 0 - PV", @[@"Steins;Gate 0"]);
+    CheckNames(@"Violet Evergarden the Movie - Trailer", @[@"Violet Evergarden the Movie"]);
+    CheckNames(@"Your Lie in April", @[@"Your Lie in April"]);
+    CheckNames(@"Spring Song", @[@"Spring Song"]);
+    CheckNames(@"Lupin III: The First", @[@"Lupin III: The First"]);
+
+    // A sentence that happens to use a label's word is left alone.
+    CheckNames(@"I love this opening so much", @[@"I love this opening so much"]);
+    CheckNames(@"That ending though", @[@"That ending though"]);
+    CheckNames(@"What's your favorite anime movie?", @[]);
+    CheckNames(@"I just finished Frieren and I can't stop thinking about it", @[]);
+    // No group is longer than one request searches, and the post's own title rides along.
+    for (NSArray<NSString *> *tier in Detect(@"[A] [B] [C] [D] [E] [F]", @"anime").candidateTiers) {
+        Check(tier.count <= 3, @"a group fits one request");
+    }
+    Check([Detect(@"Girl meets Rock! Anime Teaser PV &amp; more", @"anime").postTitle isEqualToString:@"Girl meets Rock! Anime Teaser PV & more"],
+          @"the post's title, entities decoded");
+}
+
+static void CheckWritten(NSString *answer, NSString *title, NSString *expected) {
+    NSString *got = ApolloAnimeNameWrittenInTitle(answer, title);
+    Check((!expected && !got) || [got isEqualToString:expected],
+          [NSString stringWithFormat:@"answer \"%@\" for \"%@\": %@ (got %@)", answer, title, expected ?: @"rejected", got]);
+}
+
+// The on-device model's answer is searched only when it is written in the
+// title. These are answers the real model gave.
+static void TestSecondReading(void) {
+    // Kept, in the title's own spelling whatever case the model answered in.
+    CheckWritten(@"Frieren", @"I just finished Frieren and I can't stop thinking about it", @"Frieren");
+    CheckWritten(@"KAGURABACHI", @"Is Kagurabachi worth watching?", @"Kagurabachi");
+    CheckWritten(@"bocchi the rock", @"That scene in Bocchi the Rock lives rent free in my head", @"Bocchi the Rock");
+    CheckWritten(@"Orb: On the Movements of the Earth", @"Why is nobody talking about Orb: On the Movements of the Earth?",
+                 @"Orb: On the Movements of the Earth");
+    CheckWritten(@"steins;gate", @"Rewatching Steins;Gate for the 5th time", @"Steins;Gate");
+    CheckWritten(@"Vinland Saga.", @"Does Vinland Saga get better after season 1?", @"Vinland Saga");
+    CheckWritten(@"TRIGUN STARGÅZE", @"There's a new Trigun Stargaze trailer", @"Trigun Stargaze");
+    CheckWritten(@"\"Sonny Boy\"\n", @"Can someone explain the ending of Sonny Boy to me", @"Sonny Boy");
+    CheckWritten(@"ダンダダン", @"ダンダダン最高だった", @"ダンダダン");
+    // A letter off the title's spelling is the same name ("Haikyu!!").
+    CheckWritten(@"Haikyuu!!", @"Haikyu!! VS The Little Giant | Movie Teaser PV", @"Haikyuu!!");
+    // A name the title does not have is the model guessing.
+    CheckWritten(@"Kagurazaka Monogatari.", @"Is Kagurabachi worth watching?", nil);
+    CheckWritten(@"Kagurazaka Quartet", @"Kagurabachi Anime Official Teaser Trailer", nil);
+    CheckWritten(@"Witchblade", @"Witch Watch TV Anime 2nd Cour Key Visual", nil);
+    CheckWritten(@"CLANNAD", @"What anime made you cry the most?", nil);
+    CheckWritten(@"Attack on Titan", @"Is 86 worth it?", nil);
+    CheckWritten(@"REMAINING", @"Day 45 of drawing Rem until season 4", nil);
+    CheckWritten(@"Gachapon Kitan", @"I made a Gachiakuta wallpaper for my phone", nil);
+    CheckWritten(@"Rockman", @"Girl meets Rock! Anime Teaser PV", nil);
+    // No answer, and answers that are not names.
+    CheckWritten(@"NONE", @"Best Anime Trailer of 2026", nil);
+    CheckWritten(@"none.", @"Best Anime Trailer of 2026", nil);
+    CheckWritten(@"Official Trailer", @"Official Trailer for something new", nil);
+    CheckWritten(@"", @"Frieren", nil);
+    CheckWritten(@"Frieren", @"", nil);
+    CheckWritten(nil, nil, nil);
+}
+
 static void TestScores(void) {
     NSArray<NSString *> *frieren = @[@"Sousou no Frieren", @"Frieren: Beyond Journey’s End", @"葬送のフリーレン",
                                      @"Frieren at the Funeral", @"장송의 프리렌"];
@@ -235,6 +387,8 @@ int main(void) {
     @autoreleasepool {
         TestReferences();
         TestTitles();
+    TestHeadlines();
+    TestSecondReading();
         TestScores();
         printf("anime detection tests: %lu checks passed\n", (unsigned long)sChecks);
     }
