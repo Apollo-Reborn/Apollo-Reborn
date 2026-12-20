@@ -10,7 +10,8 @@
 #import "fishhook.h"
 
 // Registrations only come from constructors, so this never needs to grow at
-// runtime. Two classes use it today (RecentlyRead, RedgifsQueuedFetchesLock).
+// runtime. Three classes use it today (RecentlyRead's two trackers and
+// RedgifsQueuedFetchesLock).
 #define kApolloSwiftSingletonCaptureMaxTargets 4
 
 typedef struct {
