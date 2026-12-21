@@ -206,6 +206,8 @@ static UIImage *ApolloNewSettingsDotImage(void) {
 @interface ApolloNewSettingsDot : UIView
 @property (nonatomic, strong) UIView *dot;
 @property (nonatomic, weak) UILabel *titleLabel;
+// The title of the row it was drawn for; its cell can move on to another row.
+@property (nonatomic, copy) NSString *row;
 @end
 
 @implementation ApolloNewSettingsDot
@@ -360,7 +362,8 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     ApolloNewSettingsRowMark mark = ApolloNewSettingsRowMarkNone;
     UILabel *titleLabel = nil;
     NSString *row = nil;
-    if (screen.length && ApolloNewSettingsAnyUnseen()) {
+    // A cell with a dot needs its title even with nothing unseen, to tell whose dot it is.
+    if (screen.length && (dot || ApolloNewSettingsAnyUnseen())) {
         titleLabel = ApolloNewSettingsTitleLabel(cell);
         row = titleLabel.text.length ? ApolloSpellingCanonical(titleLabel.text) : nil;
         if (row) mark = ApolloNewSettingsMarkForRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set], screen, row);
@@ -381,12 +384,16 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     }
 
     if (mark == ApolloNewSettingsRowMarkNone) {
-        if (dot.alpha > 0.0) {
-            if (cell.window) {
-                [UIView animateWithDuration:0.25 animations:^{ dot.alpha = 0.0; }];
-            } else {
-                dot.alpha = 0.0;
-            }
+        if (!dot) return;
+        // Only the row the dot was drawn for fades it out. Settings reloads its
+        // rows on every return to it, and a reload hands the cells to other rows
+        // while they're still in the window: a fade there, or one already
+        // running, would show a dot on a row that was never new.
+        if (cell.window && row && [row isEqualToString:dot.row]) {
+            if (dot.alpha > 0.0) [UIView animateWithDuration:0.25 animations:^{ dot.alpha = 0.0; }];
+        } else {
+            [dot.layer removeAllAnimations];
+            [UIView performWithoutAnimation:^{ dot.alpha = 0.0; }];
         }
         return;
     }
@@ -397,6 +404,7 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     }
     [cell bringSubviewToFront:dot];
     dot.titleLabel = titleLabel;
+    dot.row = row;
     [dot setNeedsLayout];
     // A reused cell may still be fading out its previous row's dot.
     [dot.layer removeAllAnimations];
