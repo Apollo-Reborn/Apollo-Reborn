@@ -58,6 +58,7 @@ extern Class ApolloClassCommentsHeaderSectionController;
 extern Class ApolloClassRichMediaHeaderCellNode;
 extern Class ApolloClassCommentsViewController;
 extern Class ApolloClassMoreCommentsCellNode;
+extern Class ApolloClassAutoThemedSpinner;
 extern Class ApolloClassCompactPostCellNode;
 extern Class ApolloClassComposePostViewController;
 extern Class ApolloClassComposeViewController;
