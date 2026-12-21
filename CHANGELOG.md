@@ -31,13 +31,16 @@ All notable changes to this project will be documented in this file.
 - Animate opening and closing a **multireddit** in the Subreddits list again: the arrow flips and its subreddits slide in and out instead of popping (#1914: @icpryde, @ayelvs)
 - Keep the **favorite star** on the right in the Subreddits list when Hide Bars on Scroll hides the bars with Liquid Glass off, instead of one landing on top of a subreddit's name (#1909: @icpryde)
 - Dim read post titles in every **Theme Gallery** theme, so you can tell read posts from unread ones; in 65 of the 100 theme modes they looked almost the same (#1900: @icpryde)
+- Forget a post's comment count when you remove it from **Recently Read** or clear the list, instead of the post still showing a "+N" new comments bubble in feeds and "N New" in its thread (#1945: @IllIIllIllIllII)
 - Pause **Snowfall** while the photo picker, the Files picker or the share sheet is open, so taps work in them again on a device, such as picking a photo, saving a backup or sending from Messages (#1902, #1915: @IllIIllIllIllII, @EricKirschenmann)
 - With **Use GraphQL (Beta)** on, show a subreddit's banner and its sharp icon, draw pictures and videos in post text and comments instead of "[Unknown Image]", and stop a subreddit you left or joined snapping back when you reopen it (#1929, #1937: @DeltAndy123)
   - A "more replies" row that fails to load tries once more instead of staying put until a pull to refresh
 - Hide the tab bar on the first scroll down from the top with **Hide Bars on Scroll** set to Left or Right, instead of it staying up after you go Back (#1920: @IllIIllIllIllII)
 - Keep your place in a thread's comments when you fold or unfold the **iPhone Duo**, instead of the first fold jumping to the top of the thread and later unfolds moving it a few lines (#1925: @icpryde)
+- Keep your place in the feed on the folded **iPhone Duo** when you leave Apollo and come back, instead of it landing a few posts higher or lower each time (#1942: @Tokahiro)
 - Bring the tab names back when **Icon-Only Tab Bar** is turned off on the **iPhone Duo** after the side rail has shown, even while the bar is minimized (#1919: @IllIIllIllIllII)
 - Keep **Back**'s glass bubble in the **iPhone Duo**'s side rail after a menu or a scroll with Collapse Navigation Actions on (#1918: @IllIIllIllIllII)
+- Center the **loading spinners** in the list on the folded **iPhone Duo**, Chat's "Opening Messages" included, instead of them sitting too close to the side rail (#1943: @IllIIllIllIllII)
 - Fix **Icon-Only Tab Bar** on the iPad with Liquid Glass off or on iPadOS 18: the icons are whole and evenly spaced, and turning it off brings the tab names back (#1922: @icpryde)
 
 ## [v4.2.1] - 2026-12-14
