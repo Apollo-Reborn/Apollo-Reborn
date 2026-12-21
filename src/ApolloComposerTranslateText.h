@@ -51,8 +51,9 @@ NSString *_Nullable ApolloComposerTranslationFinish(ApolloComposerTranslationPay
                                                     NSError *_Nullable *_Nullable error);
 
 // A language model sometimes wraps its answer: quotes, a code fence, the
-// """ marks the prompt used (both, or only one of them), or a "Translation:"
-// line. Strips those when the engine text had none of them.
+// """ marks the prompt used (whole, cut short like "", or only at one end), or
+// a "Translation:" line. Strips those the engine text doesn't have, keeping
+// any quote mark a quotation in the translation needs.
 NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *engineText);
 
 // Base language code for an identifier: "pt-BR" -> "pt", "zh-Hans" -> "zh",
@@ -65,6 +66,18 @@ NSString *_Nullable ApolloComposerTranslationBaseLanguageCode(NSString *_Nullabl
 NSString *_Nullable ApolloComposerTranslationDetectLanguage(NSString *text,
                                                             double minimumConfidence,
                                                             double *_Nullable confidence);
+
+// The language a thread is written in, from its pieces (the post's title, its
+// body, its comments), each read on its own: a name-heavy title read with its
+// body can come out as a language nobody in the thread writes. Each sure piece
+// votes for its language by confidence and, up to a sentence, by length; the
+// title gets half a vote. Reading stops once one language is plainly the
+// thread's. nil unless one language has most of the votes. `counted` is how
+// many pieces had a sure language; `share` the winner's part.
+NSString *_Nullable ApolloComposerTranslationThreadLanguage(NSString *_Nullable title,
+                                                            NSArray<NSString *> *pieces,
+                                                            NSUInteger *_Nullable counted,
+                                                            double *_Nullable share);
 
 __END_DECLS
 NS_ASSUME_NONNULL_END

@@ -169,26 +169,107 @@ static UIViewController *ApolloComposerTranslateOwningController(UIView *view) {
     return nil;
 }
 
-// What the user is replying to, for the thread-language suggestion: the
-// comment being replied to, else the post (title and body). Apollo's compose
-// controllers keep them as Optional ivars around RDKComment / RDKLink.
-static NSString *ApolloComposerTranslateContextText(UIView *input) {
-    for (UIViewController *controller = ApolloComposerTranslateOwningController(input); controller;
-         controller = controller.parentViewController) {
-        id comment = ApolloObjectIvar(controller, "commentBeingRepliedTo");
-        NSString *body = ApolloSendObject(comment, @selector(body));
-        if ([body isKindOfClass:[NSString class]] && body.length >= 12) return body;
-        id link = ApolloObjectIvar(controller, "correspondingLink");
-        if (link) {
-            NSMutableString *text = [NSMutableString string];
-            NSString *title = ApolloSendObject(link, @selector(title));
-            NSString *selfText = ApolloSendObject(link, @selector(selfText));
-            if ([title isKindOfClass:[NSString class]]) [text appendString:title];
-            if ([selfText isKindOfClass:[NSString class]]) [text appendFormat:@"\n%@", selfText];
-            if (text.length > 0) return text;
+// The thread screen a composer was opened from: the comments controller for
+// the composer's post, found among the controllers of the screen it was
+// presented over (a tab, a navigation stack, either side of a split view).
+static UIViewController *ApolloComposerTranslateCommentsController(UIViewController *composer, id link) {
+    Class commentsClass = objc_getClass("_TtC6Apollo22CommentsViewController");
+    if (!commentsClass || !link || !composer) return nil;
+    NSString *fullName = ApolloSendObject(link, @selector(fullName));
+    UIViewController *container = composer;
+    while (container.parentViewController) container = container.parentViewController;
+    NSMutableArray<UIViewController *> *queue = [NSMutableArray array];
+    if (container.presentingViewController) [queue addObject:container.presentingViewController];
+    NSHashTable<UIViewController *> *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    while (queue.count > 0 && seen.count < 256) {
+        UIViewController *controller = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if (controller == container || [seen containsObject:controller]) continue;
+        [seen addObject:controller];
+        if ([controller isKindOfClass:commentsClass]) {
+            id threadLink = ApolloObjectIvar(controller, "link");
+            NSString *threadName = ApolloSendObject(threadLink, @selector(fullName));
+            if (threadLink == link || ([fullName isKindOfClass:[NSString class]] && [threadName isEqual:fullName])) {
+                return controller;
+            }
         }
+        [queue addObjectsFromArray:controller.childViewControllers];
+        if (controller.presentedViewController) [queue addObject:controller.presentedViewController];
     }
     return nil;
+}
+
+// Up to `limit` comment bodies from a thread screen, in the order it shows
+// them. CommentTree keeps them in Swift [RDKThing] arrays: one word holding
+// the array's storage, which Apollo only ever fills natively (no tag bits) and
+// which is an NSArray subclass, so it is read through NSArray. Anything else
+// reads as no comments.
+static NSArray<NSString *> *ApolloComposerTranslateThreadComments(UIViewController *commentsController, NSUInteger limit) {
+    Class treeClass = objc_getClass("_TtC6Apollo11CommentTree");
+    id tree = ApolloObjectIvar(commentsController, "commentTree");
+    if (!treeClass || ![tree isKindOfClass:treeClass]) return @[];
+    uintptr_t words[2] = { (uintptr_t)ApolloReadRawIvar(tree, "flatCommentsCache"),
+                           (uintptr_t)ApolloReadRawIvar(tree, "topLevelComments") };
+    Class commentClass = objc_getClass("RDKComment");
+    NSMutableArray<NSString *> *bodies = [NSMutableArray array];
+    for (size_t i = 0; i < 2 && bodies.count == 0 && commentClass; i++) {
+        if (!words[i] || (words[i] & 0xFF00000000000007ULL)) continue;
+        id storage = (__bridge id)(void *)words[i];
+        if (![storage isKindOfClass:[NSArray class]]) continue;
+        NSArray *things = storage;
+        for (NSUInteger index = 0; index < things.count && bodies.count < limit; index++) {
+            id thing = things[index];
+            if (![thing isKindOfClass:commentClass]) continue;
+            NSString *body = ApolloSendObject(thing, @selector(body));
+            if ([body isKindOfClass:[NSString class]] && body.length > 0) [bodies addObject:body];
+        }
+    }
+    return bodies;
+}
+
+// The language of the thread being written in, for the menu's first pick.
+// Replying to a comment: that comment's language, when it is clear. Otherwise
+// a vote of the post's title, its body and the thread's comments, each read
+// on its own (a name-heavy English title read with its body once came out
+// Indonesian in a Portuguese thread). nil when nothing is clear.
+static NSString *ApolloComposerTranslateThreadLanguageForInput(UIView *input) {
+    NSString *replied = nil;
+    id link = nil;
+    UIViewController *composer = nil;
+    for (UIViewController *controller = ApolloComposerTranslateOwningController(input); controller && !composer;
+         controller = controller.parentViewController) {
+        NSString *body = ApolloSendObject(ApolloObjectIvar(controller, "commentBeingRepliedTo"), @selector(body));
+        if ([body isKindOfClass:[NSString class]] && body.length > 0) replied = body;
+        link = ApolloObjectIvar(controller, "correspondingLink");
+        if (replied || link) composer = controller;
+    }
+    if (!composer) return nil;
+    if (replied.length >= 12) {
+        NSString *code = ApolloComposerTranslationDetectLanguage(replied, 0.6, NULL);
+        if (code) {
+            ApolloLog(@"[ComposerTranslate] thread language %@ (the comment being replied to)", code);
+            return code;
+        }
+    }
+
+    NSMutableArray<NSString *> *pieces = [NSMutableArray array];
+    if (replied) [pieces addObject:replied];
+    NSString *title = ApolloSendObject(link, @selector(title));
+    NSString *selfText = ApolloSendObject(link, @selector(selfText));
+    if (![title isKindOfClass:[NSString class]]) title = nil;
+    if ([selfText isKindOfClass:[NSString class]]) [pieces addObject:selfText];
+    UIViewController *commentsController = ApolloComposerTranslateCommentsController(composer, link);
+    NSArray<NSString *> *comments = commentsController ? ApolloComposerTranslateThreadComments(commentsController, 30) : @[];
+    [pieces addObjectsFromArray:comments];
+
+    NSUInteger counted = 0;
+    double share = 0.0;
+    NSString *code = ApolloComposerTranslationThreadLanguage(title, pieces, &counted, &share);
+    // `counted` stops short of the total once the thread is plainly one language.
+    ApolloLog(@"[ComposerTranslate] thread language %@ (%.0f%% of %lu sure pieces; %lu pieces available, %lu of them comments%@)",
+              code ?: @"none", share * 100.0, (unsigned long)counted, (unsigned long)pieces.count + (title ? 1 : 0),
+              (unsigned long)comments.count, commentsController ? @"" : @", thread screen not found");
+    return code;
 }
 
 static NSString *ApolloComposerTranslateKeyboardLanguage(UIView<UITextInput> *input) {
@@ -740,7 +821,7 @@ static NSArray<UIMenuElement *> *ApolloComposerTranslateMenuElementsForInput(UIV
     double sourceConfidence = 0.0;
     NSString *source = ApolloComposerTranslationDetectLanguage(part, 0.5, &sourceConfidence);
     if (selectionOnly) source = ApolloComposerTranslateSelectionLanguage(source, &sourceConfidence, text, nil);
-    NSString *thread = ApolloComposerTranslationDetectLanguage(ApolloComposerTranslateContextText(input) ?: @"", 0.6, NULL);
+    NSString *thread = ApolloComposerTranslateThreadLanguageForInput(input);
     UIAction *(^languageAction)(NSString *) = ^UIAction *(NSString *code) {
         return [UIAction actionWithTitle:ApolloComposerTranslateLanguageName(code) image:nil identifier:nil
                                  handler:^(__unused __kindof UIAction *action) {

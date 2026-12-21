@@ -193,6 +193,45 @@ static void TestModelCleanup(void) {
              "a label line goes");
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Notas:\nUm", @"Notes:\nOne"), @"Notas:\nUm",
              "a first line the user wrote with a colon stays");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Translation:\n\"Olá\"", @"Hello"), @"Olá",
+             "quotes under a label line go too");
+
+    // The prompt's marks come back in other shapes on a phone.
+    NSString *phone = @"It's honestly incredible to see this team. even losing so early. You already know they're going to come back. ";
+    NSString *phoneAnswer = @"É honestamente incrível ver este time. mesmo perdendo tão cedo. Você já sabe que eles vão voltar.";
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([@"\"\"" stringByAppendingString:phoneAnswer], phone), phoneAnswer,
+             "two marks stuck to the start go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([@"\"" stringByAppendingString:phoneAnswer], phone), phoneAnswer,
+             "one mark stuck to the start goes");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([@"\"\"\"\"\"" stringByAppendingString:phoneAnswer], phone), phoneAnswer,
+             "five marks at the start go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([@"\"\"\"\n\"\"" stringByAppendingString:phoneAnswer], phone), phoneAnswer,
+             "a block mark and two more go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([@"\"\"\n" stringByAppendingString:phoneAnswer], phone), phoneAnswer,
+             "two marks on their own line go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([phoneAnswer stringByAppendingString:@"\"\""], phone), phoneAnswer,
+             "two marks at the end go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput([NSString stringWithFormat:@"\u201C\u201C%@\u201D", phoneAnswer], phone),
+             phoneAnswer, "curly marks of uneven count go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\u00AB Bonjour \u00BB", @"Hello"), @"Bonjour", "spaced guillemets go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\"\"\"", @"Hello"), @"", "nothing but marks is empty");
+
+    // Marks a quotation in the translation needs stay.
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"Ele disse \"não\"\"\"\"", @"He said \"no\""),
+             @"Ele disse \"não\"", "a closing quote stuck to the block mark stays");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\n\"Nunca mais\" ele disse\n\"\"\"", @"\"Never again\" he said"),
+             @"\"Nunca mais\" ele disse", "an opening quote the user wrote stays");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\nEu gosto muito de \"Star Wars\"\n\"\"\"",
+                                                       @"I like \"Star Wars\" a lot"),
+             @"Eu gosto muito de \"Star Wars\"", "a quotation the translation moved to the end keeps its mark");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"Star Wars\" é ótimo", @"I think Star Wars is great"),
+             @"\"Star Wars\" é ótimo", "a quotation the translation added at the start keeps its mark");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\nMeu celular de 6\"\n\"\"\"", @"My 6\" phone"),
+             @"Meu celular de 6\"", "an inch mark at the end stays");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\n\u300Cもう二度と\u300Dと彼は言った\n\"\"\"", @"\"Never again\" he said"),
+             @"\u300Cもう二度と\u300Dと彼は言った", "corner brackets for the user's quote stay");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\u300Cもう二度と\u300Dと彼は言った", @"\"Never again\" he said"),
+             @"\u300Cもう二度と\u300Dと彼は言った", "an answer without extra marks is left alone");
 }
 
 // An answer from an iPhone: the opening mark came back, the closing one didn't,
@@ -205,6 +244,16 @@ static void TestModelAnswerEndToEnd(void) {
     NSError *error = nil;
     CHECK_EQ(ApolloComposerTranslationFinish(payload, cleaned, &error),
              @"Sim, eu vejo o que você está fazendo e não vou tolerar isso ", "only the translation is left");
+
+    // The second one: two marks stuck to the start, the closing ones gone.
+    ApolloComposerTranslationPayload *second = ApolloComposerTranslationPrepare(
+        @"It's honestly incredible to see this team. even losing so early. You already know they're going to come back. ");
+    error = nil;
+    CHECK_EQ(ApolloComposerTranslationFinish(second, ApolloComposerTranslationCleanModelOutput(
+                 @"\"\"É honestamente incrível ver este time. mesmo perdendo tão cedo. Você já sabe que eles vão voltar.",
+                 second.engineText), &error),
+             @"É honestamente incrível ver este time. mesmo perdendo tão cedo. Você já sabe que eles vão voltar. ",
+             "no marks are left above or before the translation");
 
     error = nil;
     CHECK(ApolloComposerTranslationFinish(payload, @"APOLLOTRANSLATIONKEEP0TOKEN, sim", &error) == nil,
@@ -233,6 +282,66 @@ static void TestLanguages(void) {
     CHECK(ApolloComposerTranslationDetectLanguage(@"ok", 0.5, NULL) == nil, "two letters is too little");
 }
 
+// A match thread: an English, name-heavy title and report over a thread of
+// Portuguese comments. Title and body read together came out Indonesian.
+static void TestThreadLanguage(void) {
+    NSString *title = @"Match Thread: Rio Ave vs Benfica | Primeira Liga | Matchday 15 | 21 Dec 18:45 WET";
+    NSString *body = @"**Rio Ave 1–2 Benfica** · Live · updated 19:22 UTC\n\nPrimeira Liga · Matchday 15\n\n"
+                     @"Estádio dos Arcos · Vila do Conde\n\nGoals — Rio Ave: Tamble Ulisses Folgado Monteiro 11′ · "
+                     @"Benfica: Alexander Bah 19′, Vangelis Pavlidis 32′ (P)\n\n**Timeline**\n\n"
+                     @"Rio Ave XI: Cezary Miszta, Marios Vrousai, Jonathan Panzo, Francisco Petrasso, Nikolaos Athanasiou, "
+                     @"Brandon Aguilera, Andreas Ntoi, Tamble Monteiro, Diogo Bezerra, Andre Luiz, Clayton\n\n"
+                     @"Benfica XI: Anatoliy Trubin, Alexander Bah, Antonio Silva, Nicolas Otamendi, Samuel Dahl, "
+                     @"Enzo Barrenechea, Richard Rios, Leandro Barreiro, Fredrik Aursnes, Andreas Schjelderup, Vangelis Pavlidis";
+    CHECK(![ApolloComposerTranslationDetectLanguage([NSString stringWithFormat:@"%@\n%@", title, body], 0.6, NULL)
+              isEqualToString:@"pt"], "title and body together don't read as Portuguese (the old guess)");
+
+    NSArray<NSString *> *comments = @[
+        @"Que jogo, vamos embora Benfica!", @"Golo!!!", @"Penalti claro, bem marcado",
+        @"O Pavlidis está noutro nível esta época, que finalização.",
+        @"Mais uma vez a defesa a dormir no lance do golo do Rio Ave.", @"What a goal by Bah",
+        @"Bah a fazer o jogo da vida dele, impressionante.", @"Trubin salvou-nos outra vez",
+    ];
+    NSUInteger counted = 0;
+    double share = 0;
+    NSMutableArray<NSString *> *thread = [NSMutableArray arrayWithObject:body];
+    [thread addObjectsFromArray:comments];
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(title, thread, &counted, &share), @"pt",
+             "a match thread full of Portuguese comments is Portuguese");
+    CHECK(counted >= 5 && share >= 0.6, "enough pieces counted, and Portuguese has most of them");
+    NSMutableArray<NSString *> *many = [NSMutableArray arrayWithObject:body];
+    for (int i = 0; i < 4; i++) [many addObjectsFromArray:comments];
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(title, many, &counted, &share), @"pt", "a long Portuguese thread");
+    CHECK(counted < many.count, "stops reading once the thread is plainly Portuguese");
+    NSMutableArray<NSString *> *mixed = [NSMutableArray array];
+    for (int i = 0; i < 6; i++) {
+        [mixed addObject:@"Que jogo incrível, a equipa esteve fantástica do princípio ao fim."];
+        [mixed addObject:@"What a game, the team was fantastic from start to finish tonight."];
+    }
+    CHECK(ApolloComposerTranslationThreadLanguage(nil, mixed, &counted, NULL) == nil && counted == mixed.count,
+          "a thread split down the middle is read to the end and names neither");
+    NSString *postOnly = ApolloComposerTranslationThreadLanguage(title, @[ body ], NULL, NULL);
+    CHECK(postOnly == nil || [postOnly isEqualToString:@"pt"], "the post alone is Portuguese or nothing, never Indonesian");
+    // The simulator's made-up match thread: its title alone reads as Indonesian.
+    NSString *testTitle = [title stringByAppendingString:@" (test data)"];
+    CHECK_EQ(ApolloComposerTranslationDetectLanguage(testTitle, 0.6, NULL), @"id", "that title on its own reads as Indonesian");
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(testTitle, @[ body ], NULL, NULL), @"pt",
+             "half a vote for the title still leaves the post Portuguese");
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(testTitle, thread, NULL, NULL), @"pt", "and the whole thread too");
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(testTitle, @[], NULL, NULL) ?: @"none", @"none",
+             "a title alone is never enough");
+    CHECK(ApolloComposerTranslationThreadLanguage(nil, @[], &counted, &share) == nil && counted == 0, "nothing read, no language");
+    CHECK(ApolloComposerTranslationThreadLanguage(nil, @[ @"Golo!!!", @"Boa" ], NULL, NULL) == nil,
+          "a word or two isn't a sentence of it");
+    CHECK(ApolloComposerTranslationThreadLanguage(nil, @[ @"Thanks for everything, see you next season at the stadium!",
+                                                     @"Obrigado por tudo, campeão. Foi uma época inesquecível." ],
+                                                  NULL, NULL) == nil,
+          "half English, half Portuguese names neither");
+    CHECK_EQ(ApolloComposerTranslationThreadLanguage(nil, @[ @"Obrigado por tudo, campeão. Foi uma época inesquecível e vamos sentir a tua falta." ],
+                                                     NULL, NULL), @"pt",
+             "one sure sentence is enough on its own");
+}
+
 int main(void) {
     @autoreleasepool {
         TestProtectedSpans();
@@ -242,6 +351,7 @@ int main(void) {
         TestModelCleanup();
         TestModelAnswerEndToEnd();
         TestLanguages();
+        TestThreadLanguage();
         if (failures) {
             NSLog(@"%d composer translate text check(s) failed", failures);
             return 1;

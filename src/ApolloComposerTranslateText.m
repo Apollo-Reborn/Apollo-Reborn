@@ -4,6 +4,9 @@
 
 NSString *const ApolloComposerTranslationErrorDomain = @"ApolloComposerTranslation";
 
+// How much of one post or comment the thread language reads.
+static const NSUInteger kApolloComposerThreadPieceLength = 200;
+
 // How a placeholder sits in the engine text, and so what whitespace around it
 // belongs to us rather than to the translation.
 typedef NS_ENUM(NSInteger, ApolloComposerPlaceholderKind) {
@@ -303,15 +306,131 @@ static NSString *ApolloComposerWithoutEdgeMark(NSString *text, NSString *source,
     return usersOwn ? text : rest;
 }
 
+// A double quotation mark of any script. The prompt's """ comes back as any
+// number of these, and a translation can swap one kind for another.
+static BOOL ApolloComposerIsQuoteMark(unichar c) {
+    switch (c) {
+        case '"': case 0x201C: case 0x201D: case 0x201E: case 0x201F: case 0x00AB: case 0x00BB:
+        case 0x300C: case 0x300D: case 0x300E: case 0x300F: case 0xFF02:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static BOOL ApolloComposerIsSpace(unichar c) {
+    return [NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:c];
+}
+
+// How long the run of quote marks (and whitespace among them) at one end of
+// `text` is, and how many marks it holds.
+static NSUInteger ApolloComposerEdgeQuoteRun(NSString *text, BOOL atEnd, NSUInteger *outMarks) {
+    NSUInteger length = text.length, run = 0, marks = 0;
+    while (run < length) {
+        unichar c = [text characterAtIndex:atEnd ? length - 1 - run : run];
+        if (ApolloComposerIsQuoteMark(c)) marks++;
+        else if (!ApolloComposerIsSpace(c)) break;
+        run++;
+    }
+    if (outMarks) *outMarks = marks;
+    return marks > 0 ? run : 0;
+}
+
+static NSUInteger ApolloComposerQuoteMarkCount(NSString *text) {
+    NSUInteger marks = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        if (ApolloComposerIsQuoteMark([text characterAtIndex:i])) marks++;
+    }
+    return marks;
+}
+
+// Whether the mark at `index` ends a quotation (it hangs off the word before
+// it) rather than starts one.
+static BOOL ApolloComposerQuoteMarkCloses(NSString *text, NSUInteger index) {
+    unichar c = [text characterAtIndex:index];
+    if (c == 0x300D || c == 0x300F) return YES;
+    if (c == 0x300C || c == 0x300E) return NO;
+    BOOL spaceBefore = index == 0 || ApolloComposerIsSpace([text characterAtIndex:index - 1]);
+    BOOL spaceAfter = index + 1 >= text.length || ApolloComposerIsSpace([text characterAtIndex:index + 1]);
+    if (spaceBefore != spaceAfter) return spaceAfter;
+    if (c == 0x201D || c == 0x00BB) return YES;
+    if (c == 0x201C || c == 0x201E || c == 0x00AB) return NO;
+    return !spaceBefore;
+}
+
+// The marks to keep from an edge run: the `keep` ones nearest the text, with
+// any whitespace between them and it.
+static NSString *ApolloComposerKeptEdgeQuotes(NSString *run, NSUInteger keep, BOOL atEnd) {
+    if (keep == 0) return @"";
+    NSUInteger seen = 0;
+    for (NSUInteger step = 0; step < run.length; step++) {
+        NSUInteger index = atEnd ? step : run.length - 1 - step;
+        if (!ApolloComposerIsQuoteMark([run characterAtIndex:index]) || ++seen < keep) continue;
+        return atEnd ? [run substringToIndex:index + 1] : [run substringFromIndex:index];
+    }
+    return run;
+}
+
+// Quote marks at the ends of the answer that the user's text doesn't have
+// there: the prompt's """ handed back whole, cut short (""), as a lone ", or a
+// quote around the whole answer. A mark stays when the user's text has it at
+// that end, or when a quotation in the translation opens or closes on it
+// (counted against the marks the user's text has, so a 6" or a quote the
+// translation moved to the end keeps its mark).
+static NSString *ApolloComposerWithoutStrayEdgeQuotes(NSString *text, NSString *source) {
+    NSUInteger lead = 0, trail = 0, sourceLead = 0, sourceTrail = 0;
+    NSUInteger leadRun = ApolloComposerEdgeQuoteRun(text, NO, &lead);
+    NSUInteger trailRun = ApolloComposerEdgeQuoteRun(text, YES, &trail);
+    ApolloComposerEdgeQuoteRun(source, NO, &sourceLead);
+    ApolloComposerEdgeQuoteRun(source, YES, &sourceTrail);
+    if (lead <= sourceLead && trail <= sourceTrail) return text;
+    // Nothing but marks: the user's text had words, so this has none.
+    if (leadRun >= text.length) return @"";
+
+    NSString *core = [text substringWithRange:NSMakeRange(leadRun, text.length - leadRun - trailRun)];
+    NSUInteger inner = ApolloComposerQuoteMarkCount(core);
+    NSUInteger keepLead = MIN(lead, sourceLead), keepTrail = MIN(trail, sourceTrail);
+    BOOL spareLead = lead > keepLead, spareTrail = trail > keepTrail;
+    NSRange firstInner = [core rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:
+                                                        @"\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u300C\u300D\u300E\u300F\uFF02"]];
+    NSUInteger lastInner = NSNotFound;
+    for (NSUInteger i = core.length; i > 0 && inner > 0; i--) {
+        if (ApolloComposerIsQuoteMark([core characterAtIndex:i - 1])) {
+            lastInner = i - 1;
+            break;
+        }
+    }
+
+    if ((keepLead + inner + keepTrail) % 2 != ApolloComposerQuoteMarkCount(source) % 2) {
+        // A quotation is left open: give it back the mark at the end it needs.
+        BOOL toLead = spareLead;
+        if (spareLead && spareTrail) {
+            BOOL leadTouches = ApolloComposerIsQuoteMark([text characterAtIndex:leadRun - 1]);
+            BOOL trailTouches = ApolloComposerIsQuoteMark([text characterAtIndex:text.length - trailRun]);
+            toLead = leadTouches != trailTouches ? leadTouches
+                                                 : firstInner.location != NSNotFound &&
+                                                       ApolloComposerQuoteMarkCloses(core, firstInner.location);
+        }
+        if (toLead) keepLead++;
+        else keepTrail++;
+    } else if (spareLead && spareTrail && keepLead == 0 && keepTrail == 0 && inner >= 2 &&
+               ApolloComposerQuoteMarkCloses(core, firstInner.location) &&
+               !ApolloComposerQuoteMarkCloses(core, lastInner)) {
+        // Two quotations, one starting the translation and one ending it:
+        // "Sim" e "Não".
+        keepLead = keepTrail = 1;
+    }
+
+    NSString *leadKept = ApolloComposerKeptEdgeQuotes([text substringToIndex:leadRun], keepLead, NO);
+    NSString *trailKept = ApolloComposerKeptEdgeQuotes([text substringFromIndex:text.length - trailRun], keepTrail, YES);
+    return [NSString stringWithFormat:@"%@%@%@", leadKept, core, trailKept];
+}
+
 NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *engineText) {
     NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     NSString *source = [engineText ?: @"" stringByTrimmingCharactersInSet:whitespace];
     NSString *text = [output ?: @"" stringByTrimmingCharactersInSet:whitespace];
 
-    // The prompt's own """ marks. The model usually hands them back, and not
-    // always both, so each end goes on its own.
-    text = ApolloComposerWithoutEdgeMark(text, source, @"\"\"\"", NO);
-    text = ApolloComposerWithoutEdgeMark(text, source, @"\"\"\"", YES);
     // A code fence around the whole answer. Its first line can name a language.
     if ([text hasPrefix:@"```"] && ![source hasPrefix:@"```"]) {
         NSRange firstBreak = [text rangeOfString:@"\n"];
@@ -320,20 +439,14 @@ NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *
         }
     }
     text = ApolloComposerWithoutEdgeMark(text, source, @"```", YES);
-    // Quotes around the whole answer.
-    NSArray<NSArray<NSString *> *> *quotes = @[ @[ @"\"", @"\"" ], @[ @"\u201C", @"\u201D" ], @[ @"\u201E", @"\u201C" ],
-                                                @[ @"\u00AB", @"\u00BB" ], @[ @"\u300C", @"\u300D" ], @[ @"'", @"'" ] ];
-    for (NSArray<NSString *> *pair in quotes) {
-        NSString *open = pair[0], *close = pair[1];
-        if (text.length > open.length + close.length && [text hasPrefix:open] && [text hasSuffix:close] &&
-            ![source hasPrefix:open] && ![source hasSuffix:close]) {
-            NSString *inner = [text substringWithRange:NSMakeRange(open.length, text.length - open.length - close.length)];
-            // Only when that was one quotation, not two that happen to start and end it.
-            if ([inner rangeOfString:close].location == NSNotFound) {
-                text = [inner stringByTrimmingCharactersInSet:whitespace];
-            }
-            break;
-        }
+    // The prompt's """ marks, in whatever shape they came back, and quotes
+    // around the whole answer.
+    text = ApolloComposerWithoutStrayEdgeQuotes(text, source);
+    // Single quotes around the whole answer, when that was one quotation.
+    if (text.length > 2 && [text hasPrefix:@"'"] && [text hasSuffix:@"'"] && ![source hasPrefix:@"'"] &&
+        ![source hasSuffix:@"'"] &&
+        [[text substringWithRange:NSMakeRange(1, text.length - 2)] rangeOfString:@"'"].location == NSNotFound) {
+        text = [[text substringWithRange:NSMakeRange(1, text.length - 2)] stringByTrimmingCharactersInSet:whitespace];
     }
     // A "Translation:" line the source didn't have.
     NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
@@ -344,6 +457,7 @@ NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *
         [firstLine rangeOfString:kApolloComposerPlaceholderPrefix options:NSCaseInsensitiveSearch].location == NSNotFound) {
         text = [[[lines subarrayWithRange:NSMakeRange(1, lines.count - 1)] componentsJoinedByString:@"\n"]
                    stringByTrimmingCharactersInSet:whitespace];
+        text = ApolloComposerWithoutStrayEdgeQuotes(text, source);
     }
     return text;
 }
@@ -364,18 +478,25 @@ NSString *ApolloComposerTranslationBaseLanguageCode(NSString *identifier) {
     return aliases[code] ?: code;
 }
 
-NSString *ApolloComposerTranslationDetectLanguage(NSString *text, double minimumConfidence, double *confidence) {
+// The language of `text`, as ApolloComposerTranslationDetectLanguage says, and
+// how many letters (up to `letterCap`) it has once its placeholders are set aside.
+static NSString *ApolloComposerDetectLanguage(NSString *text, double minimumConfidence, double *confidence,
+                                              NSUInteger letterCap, NSUInteger *outLetters,
+                                              NLLanguageRecognizer *reusable) {
     if (confidence) *confidence = 0.0;
+    if (outLetters) *outLetters = 0;
     if (![text isKindOfClass:[NSString class]] || text.length == 0) return nil;
     ApolloComposerTranslationPayload *payload = ApolloComposerTranslationPrepare(text);
     NSString *bare = ApolloComposerRemovingPlaceholders(payload.engineText, payload.placeholders);
     NSUInteger letters = 0;
-    for (NSUInteger i = 0; i < bare.length && letters < 3; i++) {
+    for (NSUInteger i = 0; i < bare.length && letters < MAX(letterCap, 3); i++) {
         if ([NSCharacterSet.letterCharacterSet characterIsMember:[bare characterAtIndex:i]]) letters++;
     }
+    if (outLetters) *outLetters = MIN(letters, letterCap);
     if (letters < 3) return nil;
 
-    NLLanguageRecognizer *recognizer = [NLLanguageRecognizer new];
+    NLLanguageRecognizer *recognizer = reusable ?: [NLLanguageRecognizer new];
+    [recognizer reset];
     [recognizer processString:bare];
     NSDictionary<NLLanguage, NSNumber *> *hypotheses = [recognizer languageHypothesesWithMaximum:1];
     NLLanguage best = hypotheses.allKeys.firstObject;
@@ -383,4 +504,61 @@ NSString *ApolloComposerTranslationDetectLanguage(NSString *text, double minimum
     if (!best || probability < minimumConfidence) return nil;
     if (confidence) *confidence = probability;
     return ApolloComposerTranslationBaseLanguageCode(best);
+}
+
+NSString *ApolloComposerTranslationDetectLanguage(NSString *text, double minimumConfidence, double *confidence) {
+    return ApolloComposerDetectLanguage(text, minimumConfidence, confidence, 3, NULL, nil);
+}
+
+NSString *ApolloComposerTranslationThreadLanguage(NSString *title, NSArray<NSString *> *pieces, NSUInteger *outCounted,
+                                                 double *outShare) {
+    if (outCounted) *outCounted = 0;
+    if (outShare) *outShare = 0.0;
+    NSMutableDictionary<NSString *, NSNumber *> *weights = [NSMutableDictionary dictionary];
+    double total = 0.0;
+    NSUInteger counted = 0;
+    BOOL hasTitle = [title isKindOfClass:[NSString class]] && title.length > 0;
+    NSMutableArray<NSString *> *all = [NSMutableArray array];
+    if (hasTitle) [all addObject:title];
+    for (NSString *piece in pieces) {
+        if ([piece isKindOfClass:[NSString class]] && piece.length > 0) [all addObject:piece];
+    }
+    // Reading a piece is the recognizer's work, about a millisecond or two on a
+    // phone: one recognizer, a short sample of each, and no more reading once
+    // the thread is plainly one language.
+    NLLanguageRecognizer *recognizer = [NLLanguageRecognizer new];
+    NSString *leader = nil;
+    for (NSUInteger index = 0; index < all.count; index++) {
+        if (leader && weights[leader].doubleValue >= 5.0 && weights[leader].doubleValue >= 0.85 * total) break;
+        NSString *piece = all[index];
+        NSString *sample = piece;
+        if (sample.length > kApolloComposerThreadPieceLength) {
+            sample = [sample substringWithRange:[sample rangeOfComposedCharacterSequencesForRange:
+                                                            NSMakeRange(0, kApolloComposerThreadPieceLength)]];
+        }
+        double confidence = 0.0;
+        NSUInteger letters = 0;
+        NSString *code = ApolloComposerDetectLanguage(sample, 0.6, &confidence, 40, &letters, recognizer);
+        if (!code) continue;
+        // A one-word comment counts for less than a sentence.
+        double weight = confidence * (double)letters / 40.0;
+        // A title is short and often mostly names (teams, players, places),
+        // which the recognizer can take for any language.
+        if (hasTitle && index == 0) weight /= 2.0;
+        weights[code] = @(weights[code].doubleValue + weight);
+        total += weight;
+        counted++;
+        if (!leader || weights[code].doubleValue > weights[leader].doubleValue) leader = code;
+    }
+    NSString *best = nil;
+    for (NSString *code in weights) {
+        if (!best || weights[code].doubleValue > weights[best].doubleValue) best = code;
+    }
+    if (outCounted) *outCounted = counted;
+    if (!best || total <= 0.0) return nil;
+    double share = weights[best].doubleValue / total;
+    if (outShare) *outShare = share;
+    // At least one sure sentence of it, and most of what was read.
+    if (weights[best].doubleValue < 0.6 || share < 0.6) return nil;
+    return best;
 }
