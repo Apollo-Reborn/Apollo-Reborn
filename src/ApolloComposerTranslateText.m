@@ -35,8 +35,10 @@ typedef NS_ENUM(NSInteger, ApolloComposerPlaceholderKind) {
 
 // Same shape as ApolloTranslation.xm's link and name placeholders. The trailing
 // "TOKEN" keeps 1 from being a prefix of 11.
+static NSString *const kApolloComposerPlaceholderPrefix = @"APOLLOTRANSLATIONKEEP";
+
 static NSString *ApolloComposerPlaceholder(NSUInteger index) {
-    return [NSString stringWithFormat:@"APOLLOTRANSLATIONKEEP%luTOKEN", (unsigned long)index];
+    return [NSString stringWithFormat:@"%@%luTOKEN", kApolloComposerPlaceholderPrefix, (unsigned long)index];
 }
 
 static NSRegularExpression *ApolloComposerRegex(NSString *pattern, NSRegularExpressionOptions options) {
@@ -241,6 +243,15 @@ NSString *ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payl
         return nil;
     }
 
+    // The loop below finds each placeholder exactly once, so any more than that
+    // is one the engine made up, which would be posted as it is.
+    NSUInteger mentions = [[trimmed lowercaseString] componentsSeparatedByString:
+                        kApolloComposerPlaceholderPrefix.lowercaseString].count - 1;
+    if (mentions > payload.placeholders.count) {
+        if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorLostPlaceholder, @"The translation repeated a link or some formatting");
+        return nil;
+    }
+
     NSMutableString *restored = [trimmed mutableCopy];
     // Highest number first, so a later placeholder's text can't contain an
     // earlier one's (they never do, but the order costs nothing).
@@ -281,24 +292,34 @@ static NSUInteger ApolloComposerLineCount(NSString *text) {
     return [text componentsSeparatedByString:@"\n"].count;
 }
 
+// `text` without `mark` at its start (or end). A mark the user's own text has
+// there stays, unless the answer has a second one around it.
+static NSString *ApolloComposerWithoutEdgeMark(NSString *text, NSString *source, NSString *mark, BOOL atEnd) {
+    if (!(atEnd ? [text hasSuffix:mark] : [text hasPrefix:mark])) return text;
+    NSString *rest = atEnd ? [text substringToIndex:text.length - mark.length] : [text substringFromIndex:mark.length];
+    rest = [rest stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    BOOL usersOwn = atEnd ? [source hasSuffix:mark] && ![rest hasSuffix:mark]
+                          : [source hasPrefix:mark] && ![rest hasPrefix:mark];
+    return usersOwn ? text : rest;
+}
+
 NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *engineText) {
     NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     NSString *source = [engineText ?: @"" stringByTrimmingCharactersInSet:whitespace];
     NSString *text = [output ?: @"" stringByTrimmingCharactersInSet:whitespace];
 
-    // The prompt's own """ block.
-    if (text.length >= 6 && [text hasPrefix:@"\"\"\""] && [text hasSuffix:@"\"\"\""] && ![source hasPrefix:@"\"\"\""]) {
-        text = [[text substringWithRange:NSMakeRange(3, text.length - 6)] stringByTrimmingCharactersInSet:whitespace];
-    }
-    // A code fence around the whole answer.
+    // The prompt's own """ marks. The model usually hands them back, and not
+    // always both, so each end goes on its own.
+    text = ApolloComposerWithoutEdgeMark(text, source, @"\"\"\"", NO);
+    text = ApolloComposerWithoutEdgeMark(text, source, @"\"\"\"", YES);
+    // A code fence around the whole answer. Its first line can name a language.
     if ([text hasPrefix:@"```"] && ![source hasPrefix:@"```"]) {
         NSRange firstBreak = [text rangeOfString:@"\n"];
         if (firstBreak.location != NSNotFound) {
-            text = [text substringFromIndex:NSMaxRange(firstBreak)];
-            if ([text hasSuffix:@"```"]) text = [text substringToIndex:text.length - 3];
-            text = [text stringByTrimmingCharactersInSet:whitespace];
+            text = [[text substringFromIndex:NSMaxRange(firstBreak)] stringByTrimmingCharactersInSet:whitespace];
         }
     }
+    text = ApolloComposerWithoutEdgeMark(text, source, @"```", YES);
     // Quotes around the whole answer.
     NSArray<NSArray<NSString *> *> *quotes = @[ @[ @"\"", @"\"" ], @[ @"\u201C", @"\u201D" ], @[ @"\u201E", @"\u201C" ],
                                                 @[ @"\u00AB", @"\u00BB" ], @[ @"\u300C", @"\u300D" ], @[ @"'", @"'" ] ];
@@ -320,7 +341,7 @@ NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *
     NSString *sourceFirstLine = [[source componentsSeparatedByString:@"\n"].firstObject stringByTrimmingCharactersInSet:whitespace];
     if (lines.count > 1 && firstLine.length > 0 && firstLine.length <= 60 && [firstLine hasSuffix:@":"] &&
         ![sourceFirstLine hasSuffix:@":"] && ApolloComposerLineCount(source) < lines.count &&
-        [firstLine rangeOfString:@"APOLLOTRANSLATIONKEEP" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        [firstLine rangeOfString:kApolloComposerPlaceholderPrefix options:NSCaseInsensitiveSearch].location == NSNotFound) {
         text = [[[lines subarrayWithRange:NSMakeRange(1, lines.count - 1)] componentsJoinedByString:@"\n"]
                    stringByTrimmingCharactersInSet:whitespace];
     }

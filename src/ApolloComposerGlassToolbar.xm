@@ -128,6 +128,11 @@ static UIImage *ApolloComposerGlassNativeIcon(UIControl *control) {
             }
         }
     }
+    // Already sized to sit next to Apollo's icons (ApolloComposerTranslateMakeButton).
+    // The square box would shrink it, being wide, to 15pt tall.
+    if ([control.accessibilityIdentifier isEqualToString:ApolloComposerTranslateButtonIdentifier]) {
+        return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
     return ApolloComposerGlassFittedIcon(image);
 }
 

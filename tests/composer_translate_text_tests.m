@@ -178,11 +178,38 @@ static void TestModelCleanup(void) {
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"Sim\" e \"Não\"", @"Yes and no"), @"\"Sim\" e \"Não\"",
              "two quotations aren't one wrapper");
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\nOlá\n\"\"\"", @"Hello"), @"Olá", "the prompt's block goes");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\nOlá", @"Hello"), @"Olá", "an opening mark alone goes");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Olá\n\"\"\"", @"Hello"), @"Olá", "a closing mark alone goes");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\nEle disse \"não\"\n\"\"\"", @"He said \"no\""),
+             @"Ele disse \"não\"", "a quotation next to the closing mark stays whole");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"\n\"\"\"oi\"\"\"\n\"\"\"", @"\"\"\"hi\"\"\""), @"\"\"\"oi\"\"\"",
+             "triple quotes the user wrote stay, the prompt's go");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"oi\"\"\"", @"\"\"\"hi\"\"\""), @"\"\"\"oi\"\"\"",
+             "triple quotes the user wrote stay without the prompt's");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"\"\"\"", @"Hello"), @"", "a mark with nothing in it is empty");
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"```\nOlá\n```", @"Hello"), @"Olá", "a code fence goes");
+    CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Olá\n```", @"Hello"), @"Olá", "a closing fence alone goes");
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Translation:\nOlá a todos", @"Hello everyone"), @"Olá a todos",
              "a label line goes");
     CHECK_EQ(ApolloComposerTranslationCleanModelOutput(@"Notas:\nUm", @"Notes:\nOne"), @"Notas:\nUm",
              "a first line the user wrote with a colon stays");
+}
+
+// An answer from an iPhone: the opening mark came back, the closing one didn't,
+// and the comment was left with """ on its own line above the translation.
+static void TestModelAnswerEndToEnd(void) {
+    ApolloComposerTranslationPayload *payload =
+        ApolloComposerTranslationPrepare(@"Yeah I see what you're doing and I won't tolerate it ");
+    NSString *cleaned = ApolloComposerTranslationCleanModelOutput(
+        @"\"\"\"\nSim, eu vejo o que você está fazendo e não vou tolerar isso", payload.engineText);
+    NSError *error = nil;
+    CHECK_EQ(ApolloComposerTranslationFinish(payload, cleaned, &error),
+             @"Sim, eu vejo o que você está fazendo e não vou tolerar isso ", "only the translation is left");
+
+    error = nil;
+    CHECK(ApolloComposerTranslationFinish(payload, @"APOLLOTRANSLATIONKEEP0TOKEN, sim", &error) == nil,
+          "a placeholder the text never had fails");
+    CHECK(error.code == ApolloComposerTranslationErrorLostPlaceholder, "an invented placeholder is a placeholder error");
 }
 
 static void TestLanguages(void) {
@@ -213,6 +240,7 @@ int main(void) {
         TestTranslations();
         TestBrokenEngineAnswers();
         TestModelCleanup();
+        TestModelAnswerEndToEnd();
         TestLanguages();
         if (failures) {
             NSLog(@"%d composer translate text check(s) failed", failures);

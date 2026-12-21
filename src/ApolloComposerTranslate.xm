@@ -835,10 +835,13 @@ static UIButton *ApolloComposerTranslateMakeButton(UIView *bar) {
     button.accessibilityIdentifier = ApolloComposerTranslateButtonIdentifier;
     button.accessibilityLabel = @"Translate";
     button.accessibilityHint = @"Translates what you wrote into another language";
-    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:17.0
-                                                                                                weight:UIImageSymbolWeightRegular];
-    UIImage *image = [UIImage systemImageNamed:@"translate" withConfiguration:configuration]
-        ?: [UIImage systemImageNamed:@"globe" withConfiguration:configuration];
+    // The translate symbol is much wider than it is tall, so it's sized by
+    // height: at 14pt it stands as tall as the B (20pt) and 27pt wide, next to
+    // Apollo's 24pt icons. The globe (iOS without that symbol) is square.
+    UIImage *image = [UIImage systemImageNamed:@"translate" withConfiguration:
+                      [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightRegular]]
+        ?: [UIImage systemImageNamed:@"globe" withConfiguration:
+            [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightRegular]];
     [button setImage:image forState:UIControlStateNormal];
     UIView *camera = ApolloSendObject(bar, @selector(cameraButton));
     button.tintColor = ApolloThemeAccentColor() ?: camera.tintColor;

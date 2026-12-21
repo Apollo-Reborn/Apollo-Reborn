@@ -45,14 +45,14 @@ typedef NS_ENUM(NSInteger, ApolloComposerTranslationError) {
 ApolloComposerTranslationPayload *ApolloComposerTranslationPrepare(NSString *text);
 
 // Puts the protected spans and the outer whitespace back. nil, with *error set,
-// when a placeholder is missing, repeated or no longer whole.
+// when a placeholder is missing, repeated, made up or no longer whole.
 NSString *_Nullable ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payload,
                                                     NSString *engineOutput,
                                                     NSError *_Nullable *_Nullable error);
 
 // A language model sometimes wraps its answer: quotes, a code fence, the
-// """ block the prompt used, or a "Translation:" line. Strips those when the
-// engine text had none of them.
+// """ marks the prompt used (both, or only one of them), or a "Translation:"
+// line. Strips those when the engine text had none of them.
 NSString *ApolloComposerTranslationCleanModelOutput(NSString *output, NSString *engineText);
 
 // Base language code for an identifier: "pt-BR" -> "pt", "zh-Hans" -> "zh",
