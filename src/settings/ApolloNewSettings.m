@@ -19,6 +19,7 @@
 static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
         [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
 
         // v4.2.1

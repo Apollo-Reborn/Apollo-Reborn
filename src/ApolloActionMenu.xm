@@ -1496,6 +1496,16 @@ static void ApolloActionMenuInstallWillSelect(void) {
     NSInteger addedRows = (NSInteger)state.specs.count -
         (state.replacesNativeRows ? MAX(0, state.nativeRowCount) : 0);
     CGFloat growth = rowHeight * (CGFloat)addedRows;
+    UIView *container = [(UIPresentationController *)self containerView];
+    if (growth > 0.0 && container) {
+        // Apollo caps its sheet at 80 or 90% of the safe area, by device, and
+        // the table scrolls inside it. %orig applied that cap before these rows
+        // were added, so a long list would run off the top of the screen.
+        UIEdgeInsets safeArea = container.safeAreaInsets;
+        CGFloat usable = CGRectGetHeight(container.bounds) - safeArea.top - safeArea.bottom;
+        CGFloat room = MIN(floor(usable * 0.9) - frame.size.height, CGRectGetMinY(frame) - safeArea.top);
+        growth = MIN(growth, MAX(0.0, room));
+    }
     frame.origin.y -= growth;
     frame.size.height += growth;
     return frame;

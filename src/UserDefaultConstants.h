@@ -997,6 +997,14 @@ static NSString *const UDKeyActionMenuLastPresented = @"ActionMenuLastPresented"
 // Posted (object = the context id) whenever a menu's order or hidden set changes.
 static NSString *const ApolloActionMenuLayoutsChangedNotification = @"ApolloActionMenuLayoutsChangedNotification";
 
+// The text editor's toolbar (Apollo Reborn → Interface → Customize Editor
+// Toolbar): { "order": [itemID…], "hidden": [itemID…], "menu": [itemID…] }, each
+// key saved only when it differs from the default. Absent means Apollo's own
+// toolbar, left untouched. Model and item IDs: ApolloEditorToolbarLayout.h.
+static NSString *const UDKeyEditorToolbarLayout = @"EditorToolbarLayout";
+// Whether that screen's preview stays pinned while the list scrolls (default).
+static NSString *const UDKeyEditorToolbarPreviewPinned = @"EditorToolbarPreviewPinned";
+
 // All+ r/all: blend NSFW posts into r/all the way old Reddit's r/all showed
 // them (see ApolloAllPlusNSFW.xm / ApolloAllPlusMerge.m). Opt-in, default OFF.
 static NSString *const UDKeyAllPlusNSFWEnabled = @"AllPlusNSFWEnabled";
