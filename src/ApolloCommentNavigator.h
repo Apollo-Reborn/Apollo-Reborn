@@ -22,6 +22,10 @@ void ApolloCommentNavigatorPresentModePicker(UIViewController *presenter,
 // sheet is being reopened, swaps that ActionController's rows for the modes.
 void ApolloCommentNavigatorPreparePresentation(UIViewController *controller);
 
+// Restyles every comments screen's jump button (after the Peppermint Jump
+// Button setting changes).
+void ApolloCommentNavigatorRefreshButtons(void);
+
 __END_DECLS
 
 NS_ASSUME_NONNULL_END
