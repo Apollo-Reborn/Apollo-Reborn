@@ -52,11 +52,23 @@ static void TestConflictTable(void) {
 }
 
 static void TestUnmuteOnOpen(void) {
-    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, NO, NO), "always: scroll-away card unmutes");
-    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, YES, NO), "explicit: long-press/button unmutes");
-    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, NO, NO), "explicit: scroll-away keeps state");
-    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenNever, YES, NO), "never");
-    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, YES, YES), "GIF never unmutes");
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, NO, NO, NO), "always: scroll-away card unmutes");
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, YES, NO, NO), "explicit: long-press/button unmutes");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, NO, NO, NO), "explicit: scroll-away keeps state");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenNever, YES, NO, NO), "never");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, YES, YES, NO), "GIF never unmutes");
+    // Another app is playing.
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, NO, NO, YES), "always: scroll-away card leaves music alone");
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenAlways, YES, NO, YES), "always: a card the user opened gets its sound");
+    CHECK(ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenExplicitOnly, YES, NO, YES), "explicit: a card the user opened gets its sound");
+    CHECK(!ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpenNever, YES, NO, YES), "never, with music");
+}
+
+static void TestResumeWithSound(void) {
+    CHECK(ApolloPiPMayResumeWithSound(YES, NO), "back in the app: plays on with sound");
+    CHECK(!ApolloPiPMayResumeWithSound(YES, YES), "back in the app: never over another app's audio");
+    CHECK(ApolloPiPMayResumeWithSound(NO, YES), "back in the app: a silent video plays on beside music");
+    CHECK(ApolloPiPMayResumeWithSound(NO, NO), "back in the app: a silent video plays on");
 }
 
 static void TestRemember(void) {
@@ -159,6 +171,7 @@ int main(void) {
         TestCardHoldsSound();
         TestConflictTable();
         TestUnmuteOnOpen();
+        TestResumeWithSound();
         TestRemember();
         TestHeaderAfterCardClose();
         TestStoredValues();
