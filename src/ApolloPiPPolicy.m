@@ -26,15 +26,22 @@ ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, 
     }
 }
 
-// GIFs have no sound and no mute button, so never.
-BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent) {
+// GIFs have no sound and no mute button, so never. A card that opened by itself
+// never stops another app's audio.
+BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent, BOOL otherAppAudio) {
     if (gifContent) return NO;
+    if (otherAppAudio && !explicitEntry) return NO;
     switch (mode) {
         case ApolloPiPUnmuteOnOpenAlways: return YES;
         case ApolloPiPUnmuteOnOpenExplicitOnly: return explicitEntry;
         case ApolloPiPUnmuteOnOpenNever:
         default: return NO;
     }
+}
+
+// A video that made no sound takes nothing from the other app.
+BOOL ApolloPiPMayResumeWithSound(BOOL hadSound, BOOL otherAppAudio) {
+    return !hadSound || !otherAppAudio;
 }
 
 // Only feed-origin cards write the feed's "Remember" memory; comments- and fullscreen-origin taps do not.

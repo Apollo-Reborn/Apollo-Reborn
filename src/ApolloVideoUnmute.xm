@@ -3509,6 +3509,23 @@ BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player) {
     return GetPlayerFromMediaPageVC(sPresentedMediaPageVC) == player;
 }
 
+// Mutes a video in a post, its node's flag and its speaker icon. Protection goes
+// first: our setMuted: hook would veto the mute.
+static void MuteInlinePlayer(AVPlayer *player, id richMediaNode) {
+    if (sAutoUnmutedPlayer == player) sAutoUnmutedPlayer = nil;
+    [player setMuted:YES];
+    if (!richMediaNode) return;
+    SetVideoNodeMutedFlag(GetVideoNodeFromRichMediaNode(richMediaNode), YES);
+    SyncMuteButtonIcon(richMediaNode, YES);
+}
+
+// Back in the app with another app playing audio: the video goes on silently
+// instead of stopping it. Not the user's choice, so nothing is remembered.
+void ApolloVideoUnmute_MuteForOtherAppAudio(AVPlayer *player) {
+    if (!player || [player isMuted]) return;
+    MuteInlinePlayer(player, InlineRichMediaNodeForAudiblePlayer(player));
+}
+
 // The PiP card started holding the sound (audible and playing; a GIF card
 // never does). Silence the feed's audible video so the card is the only sound.
 // Mode-independent: whatever "When Another Video Gets Sound" says, the card
@@ -3544,12 +3561,7 @@ static void SilencePlayerForPiPClaim(AVPlayer *player, NSString *what, NSString 
         SetPiPPendingCommentsHeader(richMediaNode, nil);  // its applied mark is already set
         ApolloLog(@"[PiP] Comments header %p recorded for re-apply when the card releases the sound", player);
     }
-    if (wasTweakAudible) sAutoUnmutedPlayer = nil;  // our setMuted: hook would veto the mute
-    [player setMuted:YES];
-    if (richMediaNode) {
-        SetVideoNodeMutedFlag(GetVideoNodeFromRichMediaNode(richMediaNode), YES);
-        SyncMuteButtonIcon(richMediaNode, YES);
-    }
+    MuteInlinePlayer(player, richMediaNode);
     ApolloLog(@"[PiP] %@ took the sound - silenced the %@ %p (%@)", who, what, player,
               richMediaNode == nil ? @"no tracked node"
               : ObjectsMatch(richMediaNode, sCommentsRichMediaNode) ? @"comments header" : @"feed video");

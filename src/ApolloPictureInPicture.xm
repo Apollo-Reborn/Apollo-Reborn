@@ -68,6 +68,7 @@ extern AVPlayer *ApolloVideoUnmute_GetPlayerFromVideoNode(id videoNode);
 extern void ApolloVideoUnmute_SyncMuteButtonIcon(id richMediaNode, BOOL isMuted);
 extern void ApolloVideoUnmute_ClearProtectionIfPlayer(AVPlayer *player);
 extern void ApolloVideoUnmute_SilenceYieldedPlayerForPiPClaim(AVPlayer *player);
+extern void ApolloVideoUnmute_MuteForOtherAppAudio(AVPlayer *player);
 extern BOOL ApolloVideoUnmute_IsNavigatingBack(void);
 extern BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player);
 extern void ApolloVideoUnmute_NotePlayerDeliberatelyStopped(AVPlayer *player);
@@ -464,6 +465,11 @@ static void PiPClaimMixablePlaybackSession(void) {
                     mode:AVAudioSessionModeDefault
                  options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
     [session setActive:YES withOptions:0 error:nil];
+}
+
+// Music, a podcast or a call in another app.
+static BOOL PiPOtherAppIsPlayingAudio(void) {
+    return [AVAudioSession sharedInstance].isOtherAudioPlaying;
 }
 
 // Did the user turn this player's sound on? player.muted alone can't answer:
@@ -3594,14 +3600,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)unmuteOnOpenIfWantedForExplicitEntry:(BOOL)explicitEntry {
     AVPlayer *player = self.player;
     if (!self.active || !player) return;
-    if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, explicitEntry,
-                                     self.cardIsGifContent)) {
-        return;
-    }
     // "Muted" in the deliberate sense: a fresh comments player can read
     // muted == NO while Apollo's Ambient session keeps it silent, and that card
     // must open with sound too. An already audible card has nothing to do.
     if (PiPPlayerIsDeliberatelyAudible(player)) return;
+    if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, explicitEntry,
+                                     self.cardIsGifContent, PiPOtherAppIsPlayingAudio())) {
+        return;
+    }
     ApolloLog(@"[PiP] Unmute When Opened (mode=%ld, explicit=%d, origin=%@, muted=%d) - unmuting the card",
               (long)sPiPUnmuteOnOpen, (int)explicitEntry, PiPCardOriginName(self.cardOrigin),
               (int)player.muted);
@@ -4413,7 +4419,15 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
             });
         }
     }
-    if (self.active && self.resumeOnForeground) {
+    BOOL otherAppAudio = PiPOtherAppIsPlayingAudio();
+    BOOL cardResumes = self.active && self.resumeOnForeground;
+    BOOL cardHadSound = self.sessionClaimedAudibly && !self.player.muted;
+    if (cardResumes && !ApolloPiPMayResumeWithSound(cardHadSound, otherAppAudio)) {
+        // Playing on would stop the music or podcast the user started meanwhile.
+        // The card's play button takes the sound back (-playPauseTapped).
+        ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the card stays paused");
+        self.resumeOnForeground = NO;
+    } else if (cardResumes) {
         ApolloLog(@"[PiP] App foregrounded — resuming");
         self.resumeOnForeground = NO;
         // The background failsafe handed an audible card's session back —
@@ -4443,8 +4457,12 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
             // Exclusive re-claim only if the video deliberately held audio
             // focus before the failed handoff (captured flag — a silent fresh
             // player reads muted == NO and must not interrupt the user's
-            // music; issue #560).
-            if (wasAudible) {
+            // music; issue #560). A video in a post has no play button, so with
+            // another app playing it goes on muted.
+            if (!ApolloPiPMayResumeWithSound(wasAudible, otherAppAudio)) {
+                ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the video goes on muted");
+                ApolloVideoUnmute_MuteForOtherAppAudio(pausedInline);
+            } else if (wasAudible) {
                 AVAudioSession *session = [AVAudioSession sharedInstance];
                 [session setCategory:AVAudioSessionCategoryPlayback
                                 mode:AVAudioSessionModeDefault options:0 error:nil];
@@ -5510,7 +5528,7 @@ static BOOL PiPFullscreenWasMutedAfterUnmuteOnOpen(ApolloPiPController *controll
                                                    AVPlayer *player, BOOL wasMuted, BOOL wasPlaying) {
     if (!wasMuted || !controller.active || controller.player != player) return wasMuted;
     if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, YES,
-                                     controller.cardIsGifContent)) {
+                                     controller.cardIsGifContent, PiPOtherAppIsPlayingAudio())) {
         return wasMuted;
     }
     // The fixup only lands an unmuted video audibly when it was playing; a

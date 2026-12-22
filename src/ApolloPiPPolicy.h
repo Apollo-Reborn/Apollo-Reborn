@@ -53,8 +53,13 @@ FOUNDATION_EXPORT BOOL ApolloPiPCardHoldsSound(BOOL active, BOOL muted, BOOL pla
 // video's request for the sound.
 FOUNDATION_EXPORT ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, ApolloPiPSoundRequest request, BOOL cardHoldsSound);
 
-// "Unmute When Opened".
-FOUNDATION_EXPORT BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent);
+// "Unmute When Opened". otherAppAudio: another app is playing (music, a podcast).
+// Sound would stop it, so then only a card the user opened gets it.
+FOUNDATION_EXPORT BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent, BOOL otherAppAudio);
+
+// Back in the app: whether a video paused on leaving may play on with its sound.
+// Not over audio the user started in another app meanwhile.
+FOUNDATION_EXPORT BOOL ApolloPiPMayResumeWithSound(BOOL hadSound, BOOL otherAppAudio);
 
 // "Remember" follows the user's taps, never an automatic change: whether a tap on
 // this card counts.
