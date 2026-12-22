@@ -3,15 +3,19 @@
 #import "ApolloCommon.h"
 #import "ApolloNitterInstances.h"
 #import "ApolloSettingsForm.h"
+#import "ApolloYouTubeInPost.h"
+#import "ApolloYouTubeLinks.h"
 #import "UserDefaultConstants.h"
 #import "settings/ApolloLinkCompanionViewController.h"
 
 // This screen gathers every "open links in an app" preference in one place:
-// Reborn's own per-service deep-link toggles (Bluesky/GitHub/Steam), plus
-// mirrors of Apollo's two NATIVE rows — "Open Videos in YouTube App" and the
-// "Open Links in" browser picker — which read/write Apollo's own defaults keys
-// and are hidden from Apollo's General settings (the gather-and-hide
-// registration lives in ApolloSettingsNativeInjections.xm). The mirrored picker
+// Reborn's own per-service deep-link toggles (Bluesky/GitHub/Steam), the YouTube
+// choice (Apollo's NATIVE "Open Videos in YouTube App" switch plus Reborn's own
+// choice of player, see ApolloYouTubeLinks.h), and a mirror of Apollo's NATIVE
+// "Open Links in" browser picker. The native rows' own defaults keys are read
+// and written here, and the rows are hidden from Apollo's General settings (the
+// gather-and-hide registration lives in ApolloSettingsNativeInjections.xm). The
+// mirrored picker
 // reproduces the native option list faithfully, including its
 // installed-browser filtering — see ApolloOpenInAppBrowserOptions().
 
@@ -69,6 +73,24 @@ static NSString *ApolloOpenInAppBrowserLabelForToken(NSString *token) {
     return token; // future/unknown token: show it raw rather than mislabeling it
 }
 
+// The YouTube choices, in the order the picker lists them.
+static NSArray<NSArray *> *ApolloOpenInAppYouTubeOptions(void) {
+    return @[
+        @[@(ApolloYouTubeOpenModeOff),        @"Off"],
+        @[@(ApolloYouTubeOpenModeYouTubeApp), @"YouTube App"],
+        @[@(ApolloYouTubeOpenModeClassic),    @"Classic Player"],
+        @[@(ApolloYouTubeOpenModeInPost),     @"Play in Post"],
+    ];
+}
+
+static NSUInteger ApolloOpenInAppYouTubeCurrentIndex(void) {
+    NSNumber *current = @(ApolloYouTubeCurrentOpenMode());
+    NSUInteger index = [ApolloOpenInAppYouTubeOptions() indexOfObjectPassingTest:^BOOL(NSArray *option, __unused NSUInteger i, __unused BOOL *stop) {
+        return [option[0] isEqual:current];
+    }];
+    return index == NSNotFound ? 0 : index;
+}
+
 static NSString *ApolloOpenInAppSavedNitterHost(void) {
     return ApolloNitterNormalizeHost([[NSUserDefaults standardUserDefaults] stringForKey:UDKeyNitterInstanceHost]);
 }
@@ -124,16 +146,14 @@ static NSString *ApolloOpenInAppSavedNitterHost(void) {
             [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyOpenLinksInSteamApp];
         }];
 
-    // Mirror of Apollo's native "Open Videos in YouTube App" switch: same key,
-    // so Apollo's own YouTube handling and Reborn's Shorts deep-linking
-    // (ApolloShareLinks.xm) both pick the change up live.
+    // Where YouTube videos open. "YouTube App" is Apollo's native "Open Videos
+    // in YouTube App" switch (same key), so Apollo's own YouTube handling and
+    // Reborn's Shorts deep-linking (ApolloShareLinks.xm) pick it up live.
     ApolloSettingsRow *youTube =
-        [ApolloSettingsRow switchRowWithID:@"youtube"
-                                     title:@"YouTube"
-                                      isOn:^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyOpenVideosInYouTubeApp]; }
-                                  onToggle:^(UISwitch *sender) {
-            [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyOpenVideosInYouTubeApp];
-        }];
+        [ApolloSettingsRow valueRowWithID:@"youtube"
+                                    title:@"YouTube"
+                                   detail:^NSString * { return ApolloOpenInAppYouTubeOptions()[ApolloOpenInAppYouTubeCurrentIndex()][1]; }
+                                 onSelect:^{ [weakSelf presentYouTubePicker]; }];
 
     // "Open via Nitter": the key only turns on once an instance is saved, so
     // switching on with none saved goes straight to the instance picker, and
@@ -185,7 +205,10 @@ static NSString *ApolloOpenInAppSavedNitterHost(void) {
     return @[
         [ApolloSettingsSection sectionWithTitle:@"Apps"
                                          footer:@"When enabled, links to these services open directly in their app (if installed) instead of a web view."
-                                           rows:@[ bluesky, gitHub, steam, youTube ]],
+                                           rows:@[ bluesky, gitHub, steam ]],
+        [ApolloSettingsSection sectionWithTitle:@"Videos"
+                                         footer:@"Play in Post plays a video right where it is, then follows your Picture in Picture settings as you scroll. Off opens it as a web link."
+                                           rows:@[ youTube ]],
         [ApolloSettingsSection sectionWithTitle:@"X / Twitter"
                                          footer:@"Open X posts and profiles on a Nitter instance, so you can read them without an X account. Instances are run by volunteers, may show a quick browser check first, and can go offline at any time. The instance list comes from status.d420.de."
                                            rows:@[ nitter, nitterInstance ]],
@@ -196,6 +219,22 @@ static NSString *ApolloOpenInAppSavedNitterHost(void) {
                                          footer:@"Make Reddit links tapped in Safari open directly in Apollo, with the free Link Companion helper app."
                                            rows:@[ linkCompanion ]],
     ];
+}
+
+- (void)presentYouTubePicker {
+    NSArray<NSArray *> *options = ApolloOpenInAppYouTubeOptions();
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (NSArray *option in options) [titles addObject:option[1]];
+
+    __weak typeof(self) weakSelf = self;
+    ApolloSettingsPresentPicker(self, [self cellForRowID:@"youtube"], @"YouTube Videos", titles,
+                                (NSInteger)ApolloOpenInAppYouTubeCurrentIndex(), ^(NSInteger pickedIndex) {
+        if (pickedIndex < 0 || pickedIndex >= (NSInteger)options.count) return;
+        ApolloYouTubeSetOpenMode((ApolloYouTubeOpenMode)[options[pickedIndex][0] integerValue]);
+        if (ApolloYouTubeCurrentOpenMode() != ApolloYouTubeOpenModeInPost) ApolloYouTubeInPostStop(@"YouTube videos open another way now");
+        ApolloLog(@"[OpenInApp] YouTube videos: %@", options[pickedIndex][1]);
+        [weakSelf reloadRowWithID:@"youtube"];
+    });
 }
 
 - (void)presentBrowserPicker {

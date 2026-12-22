@@ -22,7 +22,7 @@
 // key, so nothing behavioral moves — only where the control lives):
 //
 //   "Open Links in"               → Open in App (browser picker mirror)
-//   "Open Videos in YouTube App"  → Open in App (YouTube switch mirror)
+//   "Open Videos in YouTube App"  → Open in App (one of the YouTube choices)
 //   "Hide Username on Tab Bar"    → Apollo Reborn → Interface → Tab Bar
 //   "Hide Bars on Scroll"         → Apollo Reborn → Interface → Tab Bar
 //   "Hide Subreddits Row"         → Apollo Reborn → Subreddits → Feed Shortcuts

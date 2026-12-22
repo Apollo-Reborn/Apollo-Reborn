@@ -9,6 +9,8 @@
 #import "Tweak.h"
 #import "UIWindow+Apollo.h"
 #import "UserDefaultConstants.h"
+#import "ApolloYouTubeInPost.h"
+#import "ApolloYouTubeLinks.h"
 
 // Apollo's own in-app browser — an SFSafariViewController subclass presented for
 // the "In-App Safari" browser option. Declared here only so we can message
@@ -547,6 +549,33 @@ static BOOL ApolloTryOpenLinkPostThumbnailViaNitter(RDKLink *link) {
     return ApolloTryOpenTwitterViaNitter(url);
 }
 
+// YouTube set to Off in Open in App: a YouTube video is a web link like any
+// other, opened where "Open Links in" says instead of in Apollo's player. It goes
+// to that browser by its own scheme: a plain https open would hand the link to the
+// YouTube app when that is installed.
+static BOOL ApolloTryOpenYouTubeAsWebLink(NSURL *url) {
+    if (ApolloYouTubeCurrentOpenMode() != ApolloYouTubeOpenModeOff || !ApolloYouTubeVideoIDFromURL(url)) return NO;
+    ApolloLog(@"[ShareLinks] YouTube is off in Open in App; opening the link in the browser");
+    if ([ApolloOpenLinksInToken() isEqualToString:@"in-app-safari"]) {
+        ApolloPresentInAppSafari(url);
+    } else {
+        NSURL *browserURL = ApolloYouTubeURLForBrowser(url, ApolloOpenLinksInToken()) ?: url;
+        [[UIApplication sharedApplication] openURL:browserURL options:@{} completionHandler:^(BOOL success) {
+            if (success) return;
+            ApolloLog(@"[ShareLinks] that browser did not take the YouTube link; opening it in the app");
+            ApolloPresentInAppSafari(url);
+        }];
+    }
+    return YES;
+}
+
+// Large card and compact list, like the Nitter one above.
+static BOOL ApolloTryOpenYouTubePostThumbnailAsWebLink(RDKLink *link) {
+    Class linkClass = objc_getClass("RDKLink");
+    if (!linkClass || ![(id)link isKindOfClass:linkClass] || link.selfPost) return NO;
+    return ApolloTryOpenYouTubeAsWebLink(link.URL);
+}
+
 // Unified entry point used by every tappable-link handler: route the link to its
 // dedicated app / preferred browser. Steam keeps its own helper (it normalizes the
 // host first); GitHub / Bluesky use the generic Universal Links opener; X/Twitter
@@ -562,6 +591,7 @@ static BOOL ApolloTryOpenInDedicatedApp(NSURL *url, void (^fallbackHandler)(void
         ApolloTryOpenViaUniversalLink(url, @"Bluesky", @"OpenLinksInBlueskyApp", fallbackHandler)) return YES;
     if (ApolloIsTwitterHost(host) &&
         (ApolloTryOpenTwitterViaNitter(url) || ApolloTryOpenTwitterInApp(url))) return YES;
+    if (ApolloTryOpenYouTubeAsWebLink(url)) return YES;
     return NO;
 }
 
@@ -1007,6 +1037,8 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 // Large-card link-post thumbnail; see ApolloTryOpenLinkPostThumbnailViaNitter.
 - (void)thumbnailTappedWithSender:(id)sender {
     if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
+    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) return;
+    if (ApolloYouTubeInPostPlay(self)) return; // YouTube set to Play in Post
     %orig;
 }
 
@@ -1019,6 +1051,7 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 
 - (void)thumbnailTappedWithSender:(id)sender {
     if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
+    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) return;
     %orig;
 }
 

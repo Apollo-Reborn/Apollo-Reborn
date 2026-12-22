@@ -59,6 +59,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloYouTubeInPost.h"
 #import "ApolloYouTubePlayback.h"
 
 static NSString *const kApolloYouTubeCaptionsMessageName = @"apolloYouTubeCaptions";
@@ -244,10 +245,12 @@ static void ApolloYouTubeCaptionsInstall(WKWebViewConfiguration *configuration) 
 // Apollo's YouTube web view: the autoplay retry (ApolloYouTubePlayback.m)
 // installs from here too.
 - (id)initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)configuration {
-    // Every WKWebView in the process comes through here; only Apollo's YouTube
-    // player is ours to touch.
-    if (!sApolloYouTubeWebViewClass || ![self isKindOfClass:sApolloYouTubeWebViewClass]) return %orig;
+    // Every WKWebView in the process comes through here; only the YouTube
+    // players are ours to touch. The one in a post starts its video itself.
+    BOOL inPost = ApolloYouTubeInPostOwnsWebView(self);
+    if (!inPost && ![self isKindOfClass:sApolloYouTubeWebViewClass]) return %orig;
     ApolloYouTubeCaptionsInstall(configuration);
+    if (inPost) return %orig;
     ApolloYouTubePlaybackInstall(configuration);
     return %orig;
 }

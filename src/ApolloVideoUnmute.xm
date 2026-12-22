@@ -102,7 +102,11 @@ extern void ApolloYTPiP_PauseForAppAudio(NSString *why);
 //     playing muted until the user taps a speaker (which pauses YouTube). Its
 //     pause or end calls ApolloVideoUnmute_PiPReleasedSound, so what it held
 //     back is re-applied through the card's release path.
+//     A YouTube video playing in its post (ApolloYouTubeInPost.xm) counts the
+//     same way.
 extern BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void);
+//   - ApolloYTPiP_YouTubeIsHeard: that, or a YouTube video in the PiP card.
+extern BOOL ApolloYTPiP_YouTubeIsHeard(void);
 
 // Any PiP that holds back automatic unmutes right now: the card under PiP
 // Keeps Sound, or a YouTube video playing in system PiP.
@@ -740,7 +744,7 @@ static BOOL PlayerIsDeliberatelyAudible(AVPlayer *player) {
 // player (the card decides for itself in ApolloPiP_MuteSilentCardForYouTubePiP).
 // Cheap when YouTube PiP is not holding: one BOOL read. Returns YES when it muted.
 static BOOL MuteSilentPlayerForYouTubePiP(id richMediaNode, id videoNode, NSString *label) {
-    if (!ApolloYTPiP_HoldsBackAutomaticUnmute()) return NO;
+    if (!ApolloYTPiP_YouTubeIsHeard()) return NO;
     AVPlayer *player = videoNode ? GetPlayerFromVideoNode(videoNode) : nil;
     if (!player || [player isMuted]) return NO;
     if (PlayerIsDeliberatelyAudible(player) || ApolloPiP_IsOwnedPlayer(player)) return NO;
@@ -3537,6 +3541,11 @@ void ApolloVideoUnmute_MuteSilentPlayersForYouTubePiP(void) {
 // controller mid-reclaim — the same player keeps playing on the feed.
 BOOL ApolloVideoUnmute_IsNavigatingBack(void) {
     return sIsNavigatingBack;
+}
+
+// Apollo's media viewer (images, GIFs, videos) is over the app.
+BOOL ApolloVideoUnmute_MediaViewerIsOpen(void) {
+    return sPresentedMediaPageVC != nil;
 }
 
 // YES while Apollo's fullscreen media viewer is presented AND showing exactly
