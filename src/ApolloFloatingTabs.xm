@@ -112,6 +112,7 @@
 @interface ApolloFloatingTabsActivity : NSObject
 @property (class, nonatomic, readonly) BOOL isSupported;
 @property (class, nonatomic, readonly) BOOL isAllowed;
+@property (class, nonatomic, copy) void (^log)(NSString *line);
 + (void)showWithKeys:(NSArray<NSString *> *)keys titles:(NSArray<NSString *> *)titles faces:(NSArray<UIImage *> *)faces;
 @end
 #endif
@@ -3163,6 +3164,8 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
                                                   usingBlock:^(NSNotification *note) {
         [[ApolloFloatingTabsController shared] restoreSavedTabsIfNeeded];
     }];
+
+    ApolloFloatingTabsActivity.log = ^(NSString *line) { ApolloLog(@"[FloatingTabs] %@", line); };
 
     // A sort picked on a tabbed screen that is still on view is only folded in
     // at persist time; do that before a suspend (and a possible kill) loses it.

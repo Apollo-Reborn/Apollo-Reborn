@@ -5,11 +5,6 @@ import UIKit
 #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
 // ActivityKit is iOS 16.1+; the tweak loads on iOS 14.
 @_weakLinked import ActivityKit
-import os
-
-// ApolloLog's subsystem; NSLog would redact every string argument.
-@available(iOS 14.0, *)
-private let activityLog = Logger(subsystem: "apollofix", category: "FloatingTabs")
 #endif
 
 // Floating Tabs outside Apollo ("Show Outside Apollo", off by default). iOS lets
@@ -37,6 +32,10 @@ public final class ApolloFloatingTabsActivity: NSObject {
         return false
         #endif
     }()
+
+    /// ApolloLog, handed over by ApolloFloatingTabs.xm: a line from os_log alone
+    /// never reaches the log people export.
+    @objc public static var log: ((String) -> Void)?
 
     /// Live Activities are allowed for Apollo in iOS Settings.
     @objc public static var isAllowed: Bool {
@@ -85,6 +84,7 @@ private final class FloatingTabsActivityPresenter {
         if usable, let activity {
             guard state != shown else { return }
             shown = state
+            ApolloFloatingTabsActivity.log?("Activity updated to \(keys.count) tab(s)")
             enqueue { await activity.update(ActivityContent(state: state, staleDate: nil)) }
             return
         }
@@ -95,9 +95,9 @@ private final class FloatingTabsActivityPresenter {
                                                 content: ActivityContent(state: state, staleDate: nil))
             startedAt = Date()
             shown = state
-            activityLog.info("[FloatingTabs] Activity started with \(keys.count) tab(s)")
+            ApolloFloatingTabsActivity.log?("Activity started with \(keys.count) tab(s), \(state.faces?.count ?? 0) bytes of pictures")
         } catch {
-            activityLog.error("[FloatingTabs] Activity not started: \(String(describing: error), privacy: .public)")
+            ApolloFloatingTabsActivity.log?("Activity not started: \(error)")
         }
     }
 

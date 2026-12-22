@@ -9,15 +9,15 @@ import WidgetKit
 struct FloatingTabsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FloatingTabsActivityAttributes.self) { context in
-            FloatingTabsList(tabs: FloatingTabFace.all(in: context.state), gridIcon: 38)
+            FloatingTabsList(tabs: FloatingTabFace.all(in: context.state), rowIcon: 34, gridIcon: 38)
                 .padding(14)
                 .widgetURL(context.state.tabs.first?.url)
         } dynamicIsland: { context in
             let tabs = FloatingTabFace.all(in: context.state)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    // Two rows and their titles under the camera, in 160 points.
-                    FloatingTabsList(tabs: tabs, gridIcon: 30)
+                    // About 110 points under the camera: three rows, or two of a grid.
+                    FloatingTabsList(tabs: tabs, rowIcon: tabs.count > 2 ? 28 : 34, gridIcon: 30)
                 }
             } compactLeading: {
                 FloatingTabIcon(tab: tabs.first, size: 24)
@@ -25,7 +25,7 @@ struct FloatingTabsLiveActivity: Widget {
                 if tabs.count == 2 {
                     FloatingTabIcon(tab: tabs.last, size: 24)
                 } else if tabs.count > 2 {
-                    Text("+\(tabs.count - 1)").font(.footnote).fontWeight(.semibold).monospacedDigit()
+                    Text("+\(tabs.count - 1)").font(.footnote).fontWeight(.semibold).monospacedDigit().unredacted()
                 }
             } minimal: {
                 FloatingTabIcon(tab: tabs.first, size: 22)
@@ -63,27 +63,40 @@ private struct FloatingTabFace: Identifiable {
     }
 }
 
+/// The picture is what the island shows of a tab, so it opts out of redaction: a
+/// real iPhone blanked it to a grey disc while the tab in it still worked. Titles
+/// stay hidden wherever iOS hides them.
 private struct FloatingTabIcon: View {
+    @Environment(\.displayScale) private var displayScale
     let tab: FloatingTabFace?
     let size: CGFloat
 
     var body: some View {
         Group {
             if let image = tab?.image {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
+                Image(uiImage: fitted(image)).resizable().interpolation(.high).scaledToFill()
             } else {
                 Image("ApolloAvatar").resizable().scaledToFit()
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .unredacted()
         .accessibilityLabel(tab?.tab.title ?? "Apollo")
+    }
+
+    /// No more pixels than the spot has: iOS greys out a picture too big for it.
+    private func fitted(_ image: UIImage) -> UIImage {
+        let side = (size * displayScale).rounded(.up)
+        guard image.size.width > side else { return image }
+        return image.preparingThumbnail(of: CGSize(width: side, height: side)) ?? image
     }
 }
 
 /// Up to three tabs as rows with room for the title, more as a grid of four a row.
 private struct FloatingTabsList: View {
     let tabs: [FloatingTabFace]
+    let rowIcon: CGFloat
     let gridIcon: CGFloat
 
     var body: some View {
@@ -92,7 +105,7 @@ private struct FloatingTabsList: View {
                 ForEach(tabs) { item in
                     link(item) {
                         HStack(spacing: 10) {
-                            FloatingTabIcon(tab: item, size: 34)
+                            FloatingTabIcon(tab: item, size: rowIcon)
                             Text(item.tab.title).font(.subheadline).fontWeight(.medium).lineLimit(1)
                             Spacer(minLength: 0)
                         }
