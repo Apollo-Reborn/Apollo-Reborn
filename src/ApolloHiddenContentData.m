@@ -659,7 +659,10 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
             return;
         }
         if (arcticFatalError) {
-            completion(nil, @"Couldn't search the archive for older posts/comments (network error). Try again.");
+            // Reddit answered (liveFatalError is checked first), so it's the
+            // archive that didn't: down, rate limiting or timing out, rather
+            // than the reader's own connection (issue #1951).
+            completion(nil, @"The archive this screen uses, Arctic Shift, is down or busy right now. Try again later.");
             return;
         }
 
