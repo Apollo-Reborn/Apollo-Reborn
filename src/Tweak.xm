@@ -4328,7 +4328,6 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyPerAccountFavoritesEnabled: @NO,
                                     UDKeySortFavoritesAlphabetically: @NO,
                                     UDKeyModernSubredditDividers: @YES,
-                                    UDKeyShowDeletedComments: @NO,
                                     UDKeyTapToRevealDeletedComments: @NO,
                                     UDKeyPassiveDeletedComments: @NO,
                                     UDKeyEnableFlairColors: @NO,
@@ -4529,16 +4528,16 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     // Off the main thread; see the header.
     ApolloRedditTrackingForgetStoredCookies();
     sBlockAnnouncements = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyBlockAnnouncements];
-    sShowDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments];
     sTapToRevealDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyTapToRevealDeletedComments];
-    sPassiveDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPassiveDeletedComments];
-    // Always Show and Passive are one-or-the-other (the settings screen
-    // enforces it on toggle); normalize any stale both-on state — Always
-    // Show wins, matching the comments-menu logic.
-    if (sShowDeletedComments && sPassiveDeletedComments) {
-        sPassiveDeletedComments = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:UDKeyPassiveDeletedComments];
+    // "Always Show" is gone: it asked the archive about every post opened.
+    // Whoever had it on keeps the feature, now turned on per post. Checked at
+    // every launch because a restored backup can bring the old value back.
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments]) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:UDKeyShowDeletedComments];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:UDKeyPassiveDeletedComments];
+        ApolloLog(@"[DeletedComments] Moved Always Show to the per-post setting");
     }
+    sPassiveDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPassiveDeletedComments];
     sFeedTextPostThumbnails = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyFeedTextPostThumbnails];
     sRestoreReadingSession = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyRestoreReadingSession];
     sFeedGalleryCarousel = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyFeedGalleryCarousel];

@@ -9,16 +9,26 @@ extern NSString *const ApolloDeletedCommentsArcticCacheUpdatedNotification;
 
 typedef void (^ApolloDeletedCommentsURLSessionCompletion)(NSData *data, NSURLResponse *response, NSError *error);
 
-// Master gate: global toggle OR any per-thread "Passive" override active.
-// Every deleted-comments code path checks this instead of sShowDeletedComments
-// directly so passive per-thread enables reuse the whole machinery.
+// Master gate: Show Deleted Comments has been tapped on at least one open post.
+// Nothing is fetched for a post until then.
 BOOL ApolloDeletedCommentsFeatureActive(void);
 // Per-thread overrides (post fullName t3_xxx; bare ids accepted). In-memory
 // only; managed by ApolloDeletedCommentsMenu.xm.
 void ApolloDeletedCommentsSetThreadOverride(NSString *linkFullName, BOOL enabled);
 BOOL ApolloDeletedCommentsHasThreadOverride(NSString *linkFullName);
-// Global toggle OR an override for this specific post (t3_xxx or bare id).
-BOOL ApolloDeletedCommentsActiveForLink(NSString *linkFullName);
+// Drops every per-thread override.
+void ApolloDeletedCommentsClearThreadOverrides(void);
+// The setting was turned off: also reloads the threads that were showing them.
+// In ApolloDeletedCommentsMenu.xm. Main thread only.
+void ApolloDeletedCommentsTurnOffOpenThreads(void);
+// Shown when Arctic Shift, the archive behind deleted comments and Hidden &
+// Deleted, doesn't answer (issue #1951).
+extern NSString *const ApolloArcticShiftUnavailableMessage;
+// Asks the archive for a post's comments and says, on the main queue, whether
+// it failed to answer. Shares the request the thread's own reload makes, so
+// asking first costs nothing extra. NO when this device is offline: that isn't
+// the archive's doing.
+void ApolloDeletedCommentsCheckArchive(NSString *linkFullName, void (^completion)(BOOL unavailable));
 void ApolloDeletedCommentsHandleRequestObservation(NSURLRequest *request, NSString *source);
 // Collapse-animation window, stamped by the RDKComment setCollapsed: hook (UI.xm).
 // Modules that re-measure list rows (deleted-comments height fixup, inline link

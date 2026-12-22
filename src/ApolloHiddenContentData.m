@@ -1,5 +1,6 @@
 #import "ApolloHiddenContentData.h"
 #import "ApolloCommon.h"
+#import "ApolloDeletedCommentsData.h"
 #import "ApolloImageUploadHost.h"
 #import "ApolloState.h"
 #import "ApolloAccountCredentials.h"
@@ -237,7 +238,14 @@ static void ApolloHiddenContentFetchArcticPage(NSString *username, ApolloHiddenC
         }
 
         id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSArray *page = [root[@"data"] isKindOfClass:[NSArray class]] ? root[@"data"] : nil;
+        NSArray *page = [root isKindOfClass:[NSDictionary class]] && [root[@"data"] isKindOfClass:[NSArray class]] ? root[@"data"] : nil;
+        // Arctic Shift can also refuse with HTTP 200 and {"data":null,"error":…}
+        // (ApolloDeletedCommentsFetchArcticComments): that isn't "nothing found".
+        if (!page) {
+            ApolloLog(@"[HiddenContent] Arctic %@ search answered without results on page %@", ApolloHiddenContentArcticSearchPath(kind), isFirstPage ? @"1" : @"N");
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(isFirstPage, YES); });
+            return;
+        }
         NSNumber *oldestSeen = before;
         for (NSDictionary *rawItem in page) {
             if (![rawItem isKindOfClass:[NSDictionary class]]) continue;
@@ -662,7 +670,7 @@ void ApolloHiddenContentFetchWithProgress(NSString *username, ApolloHiddenConten
             // Reddit answered (liveFatalError is checked first), so it's the
             // archive that didn't: down, rate limiting or timing out, rather
             // than the reader's own connection (issue #1951).
-            completion(nil, @"The archive this screen uses, Arctic Shift, is down or busy right now. Try again later.");
+            completion(nil, ApolloArcticShiftUnavailableMessage);
             return;
         }
 

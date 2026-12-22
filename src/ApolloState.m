@@ -23,7 +23,6 @@ BOOL sHolidayFeedIconsEnabled = NO;
 CGFloat sHolidaySnowfallAmount = 0.5;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
-BOOL sShowDeletedComments = NO;
 BOOL sTapToRevealDeletedComments = NO;
 BOOL sPassiveDeletedComments = NO;
 BOOL sFeedTextPostThumbnails = YES;

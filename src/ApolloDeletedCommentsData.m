@@ -16,7 +16,6 @@ typedef NS_OPTIONS(NSUInteger, ApolloDeletedCommentClassification) {
 
 #ifdef APOLLO_DELETED_COMMENTS_TESTING
 #define ApolloLog(fmt, ...) NSLog((fmt), ##__VA_ARGS__)
-BOOL sShowDeletedComments = YES;
 BOOL sTapToRevealDeletedComments = NO;
 #else
 #import "ApolloCommon.h"
@@ -46,7 +45,7 @@ static NSDate *sApolloDeletedCommentsArcticCooldownUntil = nil;
 static NSMutableSet<NSString *> *sApolloDeletedCommentsThreadOverrides = nil;
 // Lock-free mirror of "the override set is non-empty". ApolloDeletedCommentsFeatureActive()
 // is the per-label gate for a hook that every text assignment in the app walks, on
-// Texture's background layout threads, so with the global toggle off it must not
+// Texture's background layout threads, so while no thread is turned on it must not
 // reach for the registry lock at all.
 static _Bool sApolloDeletedCommentsHasThreadOverrides = false;
 
@@ -94,11 +93,10 @@ static NSString *ApolloDeletedCommentsRegistryBodyKey(NSString *author, NSString
 
 #pragma mark - ThreadOverrides
 
-// Per-thread overrides for "Passive Deleted Comments": each entry is a post
-// fullName (t3_xxx) whose comment thread has recovery turned on from the
-// comments "..." menu while the global toggle is off. In-memory only — leaving
-// the thread clears its entry (ApolloDeletedCommentsMenu.xm) and nothing
-// survives relaunch by design.
+// Per-thread overrides: each entry is a post fullName (t3_xxx) whose comment
+// thread has recovery turned on from the comments "..." menu, the only way to
+// turn it on. In-memory only — leaving the thread clears its entry
+// (ApolloDeletedCommentsMenu.xm) and nothing survives relaunch by design.
 
 static NSString *ApolloDeletedCommentsOverrideKeyForLink(NSString *linkFullName) {
     if (![linkFullName isKindOfClass:[NSString class]]) return nil;
@@ -132,21 +130,22 @@ BOOL ApolloDeletedCommentsHasThreadOverride(NSString *linkFullName) {
     }
 }
 
-// Master gate: the machinery runs when the global toggle is on OR any thread
-// override is active. Cell/registry-level code uses this coarse form; the
-// network entry points below additionally gate per-link so only overridden
-// threads fetch and patch while the global toggle is off.
+void ApolloDeletedCommentsClearThreadOverrides(void) {
+    @synchronized(ApolloDeletedCommentsRegistryLock()) {
+        [sApolloDeletedCommentsThreadOverrides removeAllObjects];
+        __atomic_store_n(&sApolloDeletedCommentsHasThreadOverrides, false, __ATOMIC_RELEASE);
+    }
+    ApolloLog(@"[DeletedComments] Cleared all thread overrides");
+}
+
+// Master gate: the machinery runs when any thread override is active.
+// Cell/registry-level code uses this coarse form; the network entry points
+// below additionally gate per-link so only overridden threads fetch and patch.
 BOOL ApolloDeletedCommentsFeatureActive(void) {
-    if (sShowDeletedComments) return YES;
     if (!__atomic_load_n(&sApolloDeletedCommentsHasThreadOverrides, __ATOMIC_ACQUIRE)) return NO;
     @synchronized(ApolloDeletedCommentsRegistryLock()) {
         return sApolloDeletedCommentsThreadOverrides.count > 0;
     }
-}
-
-BOOL ApolloDeletedCommentsActiveForLink(NSString *linkFullName) {
-    if (sShowDeletedComments) return YES;
-    return ApolloDeletedCommentsHasThreadOverride(linkFullName);
 }
 
 ApolloDeletedCommentClassification ApolloDeletedCommentsClassificationForFullName(
@@ -539,7 +538,7 @@ static BOOL ApolloDeletedCommentsShouldTransformRequest(NSURLRequest *request) {
     if (!ApolloDeletedCommentsFeatureActive() || !request.URL || !ApolloDeletedCommentsIsRedditHost(request.URL.host)) return NO;
     if (!ApolloDeletedCommentsRequestLooksLikeCommentsPayload(request)) return NO;
     NSString *linkFullName = ApolloDeletedCommentsLinkFullNameForRequest(request);
-    return linkFullName.length > 0 && ApolloDeletedCommentsActiveForLink(linkFullName);
+    return ApolloDeletedCommentsHasThreadOverride(linkFullName);
 }
 
 static BOOL ApolloDeletedCommentsShouldTransformTask(NSURLSessionTask *task) {
@@ -607,7 +606,7 @@ void ApolloDeletedCommentsHandleRequestObservation(NSURLRequest *request, NSStri
     }
 
     // Only gated threads warm the archive and notify.
-    if (!ApolloDeletedCommentsActiveForLink(fullName)) return;
+    if (!ApolloDeletedCommentsHasThreadOverride(fullName)) return;
 
     // morechildren warms too (used to be excluded): the warm no-ops when the
     // cache is valid, so this only fires when the thread's entry expired (600s
@@ -1127,7 +1126,20 @@ static BOOL ApolloDeletedCommentsArcticResponseShouldCooldown(NSInteger statusCo
     return remaining != NSIntegerMax && remaining <= ApolloDeletedCommentsArcticLowRemainingThreshold;
 }
 
+// The last request failed because this device has no connection.
+static BOOL sApolloDeletedCommentsArcticFailedOffline = NO;
+
+static BOOL ApolloDeletedCommentsErrorMeansOffline(NSError *error) {
+    if (![error.domain isEqualToString:NSURLErrorDomain]) return NO;
+    // Not NetworkConnectionLost: that is also what a server hanging up looks like.
+    return error.code == NSURLErrorNotConnectedToInternet || error.code == NSURLErrorDataNotAllowed ||
+           error.code == NSURLErrorInternationalRoamingOff;
+}
+
 static void ApolloDeletedCommentsRecordArcticResponse(NSHTTPURLResponse *http, NSError *error) {
+    @synchronized(ApolloDeletedCommentsArcticLock()) {
+        sApolloDeletedCommentsArcticFailedOffline = ApolloDeletedCommentsErrorMeansOffline(error);
+    }
     if (error) {
         ApolloDeletedCommentsArcticBeginCooldown(ApolloDeletedCommentsArcticErrorCooldown, error.localizedDescription ?: @"network error");
         return;
@@ -1137,6 +1149,13 @@ static void ApolloDeletedCommentsRecordArcticResponse(NSHTTPURLResponse *http, N
     if (statusCode == 429) {
         NSInteger reset = ApolloDeletedCommentsIntegerHeader(http, @"X-RateLimit-Reset", ApolloDeletedCommentsArcticRateLimitCooldown);
         ApolloDeletedCommentsArcticBeginCooldown(MAX((NSTimeInterval)reset, ApolloDeletedCommentsArcticRateLimitCooldown), @"rate limited");
+        return;
+    }
+    // Its server is struggling: back off like after a network error, rather
+    // than asking again with every request the thread makes (issue #1951).
+    if (statusCode >= 500) {
+        ApolloDeletedCommentsArcticBeginCooldown(ApolloDeletedCommentsArcticErrorCooldown,
+                                                 [NSString stringWithFormat:@"server error %ld", (long)statusCode]);
         return;
     }
 
@@ -1256,6 +1275,8 @@ static void ApolloDeletedCommentsScheduleArcticRewarmAfterCooldown(NSString *lin
         @synchronized(ApolloDeletedCommentsArcticLock()) {
             [sApolloDeletedCommentsPendingRewarmLinks removeObject:captured];
         }
+        // The reader left the thread or hid them again: don't ask for nothing.
+        if (!ApolloDeletedCommentsHasThreadOverride(captured)) return;
         ApolloDeletedCommentsWarmArcticCacheForLink(captured, @"post-cooldown retry");
     });
 }
@@ -1376,6 +1397,23 @@ static void ApolloDeletedCommentsFetchArcticComments(NSString *linkFullName, voi
         ApolloDeletedCommentsFinishInflightArcticFetch(linkFullName, comments ?: @{});
     }];
     [task resume];
+}
+
+NSString *const ApolloArcticShiftUnavailableMessage =
+    @"The servers for Arctic Shift, the archive this comes from, are down or busy right now. It isn't a problem with Apollo. Try again later.";
+
+void ApolloDeletedCommentsCheckArchive(NSString *linkFullName, void (^completion)(BOOL unavailable)) {
+    NSString *link = ApolloDeletedCommentsOverrideKeyForLink(linkFullName);
+    if (link.length == 0 || !completion) return;
+    ApolloDeletedCommentsFetchArcticComments(link, ^(__unused NSDictionary<NSString *, NSDictionary *> *comments) {
+        // Only a genuine answer (an empty one too) is ever cached.
+        BOOL answered = ApolloDeletedCommentsCachedArcticComments(link) != nil;
+        BOOL offline = NO;
+        @synchronized(ApolloDeletedCommentsArcticLock()) {
+            offline = sApolloDeletedCommentsArcticFailedOffline;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(!answered && !offline); });
+    });
 }
 
 static void ApolloDeletedCommentsWarmArcticCacheForLink(NSString *linkFullName, NSString *source) {
@@ -1665,7 +1703,7 @@ static NSData *ApolloDeletedCommentsSerializedResponseData(id root, NSData *fall
 
 static NSData *__attribute__((unused)) ApolloDeletedCommentsPatchResponseImmediate(NSData *data, NSURLRequest *request) {
     NSString *linkFullName = ApolloDeletedCommentsLinkFullNameForRequest(request);
-    if (!ApolloDeletedCommentsActiveForLink(linkFullName)) linkFullName = nil;
+    if (!ApolloDeletedCommentsHasThreadOverride(linkFullName)) linkFullName = nil;
     if (linkFullName.length == 0 || data.length == 0) {
         return data;
     }
@@ -1703,7 +1741,7 @@ static NSData *__attribute__((unused)) ApolloDeletedCommentsPatchResponseImmedia
 
 static void ApolloDeletedCommentsPatchResponseAsync(NSData *data, NSURLRequest *request, void (^completion)(NSData *patchedData)) {
     NSString *linkFullName = ApolloDeletedCommentsLinkFullNameForRequest(request);
-    if (!ApolloDeletedCommentsActiveForLink(linkFullName)) linkFullName = nil;
+    if (!ApolloDeletedCommentsHasThreadOverride(linkFullName)) linkFullName = nil;
     if (linkFullName.length == 0 || data.length == 0) {
         completion(data);
         return;
@@ -1825,7 +1863,7 @@ static void ApolloDeletedCommentsInstallResponseTransformerForDelegate(id delega
     const char *didReceiveDataTypes = didReceiveDataMethod ? method_getTypeEncoding(didReceiveDataMethod) : "v@:@@@";
     IMP didReceiveDataIMP = imp_implementationWithBlock(^(id selfObject, NSURLSession *session, NSURLSessionDataTask *dataTask, NSData *data) {
         // Once a task starts buffering, keep buffering even if the gate flips
-        // off mid-flight (a passive per-thread override can clear at any time,
+        // off mid-flight (a per-thread override can clear at any time,
         // e.g. when the thread is popped) — otherwise the head of the response
         // would be withheld from the original delegate and the tail delivered
         // raw, corrupting the payload. didComplete below delivers by buffer

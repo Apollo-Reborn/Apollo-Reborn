@@ -48,9 +48,8 @@ extern BOOL sHolidayFeedIconsEnabled;
 extern CGFloat sHolidaySnowfallAmount; // 0...1; 0.5 is the amount Snowfall shipped with
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
-extern BOOL sShowDeletedComments;
 extern BOOL sTapToRevealDeletedComments;
-extern BOOL sPassiveDeletedComments;
+extern BOOL sPassiveDeletedComments; // Settings > Show Deleted Comments
 extern BOOL sFeedTextPostThumbnails;
 extern BOOL sRestoreReadingSession;
 // Default-on large-feed carousel for Reddit-native multi-image galleries.

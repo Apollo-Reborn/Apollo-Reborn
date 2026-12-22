@@ -370,8 +370,8 @@ static BOOL ApolloDeletedCommentsCellNodeIsDeletedPlaceholder(id cellNode) {
     return ApolloDeletedCommentsCommentMatchesDeletedPlaceholder(comment, classification);
 }
 
-// Passive-mode scoping: with the global toggle off, only threads whose
-// per-thread override is active may render treatment. The registries are
+// Per-thread scoping: only threads whose override is active may render
+// treatment. The registries are
 // global and outlive a cleared override, so without this a stale entry could
 // stamp chips in a non-overridden thread while some other thread's override
 // is live. When the comment's linkID can't be read, fall back to the coarse
@@ -384,7 +384,7 @@ static BOOL ApolloDeletedCommentsTreatmentAllowedForComment(RDKComment *comment)
         } @catch (__unused NSException *e) {}
     }
     if (![linkID isKindOfClass:[NSString class]] || linkID.length == 0) return YES;
-    return ApolloDeletedCommentsActiveForLink(linkID);
+    return ApolloDeletedCommentsHasThreadOverride(linkID);
 }
 
 static BOOL ApolloDeletedCommentsCellNodeShouldShowDeletedTreatment(id cellNode) {
@@ -4684,7 +4684,7 @@ static void ApolloDeletedCommentsAdoptRawDeletedStubIfNeeded(id cellNode) {
     NSString *fullName = ApolloDeletedCommentsFullNameForComment(comment);
     if (fullName.length == 0) return;
     // Per-thread gate: FeatureActive() is YES session-wide as soon as ANY thread
-    // has a passive/override enable, so without this a raw stub in an
+    // has an override, so without this a raw stub in an
     // un-enabled thread would get adopted + un-collapsed. TreatmentAllowedForComment
     // checks the comment's own linkID against the active set (same gate the
     // rest of the module uses via CellNodeShouldShowDeletedTreatment).

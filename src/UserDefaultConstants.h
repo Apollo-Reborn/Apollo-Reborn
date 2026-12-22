@@ -260,11 +260,13 @@ static NSString *const UDKeyOpenLinksInBlueskyApp = @"OpenLinksInBlueskyApp";
 static NSString *const UDKeyOpenTwitterLinksViaNitter = @"OpenTwitterLinksViaNitter";
 static NSString *const UDKeyNitterInstanceHost = @"NitterInstanceHost";
 static NSString *const UDKeyCollapsePinnedComments = @"CollapsePinnedComments";
+// The old "Always Show" mode, which looked up every post opened. Only read at
+// launch, to move whoever had it on to the setting below (Tweak.xm).
 static NSString *const UDKeyShowDeletedComments = @"ShowDeletedComments";
 static NSString *const UDKeyTapToRevealDeletedComments = @"TapToRevealDeletedComments";
-// Passive mode: deleted comments stay off globally, but can be turned on for a
-// single comment thread from the comments "..." menu; the per-thread switch
-// resets when that thread is left. See ApolloDeletedCommentsMenu.xm.
+// Show Deleted Comments: puts the item in the comments "..." menu, which turns
+// them on for that one thread until it is left. Named for the "Passive" mode it
+// used to be. See ApolloDeletedCommentsMenu.xm.
 static NSString *const UDKeyPassiveDeletedComments = @"PassiveDeletedComments";
 static NSString *const UDKeyFilterNSFWRecentlyRead = @"FilterNSFWRecentlyRead";
 // Recently Read's own post size (BOOL, compact when YES); unset follows Apollo's.
