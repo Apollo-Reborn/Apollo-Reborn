@@ -101,7 +101,7 @@ static id ApolloSourceShown(id object, NSString *shown) {
 // iOS sizes a button by its title, not by its label, so buttons are translated
 // as a whole and hand their label a finished translation. This is how such a
 // label still knows what the app called it.
-static NSMutableDictionary<NSString *, NSString *> *sSourceByTranslation;
+static NSCache<NSString *, NSString *> *sSourceByTranslation;
 
 static char kNotedSourcesKey;
 
@@ -115,8 +115,8 @@ static void ApolloNoteTranslation(id owner, NSString *translated, NSString *sour
         if (!own) objc_setAssociatedObject(owner, &kNotedSourcesKey, own = [NSMutableDictionary dictionary], OBJC_ASSOCIATION_RETAIN);
         if (own.count >= 8 && !own[translated]) [own removeAllObjects];
         own[translated] = source;
-        if (source.length <= 60) sSourceByTranslation[translated] = source;
     }
+    if (source.length <= 60) [sSourceByTranslation setObject:source forKey:translated];
 }
 
 static void ApolloAdoptTranslation(UILabel *label, NSString *shown) {
@@ -125,8 +125,7 @@ static void ApolloAdoptTranslation(UILabel *label, NSString *shown) {
     dispatch_once(&once, ^{ plain = UILabel.class; cell = NSClassFromString(@"UITableViewLabel"); });
     Class cls = object_getClass(label);
     if (!shown.length || cls == plain || cls == cell || objc_getAssociatedObject(label, &kTranslatedTextKey)) return;
-    NSString *source;
-    @synchronized (sSourceByTranslation) { source = sSourceByTranslation[shown]; }
+    NSString *source = [sSourceByTranslation objectForKey:shown];
     if (source) ApolloRemember(label, source, shown);
 }
 
@@ -200,8 +199,9 @@ static NSString *ApolloSourceOfTitle(id owner, NSString *title) {
     if (!title.length) return title;
     @synchronized (sSourceByTranslation) {
         NSDictionary<NSString *, NSString *> *own = objc_getAssociatedObject(owner, &kNotedSourcesKey);
-        return own[title] ?: sSourceByTranslation[title] ?: title;
+        if (own[title]) return own[title];
     }
+    return [sSourceByTranslation objectForKey:title] ?: title;
 }
 
 static NSString *ApolloTranslationFor(id owner, NSString *text) {
@@ -806,7 +806,8 @@ static void ApolloInstallUserContentHooks(void) {
     @autoreleasepool {
         sUICatalog = ApolloAppLanguageCatalog();
         if (!sUICatalog) return;
-        sSourceByTranslation = [NSMutableDictionary dictionary];
+        sSourceByTranslation = [NSCache new];
+        sSourceByTranslation.countLimit = 4000;
         ApolloFindAppCode();
         %init(AppLanguage);
         ApolloHookSpokenTextSetters();

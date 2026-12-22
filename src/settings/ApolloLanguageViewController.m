@@ -102,7 +102,17 @@
 
 - (void)choose:(NSString *)code {
     NSString *current = ApolloAppLanguageChoice();
-    if (self.download || code == current || [code isEqualToString:current]) return;
+    if (self.download) {
+        if ([code isEqualToString:self.downloadingCode]) return;
+        // What was translated so far is kept for the next time it's picked.
+        [self.download cancel];
+        self.download = nil;
+        self.downloadingCode = nil;
+        [self refreshRows];
+    }
+    // A restored backup can name a language whose translation isn't on this device:
+    // that one can be picked again.
+    if (code == current || ([code isEqualToString:current] && [ApolloAppLanguageAfterRestart() isEqualToString:code])) return;
     if (!code || [ApolloAppLanguagesIncluded() containsObject:code]
         || [NSFileManager.defaultManager fileExistsAtPath:ApolloAppLanguageDownloadedPath(code)]) {
         [self apply:code];
