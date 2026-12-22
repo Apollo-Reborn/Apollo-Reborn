@@ -3646,6 +3646,19 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
 @interface __NSCFLocalSessionTask : NSObject <NSCopying, NSProgressReporting>
 @end
 
+// Mixpanel's uploads are blocked (blockedUrls), so skip the one it starts each
+// time you leave Apollo. All this method does is open a background task and end
+// it once that upload is done. The upload runs on a low-priority queue, so on a
+// busy device the task could stay open until iOS's ~30 s limit, where iOS can
+// close Apollo.
+%hook _TtC8Mixpanel16MixpanelInstance
+
+- (void)applicationDidEnterBackground:(id)notification {
+    ApolloLog(@"[BlockedURLs] skipped Mixpanel's upload on leaving");
+}
+
+%end
+
 %hook __NSCFLocalSessionTask
 
 - (void)_onqueue_resume {
@@ -3690,9 +3703,19 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
     NSURL *requestURL = request.URL;
     NSString *requestString = requestURL.absoluteString;
 
-    // Drop blocked URLs
+    // Drop blocked URLs. Nothing is sent, and the task never answers.
+    //
+    // Mixpanel is the exception: it waits for each upload with no timeout, so
+    // its first one, at launch, held up its queue for the rest of the session,
+    // and every later upload (one a minute) stayed in memory behind it.
+    // Cancelling still sends nothing, but the upload fails at once and Mixpanel
+    // spaces out its own retries, up to 10 minutes apart.
     for (NSString *blockedUrl in blockedUrls) {
         if ([requestString containsString:blockedUrl]) {
+            if ([blockedUrl isEqualToString:@"api.mixpanel.com"]) {
+                ApolloLog(@"[BlockedURLs] cancelled a Mixpanel upload");
+                [(NSURLSessionTask *)self cancel];
+            }
             return;
         }
     }
