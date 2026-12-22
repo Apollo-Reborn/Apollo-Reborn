@@ -3929,6 +3929,10 @@ static void ApolloDeletedCommentsApplyRecoveredArchiveToVisibleCell(id cellNode,
     RDKComment *comment = ApolloDeletedCommentsCommentFromCellNode(cellNode);
     NSString *fullName = ApolloDeletedCommentsFullNameForComment(comment);
     if (fullName.length == 0) return;
+    // The archived copies outlive the thread's override. Without this, opening a
+    // post again put its recovered text back before anyone asked for it, in a row
+    // still sized for Reddit's one-line stub.
+    if (!ApolloDeletedCommentsFeatureActive() || !ApolloDeletedCommentsTreatmentAllowedForComment(comment)) return;
     NSString *archivedBody = ApolloDeletedCommentsRecoverableArchivedBody(archived);
     if (archivedBody.length == 0) return;
     if (!ApolloDeletedCommentsCellNodeShouldShowDeletedTreatment(cellNode) &&

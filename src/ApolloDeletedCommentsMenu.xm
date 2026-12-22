@@ -261,18 +261,26 @@ static BOOL ApolloDCMenuResolveState(id actionController, id *outVC,
     }
 }
 
-- (void)viewWillDisappear:(BOOL)animated {
+- (void)viewDidDisappear:(BOOL)animated {
     %orig;
     // Only a pop/dismissal means the user left the thread; presentations
     // (media viewer, share sheet) and pushes deeper must not clear anything.
+    // DidDisappear, not Will: a cancelled swipe back never gets here.
     UIViewController *vc = (UIViewController *)self;
-    BOOL leaving = [vc isMovingFromParentViewController] ||
-                   [vc isBeingDismissed] ||
-                   [vc.navigationController isBeingDismissed];
-    if (!leaving) return;
+    BOOL dismissed = [vc isBeingDismissed] || [vc.navigationController isBeingDismissed];
+    if (!dismissed && ![vc isMovingFromParentViewController]) return;
     NSString *linkKey = ApolloDCMenuLinkKeyForVC(self);
     if (linkKey.length == 0 || !ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
-    ApolloDCMenuUntrackVCAndMaybeClear(linkKey, self);
+    // Folding or unfolding an iPhone Duo also removes the thread from its
+    // navigation stack, then puts it in the other layout's: look again once
+    // that has settled, and keep the override if the thread is still open.
+    __weak UIViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *later = weakVC;
+        if (later.viewIfLoaded.window || (!dismissed && later.parentViewController)) return;
+        if (!ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
+        ApolloDCMenuUntrackVCAndMaybeClear(linkKey, later);
+    });
 }
 
 %end
