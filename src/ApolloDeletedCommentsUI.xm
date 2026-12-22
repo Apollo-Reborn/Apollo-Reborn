@@ -2470,6 +2470,9 @@ static void ApolloDeletedCommentsApplyStaticPlaceholderChip(id cellNode, NSArray
 // yet. (Whether it is currently collapsed is handled by the caller.)
 static BOOL ApolloDeletedCommentsCommentArmedForReveal(RDKComment *comment) {
     if (!ApolloDeletedCommentsFeatureActive() || !sTapToRevealDeletedComments || !comment) return NO;
+    // Active only says that some thread has it on. In a thread where it was hidden
+    // again, the tap belongs to Apollo.
+    if (!ApolloDeletedCommentsTreatmentAllowedForComment(comment)) return NO;
     NSString *fullName = ApolloDeletedCommentsFullNameForComment(comment);
     if (fullName.length == 0) return NO;
     ApolloDeletedCommentClassification classification =
