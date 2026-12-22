@@ -19,6 +19,7 @@ set -euo pipefail
 #   stamp-build-variant:<variant>  set ARBuildVariant (usage-heartbeat "c" field)
 #   backup-document               register Apollo backup file type and icon
 #   enable-promotion              unlock adaptive refresh rates above 60 Hz on iPhone
+#   declare-languages             list the included app languages for iOS Settings
 #   inject-url-schemes:<csv>       append URL schemes to CFBundleURLTypes
 #   fix-safari-extension           install manual + legacy Safari extensions
 #   fix-openin-extension[:<dylib>] repair OpenInUIExtension.appex
@@ -60,6 +61,7 @@ module_function() {
         stamp-build-variant)     echo "stamp_build_variant_in_app" ;;
         backup-document)         echo "register_backup_document_in_app" ;;
         enable-promotion)        echo "enable_promotion_in_app" ;;
+        declare-languages)       echo "declare_languages_in_app" ;;
         inject-url-schemes)      echo "inject_url_schemes_in_app" ;;
         fix-safari-extension)    echo "fix_safari_extension_in_app" ;;
         fix-openin-extension)    echo "fix_openin_extension_in_app" ;;

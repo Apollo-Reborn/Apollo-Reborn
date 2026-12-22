@@ -29,6 +29,7 @@ NSString *ApolloSpellingCanonical(NSString *text);
 // subreddit names). A reused label that also shows Apollo's own text turns it back off once the
 // content is set.
 void ApolloSpellingSetExcluded(id object, BOOL excluded);
+BOOL ApolloSpellingIsExcluded(id object);
 // Reloads the loaded UIKit table views (not Texture lists) in every window so their cells and
 // section titles pick up a style change. `except` (and its subviews) is skipped.
 void ApolloSpellingReloadLoadedTables(UIView *except);

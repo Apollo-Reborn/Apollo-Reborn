@@ -253,6 +253,23 @@ require_promotion_enabled() {
     fi
 }
 
+require_languages_declared() {
+    local ipa="$1"
+    local name="$2"
+    local plist declared included
+
+    plist="$(mktemp)"
+    unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$plist" 2>/dev/null
+    declared="$(plutil -extract CFBundleLocalizations raw -o - "$plist" 2>/dev/null || echo 0)"
+    rm -f "$plist"
+    included="$(ls "$(dirname "${BASH_SOURCE[0]}")/../Resources"/AppLanguage-*.json | wc -l | tr -d ' ')"
+
+    if [[ "$declared" != "$included" ]]; then
+        echo "Error: $name declares $declared app languages, but $included are included" >&2
+        exit 1
+    fi
+}
+
 MAIN_IPA="$(find_main_ipa)"
 NOEXT_IPA="${MAIN_IPA%.ipa}-NOEXTENSIONS.ipa"
 
@@ -272,6 +289,9 @@ require_build_variant "$NOEXT_IPA" "Apollo Reborn No Extensions" "glass-noext"
 
 require_promotion_enabled "$MAIN_IPA" "Apollo Reborn"
 require_promotion_enabled "$NOEXT_IPA" "Apollo Reborn No Extensions"
+
+require_languages_declared "$MAIN_IPA" "Apollo Reborn"
+require_languages_declared "$NOEXT_IPA" "Apollo Reborn No Extensions"
 
 echo "IPA variant validation passed:"
 for ipa in "$MAIN_IPA" "$NOEXT_IPA"; do

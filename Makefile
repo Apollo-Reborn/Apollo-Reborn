@@ -70,8 +70,14 @@ KSCRASH_FILES := \
 # ApolloInsetCardLists.xm must stay after ipad/ApolloPaneContent.xm so its ASTableView
 # constrainedSizeForNodeAtIndexPath: hook is outermost: PaneContent subtracts the safe
 # area from the width it gets, and a card's width already excludes it.
+# ApolloAppLanguageReading.m must stay the last source with hooks (added below).
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloClasses.m \
+    $(SRC_DIR)/localization/ApolloUICatalog.m \
+    $(SRC_DIR)/localization/ApolloAppLanguage.m \
+    $(SRC_DIR)/localization/ApolloAppLanguageHooks.xm \
+    $(SRC_DIR)/localization/ApolloAppLanguageDownload.m \
+    $(SRC_DIR)/settings/ApolloLanguageViewController.m \
     $(SRC_DIR)/ApolloFoundationModels.swift \
     $(SRC_DIR)/ApolloAISummary.xm \
     $(SRC_DIR)/ApolloAICloudBridge.m \
@@ -593,6 +599,10 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
+
+# Last, so its hooks are outermost: they tell the app's own reads of a text (the
+# English original) from iOS's (what is on screen) by their direct caller.
+ApolloReborn_FILES += $(SRC_DIR)/localization/ApolloAppLanguageReading.m
 
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:

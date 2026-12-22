@@ -402,6 +402,9 @@ static NSString *const ApolloIPadTabBarBottomChangedNotification = @"ApolloIPadT
 static NSString *const UDKeyTrueBlackKeyboardMode = @"TrueBlackKeyboardMode";
 // Spelling of interface text: 0 American (default, Apollo's own), 1 British. See ApolloSpelling.xm.
 static NSString *const UDKeySpellingStyle = @"SpellingStyle";
+// Language of the app's own text: absent follows the iPhone, otherwise a language code ("en",
+// "zh-Hans", "ca"). Latched at launch; see localization/ApolloAppLanguage.h.
+static NSString *const UDKeyAppLanguage = @"ApolloAppLanguage";
 // Settings icons: 0 = System, 1 = Light (default), 2 = Dark.
 static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
