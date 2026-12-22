@@ -363,6 +363,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloVideoUnmute.xm \
     $(SRC_DIR)/ApolloFeedVideoScrubber.xm \
     $(SRC_DIR)/ApolloFeedVideoScrolling.xm \
+    $(SRC_DIR)/ApolloVideoStartBuffer.m \
+    $(SRC_DIR)/ApolloVideoStartBufferHooks.xm \
     $(SRC_DIR)/ApolloForwardSwipeExpiry.xm \
     $(SRC_DIR)/ApolloForwardSwipeCancellation.xm \
     $(SRC_DIR)/ApolloVideoSwipeFix.xm \
