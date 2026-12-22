@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface ApolloEditorToolbarItem : NSObject
 @property (nonatomic, copy, readonly) NSString *itemID;
 @property (nonatomic, copy, readonly) NSString *title;
-// Apollo's icon asset; nil for GIF, whose icon the tweak draws.
+// Apollo's icon asset; nil for the tweak's own buttons (GIF, Translate).
 @property (nonatomic, copy, readonly, nullable) NSString *assetName;
 // Apollo's Action kind when the button is a row of its ••• sheet, NSNotFound
 // when it is a button of the row itself.
@@ -33,11 +33,16 @@ extern NSString *const ApolloEditorToolbarItemBold;
 extern NSString *const ApolloEditorToolbarItemItalic;
 extern NSString *const ApolloEditorToolbarItemSubreddit;
 extern NSString *const ApolloEditorToolbarItemUser;
+extern NSString *const ApolloEditorToolbarItemTranslate;
 
 // Every button in Apollo's order: the row's, then the ••• sheet's.
 NSArray<ApolloEditorToolbarItem *> *ApolloEditorToolbarCatalog(void);
 ApolloEditorToolbarItem *_Nullable ApolloEditorToolbarItemWithID(NSString *itemID);
 NSString *_Nullable ApolloEditorToolbarItemIDForActionKind(NSUInteger kind);
+// The catalogue's IDs without a button the editor doesn't have right now:
+// Translate, while its switch in Translation settings is off. Its place and
+// visibility stay saved.
+NSArray<NSString *> *ApolloEditorToolbarOfferedItemIDs(void);
 
 // Whether anything differs from Apollo's own toolbar. NO means the runtime
 // leaves the toolbar exactly as it was built.

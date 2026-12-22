@@ -24,6 +24,8 @@
 // Identifiers ApolloMarkdownToolbarGif gives its GIF button and image gate.
 static NSString *const kApolloEditorToolbarGifIdentifier = @"apollo-tweak-gif-button";
 static NSString *const kApolloEditorToolbarImageGateIdentifier = @"apollo-tweak-image-gate";
+// And the one ApolloComposerTranslate gives its button.
+static NSString *const kApolloEditorToolbarTranslateIdentifier = @"apollo-tweak-translate-button";
 static NSString *const kApolloEditorToolbarButtonIdentifierPrefix = @"apollo-editor-toolbar.";
 
 // Where the row's first button starts and its last one ends, and the buttons'
@@ -49,12 +51,23 @@ NSString *ApolloEditorToolbarItemIDForControl(UIView *bar, UIControl *control) {
     if (control == ApolloSendObject(bar, @selector(subredditButton))) return ApolloEditorToolbarItemSubreddit;
     if (control == ApolloSendObject(bar, @selector(userButton))) return ApolloEditorToolbarItemUser;
     if ([control.accessibilityIdentifier isEqualToString:kApolloEditorToolbarGifIdentifier]) return ApolloEditorToolbarItemGIF;
+    if ([control.accessibilityIdentifier isEqualToString:kApolloEditorToolbarTranslateIdentifier]) return ApolloEditorToolbarItemTranslate;
     return [NSString stringWithFormat:@"control.%@", control.accessibilityIdentifier ?: [NSString stringWithFormat:@"%p", control]];
 }
 
 UIImage *ApolloEditorToolbarIcon(NSString *itemID) {
     NSString *assetName = ApolloEditorToolbarItemWithID(itemID).assetName;
     if (assetName) return ApolloComposerGlassFittedIcon([UIImage imageNamed:assetName]);
+    if ([itemID isEqualToString:ApolloEditorToolbarItemTranslate]) {
+        // The button's own icon (ApolloComposerTranslate): sized by height, being
+        // wider than it is tall, so not fitted into the box. The globe stands in
+        // where iOS doesn't have the symbol.
+        UIImage *(^symbol)(NSString *, CGFloat) = ^(NSString *name, CGFloat size) {
+            return [UIImage systemImageNamed:name withConfiguration:
+                    [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightRegular]];
+        };
+        return symbol(@"translate", 14.0) ?: symbol(@"globe", 17.0);
+    }
     return [itemID isEqualToString:ApolloEditorToolbarItemGIF] ? ApolloComposerGlassGIFIcon() : nil;
 }
 
@@ -284,6 +297,55 @@ static void ApolloEditorToolbarSyncClassicBar(UIView *bar) {
 
 #pragma mark - Classic ••• menu
 
+// Opens the menu of a row button that sits in the ••• menu, from the ••• button.
+// The row button itself is parked outside the bar. It lives inside ••• rather
+// than next to it: a control in the row would be laid out as one of its buttons.
+@interface ApolloEditorToolbarMenuAnchor : UIButton
+@end
+
+@implementation ApolloEditorToolbarMenuAnchor
+
+// Taps belong to the ••• button underneath.
+- (BOOL)pointInside:(__unused CGPoint)point withEvent:(__unused UIEvent *)event {
+    return NO;
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+       willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    if (animator) [animator addCompletion:^{ [self removeFromSuperview]; }];
+    else [self removeFromSuperview];
+}
+
+@end
+
+// NO when the button has no menu of its own to open.
+static BOOL ApolloEditorToolbarOpenButtonMenu(UIView *bar, UIControl *control) {
+    UIButton *button = [control isKindOfClass:[UIButton class]] ? (UIButton *)control : nil;
+    UIView *more = ApolloSendObject(bar, @selector(moreButton));
+    if (!button.menu || !button.showsMenuAsPrimaryAction || !more.window) return NO;
+    for (UIView *subview in more.subviews) {
+        // Left over from a menu that never opened.
+        if ([subview isKindOfClass:[ApolloEditorToolbarMenuAnchor class]]) [subview removeFromSuperview];
+    }
+    ApolloEditorToolbarMenuAnchor *anchor = [ApolloEditorToolbarMenuAnchor buttonWithType:UIButtonTypeCustom];
+    anchor.frame = more.bounds;
+    anchor.menu = button.menu;
+    anchor.showsMenuAsPrimaryAction = YES;
+    anchor.isAccessibilityElement = NO;
+    [more addSubview:anchor];
+    SEL present = @selector(_presentMenuAtLocation:);
+    if (![anchor.contextMenuInteraction respondsToSelector:present]) {
+        ApolloLogError(@"[EditorToolbar] can't open the %@ menu from •••", button.accessibilityLabel);
+        [anchor removeFromSuperview];
+        return NO;
+    }
+    CGPoint center = CGPointMake(CGRectGetMidX(anchor.bounds), CGRectGetMidY(anchor.bounds));
+    ((void (*)(id, SEL, CGPoint))objc_msgSend)(anchor.contextMenuInteraction, present, center);
+    return YES;
+}
+
 static NSArray<ApolloActionMenuSpec *> *ApolloEditorToolbarSheetRows(UIView *bar, NSArray<NSString *> *itemIDs) {
     NSMutableArray<ApolloActionMenuSpec *> *rows = [NSMutableArray array];
     __weak UIView *weakBar = bar;
@@ -306,7 +368,9 @@ static NSArray<ApolloActionMenuSpec *> *ApolloEditorToolbarSheetRows(UIView *bar
             for (UIView *subview in container.subviews) {
                 if (![subview isKindOfClass:[UIControl class]] ||
                     ![ApolloEditorToolbarItemIDForControl(strongBar, (UIControl *)subview) isEqualToString:itemID]) continue;
-                ApolloEditorToolbarPressControl(strongBar, (UIControl *)subview);
+                if (!ApolloEditorToolbarOpenButtonMenu(strongBar, (UIControl *)subview)) {
+                    ApolloEditorToolbarPressControl(strongBar, (UIControl *)subview);
+                }
                 return;
             }
         };

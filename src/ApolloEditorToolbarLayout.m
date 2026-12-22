@@ -9,10 +9,15 @@ NSString *const ApolloEditorToolbarItemBold = @"bold";
 NSString *const ApolloEditorToolbarItemItalic = @"italic";
 NSString *const ApolloEditorToolbarItemSubreddit = @"subreddit";
 NSString *const ApolloEditorToolbarItemUser = @"user";
+NSString *const ApolloEditorToolbarItemTranslate = @"translate";
 
 static NSString *const kApolloEditorToolbarOrderKey = @"order";
 static NSString *const kApolloEditorToolbarHiddenKey = @"hidden";
 static NSString *const kApolloEditorToolbarMenuKey = @"menu";
+
+// Translation settings' switch for the composer's Translate button (on by
+// default where the button exists; unset, so off, in a build without it).
+static NSString *const kApolloEditorToolbarTranslateSwitchKey = @"ComposerTranslateButton";
 
 #pragma mark - Catalogue
 
@@ -37,8 +42,9 @@ static NSString *const kApolloEditorToolbarMenuKey = @"menu";
 @end
 
 // The row's buttons and their icons are QuickBarKeyboardView.nib's, plus the GIF
-// button. The rest are the rows Apollo's ••• handler (sub_1001baa98) adds to its
-// sheet, always all twelve and in this order, with the titles the sheet shows.
+// and Translate buttons, where the tweak puts them. The rest are the rows Apollo's
+// ••• handler (sub_1001baa98) adds to its sheet, always all twelve and in this
+// order, with the titles the sheet shows.
 NSArray<ApolloEditorToolbarItem *> *ApolloEditorToolbarCatalog(void) {
     static NSArray<ApolloEditorToolbarItem *> *catalog;
     static dispatch_once_t once;
@@ -55,6 +61,7 @@ NSArray<ApolloEditorToolbarItem *> *ApolloEditorToolbarCatalog(void) {
             item(ApolloEditorToolbarItemItalic, @"Italic", @"option-italic", NSNotFound),
             item(ApolloEditorToolbarItemSubreddit, @"Subreddit", @"option-subreddit", NSNotFound),
             item(ApolloEditorToolbarItemUser, @"User", @"option-author", NSNotFound),
+            item(ApolloEditorToolbarItemTranslate, @"Translate", nil, NSNotFound),
             item(@"preview", @"Preview", @"option-preview", 56),
             item(@"superscript", @"Superscript", @"option-superscript", 58),
             item(@"quote", @"Quote", @"option-quote", 59),
@@ -89,6 +96,14 @@ NSString *ApolloEditorToolbarItemIDForActionKind(NSUInteger kind) {
 
 static NSArray<NSString *> *ApolloEditorToolbarDefaultOrder(void) {
     return [ApolloEditorToolbarCatalog() valueForKey:@"itemID"];
+}
+
+NSArray<NSString *> *ApolloEditorToolbarOfferedItemIDs(void) {
+    NSMutableArray<NSString *> *offered = [ApolloEditorToolbarDefaultOrder() mutableCopy];
+    if (![NSUserDefaults.standardUserDefaults boolForKey:kApolloEditorToolbarTranslateSwitchKey]) {
+        [offered removeObject:ApolloEditorToolbarItemTranslate];
+    }
+    return offered;
 }
 
 static BOOL ApolloEditorToolbarItemIsInMenuByDefault(NSString *itemID) {
@@ -241,7 +256,7 @@ void ApolloEditorToolbarSplit(NSArray<NSString *> *offered, NSUInteger slots,
 void ApolloEditorToolbarSetOrder(NSArray<NSString *> *order) {
     NSDictionary *layout = ApolloEditorToolbarStoredLayout();
     NSArray<NSString *> *known = ApolloEditorToolbarStoredIDs(@{ kApolloEditorToolbarOrderKey: order }, kApolloEditorToolbarOrderKey);
-    ApolloEditorToolbarWrite(ApolloEditorToolbarMergedOrder(known, ApolloEditorToolbarDefaultOrder()),
+    ApolloEditorToolbarWrite(ApolloEditorToolbarMergedOrder(known, ApolloEditorToolbarOrderInLayout(layout)),
                              ApolloEditorToolbarHiddenInLayout(layout), ApolloEditorToolbarMenuInLayout(layout));
 }
 
@@ -249,12 +264,13 @@ void ApolloEditorToolbarSetRowAndMenu(NSArray<NSString *> *row, NSArray<NSString
     NSDictionary *layout = ApolloEditorToolbarStoredLayout();
     NSArray<NSString *> *known = ApolloEditorToolbarStoredIDs(@{ kApolloEditorToolbarOrderKey: [row arrayByAddingObjectsFromArray:menu] },
                                                               kApolloEditorToolbarOrderKey);
-    NSMutableSet<NSString *> *inMenu = [NSMutableSet set];
-    for (NSString *itemID in ApolloEditorToolbarDefaultOrder()) {
-        BOOL placed = [known containsObject:itemID];
-        if (placed ? ![row containsObject:itemID] : ApolloEditorToolbarItemIsInMenuByDefault(itemID)) [inMenu addObject:itemID];
+    // One in neither list isn't offered right now and keeps its place.
+    NSMutableSet<NSString *> *inMenu = [ApolloEditorToolbarMenuInLayout(layout) mutableCopy];
+    [inMenu minusSet:[NSSet setWithArray:known]];
+    for (NSString *itemID in known) {
+        if (![row containsObject:itemID]) [inMenu addObject:itemID];
     }
-    ApolloEditorToolbarWrite(ApolloEditorToolbarMergedOrder(known, ApolloEditorToolbarDefaultOrder()),
+    ApolloEditorToolbarWrite(ApolloEditorToolbarMergedOrder(known, ApolloEditorToolbarOrderInLayout(layout)),
                              ApolloEditorToolbarHiddenInLayout(layout), inMenu);
 }
 

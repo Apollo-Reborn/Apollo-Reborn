@@ -29,6 +29,9 @@
 @interface ApolloPinnedPreviewHost : UIView
 @property (nonatomic, strong, readonly) UIView *card;
 @property (nonatomic, strong) UIView *contentView;               // the screen's mock, fills the card
+// A sideways scroller inside the mock, when it has one. It takes the touches
+// that land on it; the rest of the card still toggles the pin.
+@property (nonatomic, weak) UIScrollView *slidingView;
 @property (nonatomic, strong) UIColor *backdropColor;            // table background, shown while stuck
 @property (nonatomic, strong) UIColor *accentColor;              // filled pin glyph
 @property (nonatomic, readonly) BOOL stuck;                      // locked with rows sliding beneath

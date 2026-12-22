@@ -50,6 +50,8 @@ static const CGFloat kApolloETStripInset = 6.0;
 @interface ApolloETPreviewView : UIView
 @property (nonatomic, strong) UIColor *accentColor;
 @property (nonatomic) CGFloat screenWidth;
+// The glass strip, nil on classic.
+@property (nonatomic, strong, readonly) UIScrollView *strip;
 - (void)refreshAnimated:(BOOL)animated;
 @end
 
@@ -58,7 +60,6 @@ static const CGFloat kApolloETStripInset = 6.0;
     UILabel *_placeholder;
     UIView *_separator;
     UIVisualEffectView *_glass;
-    UIScrollView *_strip;
     UIView *_row;
     NSMutableDictionary<NSString *, UIImageView *> *_icons;
     NSArray<NSString *> *_shownIDs;
@@ -91,6 +92,9 @@ static const CGFloat kApolloETStripInset = 6.0;
         _strip.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
         _strip.contentInset = UIEdgeInsetsMake(0.0, kApolloETStripInset, 0.0, kApolloETStripInset);
         _strip.contentOffset = CGPointMake(-kApolloETStripInset, 0.0);
+        // The glass clips its content to a plain rectangle; cut buttons that
+        // slide out at the ends along its round ones.
+        _strip.layer.cornerRadius = kApolloETStripHeight / 2.0;
         [_glass.contentView addSubview:_strip];
     } else {
         _separator = [UIView new];
@@ -102,6 +106,11 @@ static const CGFloat kApolloETStripInset = 6.0;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitImage;
     return self;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && _strip) ApolloComposerGlassToolbarKeepPreviewDrags(_strip);
 }
 
 - (void)setAccentColor:(UIColor *)accentColor {
@@ -130,7 +139,7 @@ static const CGFloat kApolloETStripInset = 6.0;
 }
 
 - (void)refreshAnimated:(BOOL)animated {
-    NSArray<NSString *> *offered = [ApolloEditorToolbarCatalog() valueForKey:@"itemID"];
+    NSArray<NSString *> *offered = ApolloEditorToolbarOfferedItemIDs();
     if (_strip) {
         _shownIDs = ApolloEditorToolbarArrange(offered);
     } else {
@@ -223,7 +232,9 @@ static const CGFloat kApolloETStripInset = 6.0;
         object_setClass(self.tableView, [ApolloPinnedPreviewTableView class]);
     }
     ApolloPinnedPreviewHost *host = [[ApolloPinnedPreviewHost alloc] initWithFrame:CGRectZero];
-    host.contentView = [[ApolloETPreviewView alloc] initWithFrame:CGRectZero];
+    ApolloETPreviewView *preview = [[ApolloETPreviewView alloc] initWithFrame:CGRectZero];
+    host.contentView = preview;
+    host.slidingView = preview.strip;
     __weak __typeof(self) weakSelf = self;
     host.spacerIndexPath = ^NSIndexPath * { return [weakSelf indexPathForRowID:kApolloETRowPreview]; };
     host.cardWidthDidChange = ^(__unused CGFloat width) {
@@ -294,11 +305,11 @@ static const CGFloat kApolloETStripInset = 6.0;
 
 // The buttons of one section, in order. The strip has only the first.
 - (NSArray<NSString *> *)itemIDsInMenu:(BOOL)menu {
-    NSArray<NSString *> *order = ApolloEditorToolbarOrder();
-    if (ApolloETUsesStrip()) return menu ? @[] : order;
+    NSArray<NSString *> *offered = ApolloEditorToolbarOfferedItemIDs();
     NSMutableArray<NSString *> *itemIDs = [NSMutableArray array];
-    for (NSString *itemID in order) {
-        if (ApolloEditorToolbarItemIsInMenu(itemID) == menu) [itemIDs addObject:itemID];
+    for (NSString *itemID in ApolloEditorToolbarOrder()) {
+        BOOL inMenu = !ApolloETUsesStrip() && ApolloEditorToolbarItemIsInMenu(itemID);
+        if (inMenu == menu && [offered containsObject:itemID]) [itemIDs addObject:itemID];
     }
     return itemIDs;
 }

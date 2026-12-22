@@ -196,10 +196,21 @@ static void ApolloComposerGlassCollectMenuItems(NSArray<UIMenuElement *> *elemen
 // swipes" below). Weak: the note never keeps a bar alive or outlives it.
 @interface ApolloComposerGlassBarNote : NSObject
 @property (nonatomic, weak) UIView *bar;
+// The settings preview's copy of the strip.
+@property (nonatomic, weak) UIScrollView *previewStrip;
 @end
 
 @implementation ApolloComposerGlassBarNote
 @end
+
+static ApolloComposerGlassBarNote *ApolloComposerGlassNoteOfController(UIResponder *controller) {
+    ApolloComposerGlassBarNote *note = objc_getAssociatedObject(controller, &kApolloComposerGlassBarNoteKey);
+    if (!note) {
+        note = [ApolloComposerGlassBarNote new];
+        objc_setAssociatedObject(controller, &kApolloComposerGlassBarNoteKey, note, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return note;
+}
 
 static UICollectionView *ApolloComposerGlassSuggestionsView(UIView *bar);
 static void ApolloComposerGlassStyleSuggestionCell(UICollectionViewCell *cell);
@@ -286,12 +297,7 @@ API_AVAILABLE(ios(26.0))
     if (!self.window || !bar || !ApolloClassApolloNavigationController) return;
     for (UIResponder *responder = bar.nextResponder; responder; responder = responder.nextResponder) {
         if (![responder isKindOfClass:ApolloClassApolloNavigationController]) continue;
-        ApolloComposerGlassBarNote *note = objc_getAssociatedObject(responder, &kApolloComposerGlassBarNoteKey);
-        if (!note) {
-            note = [ApolloComposerGlassBarNote new];
-            objc_setAssociatedObject(responder, &kApolloComposerGlassBarNoteKey, note, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        note.bar = bar;
+        ApolloComposerGlassNoteOfController(responder).bar = bar;
         ApolloLog(@"[ComposerGlassToolbar] bar noted on %@ (its Back/Forward swipes leave the bar's drags alone)",
                   NSStringFromClass([responder class]));
     }
@@ -792,11 +798,20 @@ static BOOL ApolloComposerGlassRowHoldsTouchOfGesture(UIScrollView *row, UIGestu
     return gestureView && [row isDescendantOfView:gestureView];
 }
 
+void ApolloComposerGlassToolbarKeepPreviewDrags(UIScrollView *previewStrip) {
+    if (!ApolloClassApolloNavigationController) return;
+    for (UIResponder *responder = previewStrip; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:ApolloClassApolloNavigationController]) continue;
+        ApolloComposerGlassNoteOfController(responder).previewStrip = previewStrip;
+    }
+}
+
 // The bar's two sideways scrollers: the strip, and Apollo's suggestions while
 // they show inside the capsule (parked, they are faded out and get no touch).
 static BOOL ApolloComposerGlassBarHoldsTouchOfGesture(UINavigationController *navigationController,
                                                       UIGestureRecognizer *gesture) {
     ApolloComposerGlassBarNote *note = objc_getAssociatedObject(navigationController, &kApolloComposerGlassBarNoteKey);
+    if (ApolloComposerGlassRowHoldsTouchOfGesture(note.previewStrip, gesture)) return YES;
     UIView *bar = note.bar;
     if (!bar.window) return NO;
     if (@available(iOS 26.0, *)) {

@@ -24,7 +24,7 @@ static void Store(NSDictionary *layout) {
     [NSUserDefaults.standardUserDefaults setObject:layout forKey:UDKeyEditorToolbarLayout];
 }
 
-static NSString *const kRow = @"photo gif link bold italic subreddit user";
+static NSString *const kRow = @"photo gif link bold italic subreddit user translate";
 static NSString *const kMenu = @"preview superscript quote spoiler strikethrough header unordered-list ordered-list horizontal-line code text-faces spongetext";
 
 static NSArray<NSString *> *All(void) {
@@ -44,7 +44,7 @@ static void TestDefaults(void) {
     CHECK(!ApolloEditorToolbarIsCustomized(), @"default isn't customized");
     CHECK([ApolloEditorToolbarOrder() isEqualToArray:All()], @"default order: %@", Join(ApolloEditorToolbarOrder()));
     CHECK([ApolloEditorToolbarArrange(All()) isEqualToArray:All()], @"default arrange changes nothing");
-    CheckSplit(All(), 8, kRow, kMenu, @"default");
+    CheckSplit(All(), 9, kRow, kMenu, @"default");
     NSMutableSet *kinds = [NSMutableSet set];
     for (ApolloEditorToolbarItem *item in ApolloEditorToolbarCatalog()) {
         CHECK(ApolloEditorToolbarItemWithID(item.itemID) == item, @"%@ is unique", item.itemID);
@@ -65,7 +65,7 @@ static void TestHide(void) {
     CHECK(([Stored() isEqualToDictionary:@{ @"hidden": @[ @"photo", @"quote" ] }]), @"only the hidden list is saved: %@", Stored());
     CHECK([Join(ApolloEditorToolbarArrange(IDs(@"photo gif link quote code"))) isEqualToString:@"gif link code"], @"hidden ones drop out");
     // A freed slot isn't filled from the menu.
-    CheckSplit(All(), 8, @"gif link bold italic subreddit user",
+    CheckSplit(All(), 9, @"gif link bold italic subreddit user translate",
                [kMenu stringByReplacingOccurrencesOfString:@"quote " withString:@""], @"hidden");
     ApolloEditorToolbarSetItemHidden(@"photo", NO);
     ApolloEditorToolbarSetItemHidden(@"quote", NO);
@@ -87,7 +87,7 @@ static void TestOrder(void) {
     CHECK([Join(ApolloEditorToolbarArrange(IDs(@"photo bold quote code"))) isEqualToString:@"quote photo bold code"], @"saved order");
     CHECK(Stored()[@"menu"] == nil, @"reordering on glass moves nothing out of the menu");
     // Classic keeps Quote in the menu, now first there.
-    CheckSplit(All(), 8, kRow, [@"quote " stringByAppendingString:[kMenu stringByReplacingOccurrencesOfString:@"quote " withString:@""]], @"glass order on classic");
+    CheckSplit(All(), 9, kRow, [@"quote " stringByAppendingString:[kMenu stringByReplacingOccurrencesOfString:@"quote " withString:@""]], @"glass order on classic");
     ApolloEditorToolbarSetOrder(All());
     CHECK(!Stored(), @"back to the default order saves nothing: %@", Stored());
 
@@ -98,8 +98,8 @@ static void TestOrder(void) {
 
 static void TestPlaces(void) {
     ApolloEditorToolbarReset();
-    ApolloEditorToolbarSetRowAndMenu(IDs(@"quote bold"), IDs(@"photo gif link italic subreddit user preview superscript spoiler strikethrough header unordered-list ordered-list horizontal-line code text-faces spongetext"));
-    CheckSplit(All(), 8, @"quote bold", @"photo gif link italic subreddit user preview superscript spoiler strikethrough header unordered-list ordered-list horizontal-line code text-faces spongetext", @"moved both ways");
+    ApolloEditorToolbarSetRowAndMenu(IDs(@"quote bold"), IDs(@"photo gif link italic subreddit user translate preview superscript spoiler strikethrough header unordered-list ordered-list horizontal-line code text-faces spongetext"));
+    CheckSplit(All(), 8, @"quote bold", @"photo gif link italic subreddit user translate preview superscript spoiler strikethrough header unordered-list ordered-list horizontal-line code text-faces spongetext", @"moved both ways");
     CHECK(!ApolloEditorToolbarItemIsInMenu(@"quote") && ApolloEditorToolbarItemIsInMenu(@"photo"), @"places");
     // Reordering on glass afterwards keeps the places.
     NSMutableArray *order = [ApolloEditorToolbarOrder() mutableCopy];
@@ -124,12 +124,12 @@ static void TestOverflow(void) {
     ApolloEditorToolbarReset();
     ApolloEditorToolbarSetRowAndMenu(All(), @[]);
     // 10 slots: 9 buttons and •••.
-    CheckSplit(All(), 10, Join([All() subarrayWithRange:NSMakeRange(0, 9)]), Join([All() subarrayWithRange:NSMakeRange(9, 10)]), @"overflow");
+    CheckSplit(All(), 10, Join([All() subarrayWithRange:NSMakeRange(0, 9)]), Join([All() subarrayWithRange:NSMakeRange(9, 11)]), @"overflow");
     // Exactly as many as fit needs no •••.
     CheckSplit(IDs(@"photo gif link"), 3, @"photo gif link", @"", @"exact fit");
     CheckSplit(IDs(@"photo gif link bold"), 3, @"photo gif", @"link bold", @"one too many costs a slot for •••");
     ApolloEditorToolbarReset();
-    CheckSplit(All(), 6, @"photo gif link bold italic", [@"subreddit user " stringByAppendingString:kMenu], @"overflow leads the menu");
+    CheckSplit(All(), 6, @"photo gif link bold italic", [@"subreddit user translate " stringByAppendingString:kMenu], @"overflow leads the menu");
     CheckSplit(All(), 0, @"", Join(All()), @"no room at all");
 }
 
@@ -143,6 +143,46 @@ static void TestUnknown(void) {
     CheckSplit(offered, 2, @"added", @"user photo gif link bold italic subreddit preview quote", @"it never leaves the row");
     ApolloEditorToolbarSetItemHidden(@"user", YES);
     CHECK([ApolloEditorToolbarArrange(offered) containsObject:@"added"], @"it can't be hidden with its neighbour");
+}
+
+static void SetTranslateSwitch(BOOL on) {
+    if (on) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"ComposerTranslateButton"];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:@"ComposerTranslateButton"];
+}
+
+// Translate is only listed while the editor has the button.
+static void TestTranslate(void) {
+    ApolloEditorToolbarReset();
+    SetTranslateSwitch(YES);
+    CHECK([ApolloEditorToolbarOfferedItemIDs() isEqualToArray:All()], @"offered with its switch on");
+    NSMutableArray *order = [All() mutableCopy];
+    [order removeObject:@"translate"];
+    NSArray *others = [order copy];
+    [order insertObject:@"translate" atIndex:3];
+    ApolloEditorToolbarSetRowAndMenu([order subarrayWithRange:NSMakeRange(0, 8)], [order subarrayWithRange:NSMakeRange(8, 12)]);
+    ApolloEditorToolbarSetItemHidden(@"translate", YES);
+
+    SetTranslateSwitch(NO);
+    CHECK([ApolloEditorToolbarOfferedItemIDs() isEqualToArray:others], @"not offered with it off");
+    CheckSplit(ApolloEditorToolbarOfferedItemIDs(), 9, Join([others subarrayWithRange:NSMakeRange(0, 7)]), kMenu, @"without it");
+    // The settings screen moves what it lists; Translate keeps its place.
+    NSMutableArray *row = [[others subarrayWithRange:NSMakeRange(0, 7)] mutableCopy];
+    [row removeObject:@"photo"];
+    [row addObject:@"photo"];
+    ApolloEditorToolbarSetRowAndMenu(row, IDs(kMenu));
+    CHECK([Join(ApolloEditorToolbarOrder()) hasPrefix:@"gif link translate bold"], @"still after Link: %@", Join(ApolloEditorToolbarOrder()));
+    ApolloEditorToolbarSetOrder(others);
+    CHECK([Join(ApolloEditorToolbarOrder()) hasPrefix:@"photo gif link translate bold"], @"on glass too: %@", Join(ApolloEditorToolbarOrder()));
+    CHECK(ApolloEditorToolbarItemIsHidden(@"translate"), @"and stays hidden");
+    ApolloEditorToolbarSetItemHidden(@"translate", NO);
+
+    // One dragged to the menu comes back there.
+    ApolloEditorToolbarReset();
+    NSArray *menu = [@[ @"translate" ] arrayByAddingObjectsFromArray:IDs(kMenu)];
+    ApolloEditorToolbarSetRowAndMenu([others subarrayWithRange:NSMakeRange(0, 7)], menu);
+    ApolloEditorToolbarSetRowAndMenu(row, IDs(kMenu));
+    CHECK(ApolloEditorToolbarItemIsInMenu(@"translate"), @"still in the menu");
+    ApolloEditorToolbarReset();
 }
 
 static void TestStoredOddities(void) {
@@ -167,6 +207,7 @@ int main(void) {
         TestPlaces();
         TestOverflow();
         TestUnknown();
+        TestTranslate();
         TestStoredOddities();
         [NSUserDefaults.standardUserDefaults removeObjectForKey:UDKeyEditorToolbarLayout];
     }

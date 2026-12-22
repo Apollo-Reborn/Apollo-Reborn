@@ -19,5 +19,10 @@ void ApolloComposerGlassToolbarSetNeedsSync(UIView *_Nullable view);
 UIImage *_Nullable ApolloComposerGlassFittedIcon(UIImage *_Nullable image);
 UIImage *ApolloComposerGlassGIFIcon(void);
 
+/// The settings preview slides like the strip, so a drag on it is its own too:
+/// Apollo's Back and Forward swipes leave it alone, as they do the strip's.
+/// Call when it joins a window; only a controller above it is told.
+void ApolloComposerGlassToolbarKeepPreviewDrags(UIScrollView *previewStrip);
+
 __END_DECLS
 NS_ASSUME_NONNULL_END
