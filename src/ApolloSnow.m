@@ -196,6 +196,12 @@ static CGImageRef ApolloSnowStarImage(void) {
 }
 
 - (void)apollo_startSnowing {
+    // Start ten seconds in, so flakes are already drifting down the top half
+    // of the sheet as the header lands instead of all entering at the top.
+    [self apollo_startSnowingSecondsIn:10.0];
+}
+
+- (void)apollo_startSnowingSecondsIn:(CFTimeInterval)secondsIn {
     _wanted = YES;
     if (_snowing) return;
     if (UIAccessibilityIsReduceMotionEnabled()) {
@@ -204,13 +210,11 @@ static CGImageRef ApolloSnowStarImage(void) {
     }
     _snowing = YES;
     [self apollo_installCells];
-    // Start ten seconds in, so flakes are already drifting down the top half
-    // of the sheet as the header lands instead of all entering at the top.
     // beginTime is in the superlayer's clock. The emitter's own clock already
     // carries the previous beginTime, so converting into it would push a
     // restart (Reduce Motion switched back off) far into the past.
     CAEmitterLayer *emitter = [self apollo_emitter];
-    emitter.beginTime = [emitter.superlayer convertTime:CACurrentMediaTime() fromLayer:nil] - 10.0;
+    emitter.beginTime = [emitter.superlayer convertTime:CACurrentMediaTime() fromLayer:nil] - secondsIn;
     [self setNeedsLayout];
     [self layoutIfNeeded];
     ApolloLog(@"[Snow] Snowfall started across %.0fx%.0f (birth rate x%.2f)",
@@ -218,8 +222,17 @@ static CGImageRef ApolloSnowStarImage(void) {
 }
 
 - (void)apollo_setDensity:(CGFloat)density {
-    _density = MAX(0.05, density);
+    _density = MAX(0.0, density);
     [self setNeedsLayout];
+}
+
+// A flake crosses a phone-tall view in under 20 s and an open iPhone Duo in
+// under 30, so starting that far in shows the view as full as this density
+// ever gets it.
+- (void)apollo_refill {
+    if (!_snowing) return;
+    [self apollo_clearSnow];
+    [self apollo_startSnowingSecondsIn:30.0];
 }
 
 // Stops and clears the flakes already falling, not just new ones.
@@ -268,6 +281,12 @@ void ApolloSnowStopSnowfall(UIView *snowfallView) {
 void ApolloSnowSetSnowfallDensity(UIView *snowfallView, CGFloat density) {
     if ([snowfallView isKindOfClass:[ApolloSnowfallView class]]) {
         [(ApolloSnowfallView *)snowfallView apollo_setDensity:density];
+    }
+}
+
+void ApolloSnowRefillSnowfall(UIView *snowfallView) {
+    if ([snowfallView isKindOfClass:[ApolloSnowfallView class]]) {
+        [(ApolloSnowfallView *)snowfallView apollo_refill];
     }
 }
 

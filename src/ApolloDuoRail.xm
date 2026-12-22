@@ -317,9 +317,15 @@ static NSArray<UITableView *> *ApolloDuoFoldAnchorTables(UITabBarController *tab
 static void ApolloDuoCaptureFoldAnchor(UITableView *table) {
     if (!table.window || table.indexPathsForVisibleRows.count == 0) return;
     CGFloat visibleTop = table.contentOffset.y + table.adjustedContentInset.top;
-    for (NSIndexPath *path in table.indexPathsForVisibleRows) {
+    NSArray<NSIndexPath *> *paths = table.indexPathsForVisibleRows;
+    // A table at its top stays there. Its first row can be hidden (the thread's
+    // media row beside the Post & Comments column has no height), and the next
+    // one would come back scrolled up to the edge.
+    BOOL atTop = visibleTop <= 0.5 && [table numberOfRowsInSection:0] > 0;
+    if (atTop) paths = @[[NSIndexPath indexPathForRow:0 inSection:0]];
+    for (NSIndexPath *path in paths) {
         CGRect rect = [table rectForRowAtIndexPath:path];
-        if (CGRectGetMaxY(rect) <= visibleTop) continue;
+        if (!atTop && CGRectGetMaxY(rect) <= visibleTop) continue;
         // Store the offset as a fraction of the row so a row that rewraps to
         // a different height keeps the same part on screen. A grouped table
         // can also rest on the header above its first row: keep that lead-in.
@@ -355,8 +361,57 @@ static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
     [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
 }
 
-// The same anchor for a table another module re-hosts on a fold (the Settings
-// pages, ApolloDuoSplitView).
+// Restore the saved row now and again a moment later, once media cards have
+// settled their heights. Skip a table whose row a newer fold or a drag replaced.
+static NSMapTable<UITableView *, NSArray *> *ApolloDuoFoldAnchorsOf(NSArray<UITableView *> *tables) {
+    NSMapTable<UITableView *, NSArray *> *anchors = [NSMapTable weakToStrongObjectsMapTable];
+    for (UITableView *table in tables) {
+        NSArray *anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+        if (anchor) [anchors setObject:anchor forKey:table];
+    }
+    return anchors;
+}
+
+static void ApolloDuoRestoreOwnFoldAnchors(NSMapTable<UITableView *, NSArray *> *anchors, BOOL finalPass) {
+    for (UITableView *table in anchors.keyEnumerator.allObjects) {
+        if (objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey) != [anchors objectForKey:table]) continue;
+        ApolloDuoRestoreFoldAnchor(table, finalPass);
+    }
+}
+
+static void ApolloDuoRunFoldAnchorPasses(NSMapTable<UITableView *, NSArray *> *anchors) {
+    if (anchors.count == 0) return;
+    ApolloDuoRestoreOwnFoldAnchors(anchors, NO);
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoRestoreOwnFoldAnchors(anchors, NO); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloDuoRestoreOwnFoldAnchors(anchors, YES);
+    });
+}
+
+// Going to the background, iOS resizes the folded app to the inner size and
+// back for the app switcher snapshot. Keep the row from before the first
+// resize and restore it on return, or the feed moves.
+static NSHashTable<UITableView *> *sApolloDuoBackgroundAnchorTables;
+
+static void ApolloDuoCaptureBackgroundFoldAnchors(NSArray<UITableView *> *tables) {
+    if (!sApolloDuoBackgroundAnchorTables) sApolloDuoBackgroundAnchorTables = [NSHashTable weakObjectsHashTable];
+    for (UITableView *table in tables) {
+        if ([sApolloDuoBackgroundAnchorTables containsObject:table]) continue;
+        ApolloDuoCaptureFoldAnchor(table);
+        if (objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey)) [sApolloDuoBackgroundAnchorTables addObject:table];
+    }
+}
+
+static void ApolloDuoRestoreBackgroundFoldAnchors(void) {
+    NSArray<UITableView *> *tables = sApolloDuoBackgroundAnchorTables.allObjects;
+    [sApolloDuoBackgroundAnchorTables removeAllObjects];
+    if (tables.count == 0) return;
+    ApolloLog(@"[DuoRail] back from the background: restoring %lu feed fold anchor(s)", (unsigned long)tables.count);
+    ApolloDuoRunFoldAnchorPasses(ApolloDuoFoldAnchorsOf(tables));
+}
+
+// The same anchor for a table another module re-hosts on a fold (an open thread
+// and the Settings pages, ApolloDuoSplitView).
 //
 // An unfold can reach the app as a safe-area change one layout pass before the
 // size change (it does in the Duo simulator), and UITableView drops its
@@ -425,6 +480,20 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
     sApolloDuoClampingFloatingButton = NO;
 }
 
+// Apollo's ASTableViewController scrolls its list to the top once, in the first
+// viewDidLayoutSubviews that finds a top safe area (isFirstRealLayoutPass). A
+// push onto the cover lays the page out again when that safe area arrives. On
+// the unfolded display the thread is laid out once, before it is in the window
+// and has one, so the scroll stayed due and the first fold or rotation sent the
+// reader back to the top of the thread. Ask for that layout as the page opens.
+static void ApolloDuoFinishFirstCommentsLayout(UIViewController *comments) {
+    static char finishedKey;
+    UIView *view = comments.viewIfLoaded;
+    if (view.safeAreaInsets.top <= 0.0 || objc_getAssociatedObject(comments, &finishedKey)) return;
+    objc_setAssociatedObject(comments, &finishedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [view setNeedsLayout];
+}
+
 %group ApolloDuoRailTabs
 
 %hook _TtC6Apollo22ApolloTabBarController
@@ -458,10 +527,16 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
 - (void)viewWillTransitionToSize:(CGSize)size
        withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     NSArray<UITableView *> *anchored = ApolloDuoFoldAnchorTables((UITabBarController *)self);
+    // A resize in the background is the app switcher snapshot, not a fold.
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        ApolloLog(@"[DuoRail] %.0fx%.0f in the background: feed anchor waits for the return",
+                  size.width, size.height);
+        ApolloDuoCaptureBackgroundFoldAnchors(anchored);
+        anchored = @[];
+    }
     for (UITableView *table in anchored) ApolloDuoCaptureFoldAnchor(table);
+    NSMapTable<UITableView *, NSArray *> *anchors = ApolloDuoFoldAnchorsOf(anchored);
     %orig;
-    NSHashTable<UITableView *> *tables = [NSHashTable weakObjectsHashTable];
-    for (UITableView *table in anchored) [tables addObject:table];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         (void)context;
         ApolloDuoRailSync();
@@ -471,13 +546,9 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
         // resulting bottom bar can minimize again.
         dispatch_async(dispatch_get_main_queue(), ^{
             ApolloDuoRailSync();
-            for (UITableView *table in tables) ApolloDuoRestoreFoldAnchor(table, NO);
+            ApolloDuoRunFoldAnchorPasses(anchors);
             UIViewController *tabs = ApolloMainTabBarController();
             if ([tabs isKindOfClass:UITabBarController.class]) ApolloTabBarSwipeScheduleLensCheck((UITabBarController *)tabs);
-        });
-        // Media and Focused cards can settle their heights a beat later.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            for (UITableView *table in tables) ApolloDuoRestoreFoldAnchor(table, YES);
         });
     }];
 }
@@ -668,6 +739,7 @@ static void ApolloDuoAdjustFloatingActionButton(UIView *button) {
 - (void)viewSafeAreaInsetsDidChange {
     %orig;
     ApolloDuoCoverAdjustJumpButton((UIViewController *)self);
+    ApolloDuoFinishFirstCommentsLayout((UIViewController *)self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -824,6 +896,12 @@ static CGRect ApolloDuoHollaBannerFrame(UIView *banner, CGRect frame) {
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(__unused NSNotification *notification) {
         ApolloDuoRailSync();
+    }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(__unused NSNotification *notification) {
+        ApolloDuoRestoreBackgroundFoldAnchors();
     }];
     ApolloLog(@"[DuoRail] native trailing rail adapters installed");
 }

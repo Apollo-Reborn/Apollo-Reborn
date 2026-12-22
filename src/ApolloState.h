@@ -44,6 +44,14 @@ extern BOOL sAutomaticBackupsEnabled;
 extern BOOL sHolidaySnowfallEnabled;
 extern BOOL sHolidaySnowCapEnabled;
 extern BOOL sHolidayTabIconsEnabled;
+extern BOOL sHolidayFeedIconsEnabled;
+extern CGFloat sHolidaySnowfallAmount; // 0...1; 0.5 is the amount Snowfall shipped with
+extern BOOL sHolidayButtonsEnabled;
+extern BOOL sHolidayCrystalLoaderEnabled;
+extern BOOL sHolidayCandyCaneThreadsEnabled;
+extern BOOL sHolidayPeppermintJumpEnabled;
+extern BOOL sHolidayHollyFlairsEnabled;
+extern BOOL sHolidayLightsEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
 extern BOOL sShowDeletedComments;
@@ -425,7 +433,9 @@ typedef NS_ENUM(NSInteger, ApolloSubredditFeedIconStyle) {
     ApolloSubredditFeedIconStyleSolidTile = 4,
     // Tinted's glyphs in the system text color: white in Dark Mode, black in Light.
     ApolloSubredditFeedIconStyleMonochrome = 5,
-    // Bundled full-color holiday art.
+    // Bundled full-color holiday art. Not one of the Icon Style choices: it is
+    // what shows while the Holiday theme's Subreddit List Icons is on (see
+    // ApolloFeedShortcutActiveIconStyle).
     ApolloSubredditFeedIconStyleHoliday = 6,
 };
 typedef NS_ENUM(NSInteger, ApolloSubredditFeedLayout) {

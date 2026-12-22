@@ -19,6 +19,7 @@
 static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
+        [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
@@ -26,15 +27,11 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Link Posts" ]
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass() && sDuoLandscapeLayout == 1; }],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snowfall" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Snow on Tab Bar" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Holiday Tab Icons" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
                               available:^BOOL {
                                   if (@available(iOS 26.0, *)) return IsLiquidGlass();
                                   return NO;
                               }],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Subreddits", @"Feed Shortcuts", @"Icon Style" ]],
         // App icons: each one's pack screen lists it by name.
         [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]
                               available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-fossil-noel"); }],

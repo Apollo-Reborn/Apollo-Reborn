@@ -4,6 +4,7 @@
 #import <os/lock.h>
 #import <math.h>
 #import <limits.h>
+#include <atomic>
 
 #import "ApolloCommon.h"
 #import "ApolloPostReadState.h"
@@ -274,6 +275,83 @@ NSDictionary<NSString *, NSNumber *> *ApolloLastReadCommentTotalsSnapshot(void) 
         ApolloLog(@"[RecentlyRead] Loaded %lu native last-read comment baselines", (unsigned long)cachedTotals.count);
         return cachedTotals;
     }
+}
+
+// A post's "+N" new comments and the highlighted comments in its thread are
+// counted from these baselines. A post taken out of the history loses its
+// baseline too, so it reads as never opened.
+//
+// The tracker is captured when it is allocated. Apollo then sets it up inside
+// swift_once on whichever thread first asks for it, often a background one,
+// storing its queue before its snapshots. It is published only when a marker
+// autoreleased at allocation is released: the allocating thread's pool can't
+// drain until that setup has returned.
+static std::atomic<void *> sNewCommentsTracker(nullptr);
+static void *sNewCommentsTrackerAllocated;
+
+@interface ApolloNewCommentsTrackerSetUpMarker : NSObject
+@end
+
+@implementation ApolloNewCommentsTrackerSetUpMarker
+- (void)dealloc {
+    sNewCommentsTracker.store(sNewCommentsTrackerAllocated, std::memory_order_release);
+    ApolloLog(@"[RecentlyRead] NewCommentsTracker set up (%s thread)", [NSThread isMainThread] ? "main" : "background");
+}
+@end
+
+static void ApolloRecentlyReadCaptureCommentsTracker(void *object) {
+    sNewCommentsTrackerAllocated = object;
+    CFAutorelease(CFBridgingRetain([ApolloNewCommentsTrackerSetUpMarker new]));
+}
+
+// ApolloCommentSnapshots.swift
+extern "C" NSInteger ApolloSwiftRemoveCommentSnapshots(const void *tracker, void *storage,
+                                                      NSInteger storageSize, const void *postIDs);
+
+static void ApolloLastReadCommentTotalsRemoved(NSInteger removed, NSArray<NSString *> *postIDs) {
+    if (removed < 0) {
+        ApolloLog(@"[RecentlyRead] Could not remove last-read comment baselines");
+        return;
+    }
+    ApolloLog(@"[RecentlyRead] Removed %ld last-read comment baseline(s)", (long)removed);
+    if (removed == 0) return;
+    // Apollo's post info rows observe this with their post ID as the object.
+    for (NSString *postID in postIDs) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"com.christianselig.ReadCommentsUpdated"
+                                                            object:postID];
+    }
+}
+
+// Bare post IDs, or nil for every post. Main thread only.
+static void ApolloForgetLastReadCommentTotals(NSArray<NSString *> *postIDs) {
+    NSArray<NSString *> *changedIDs = postIDs ?: ApolloLastReadCommentTotalsSnapshot().allKeys;
+    id tracker = (__bridge id)sNewCommentsTracker.load(std::memory_order_acquire);
+    if (!tracker) {
+        // Not set up yet; it loads its snapshots from defaults when it is.
+        ApolloLastReadCommentTotalsRemoved(ApolloSwiftRemoveCommentSnapshots(NULL, NULL, 0, (__bridge void *)postIDs),
+                                           changedIDs);
+        return;
+    }
+    Class trackerClass = object_getClass(tracker);
+    Ivar snapshotsIvar = class_getInstanceVariable(trackerClass, "snapshots");
+    Ivar queueIvar = class_getInstanceVariable(trackerClass, "dispatchQueue");
+    id queue = queueIvar ? object_getIvar(tracker, queueIvar) : nil;
+    if (!snapshotsIvar || ![queue isKindOfClass:objc_getClass("OS_dispatch_queue")]) {
+        ApolloLastReadCommentTotalsRemoved(-1, changedIDs);
+        return;
+    }
+    void *storage = (uint8_t *)(__bridge void *)tracker + ivar_getOffset(snapshotsIvar);
+    NSInteger storageSize = ivar_getOffset(queueIvar) - ivar_getOffset(snapshotsIvar);
+    // Apollo reads and saves snapshots on this serial queue, so anything that
+    // reads them after this tap waits for the removal. It re-encodes up to
+    // 1,000 snapshots, which stays off the main thread.
+    dispatch_async((dispatch_queue_t)queue, ^{
+        NSInteger removed = ApolloSwiftRemoveCommentSnapshots((__bridge void *)tracker, storage, storageSize,
+                                                              (__bridge void *)postIDs);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ApolloLastReadCommentTotalsRemoved(removed, changedIDs);
+        });
+    });
 }
 
 // Flush the in-memory ReadPostIDs to NSUserDefaults so backup captures current state
@@ -562,6 +640,7 @@ static NSHashTable<UIViewController *> *ApolloRecentlyReadOpenFeeds(void) {
             [trackerSet removeAllObjects];
         });
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"ReadPostIDs"];
+        ApolloForgetLastReadCommentTotals(nil);
         ApolloRecentlyReadSetOrder(nil);
         // The reload's snapshot is ordered after the barrier clear above.
         UIViewController *strongFeed = weakFeed;
@@ -855,6 +934,7 @@ static void ApolloRecentlyReadRemoveLink(RDKLink *link, UIViewController *feed) 
         [[NSUserDefaults standardUserDefaults] setObject:savedIDs forKey:@"ReadPostIDs"];
     }
     ApolloLog(@"[RecentlyRead] Removed %@ from history", fullName);
+    ApolloForgetLastReadCommentTotals(@[bareID]);
     NSMutableArray<NSString *> *order = [ApolloRecentlyReadOrder() mutableCopy];
     [order removeObject:fullName];
     ApolloRecentlyReadSetOrder(order);
@@ -1316,6 +1396,7 @@ static void ApolloCommentsVCTryMarkRead(id commentsVC, const char *trigger) {
 %ctor {
     // Capture the ReadPostsTracker singleton when Apollo allocates it
     ApolloCaptureFirstSwiftAllocation(objc_getClass("_TtC6Apollo16ReadPostsTracker"), ApolloRecentlyReadCaptureTracker);
+    ApolloCaptureFirstSwiftAllocation(objc_getClass("_TtC6Apollo18NewCommentsTracker"), ApolloRecentlyReadCaptureCommentsTracker);
 
     // Native save completes (including its defaults write) before posting this.
     // In particular it arrives after a comments controller's viewDidDisappear,

@@ -4308,6 +4308,14 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyHolidaySnowfallEnabled: @NO,
                                     UDKeyHolidaySnowCapEnabled: @NO,
                                     UDKeyHolidayTabIconsEnabled: @NO,
+                                    UDKeyHolidayFeedIconsEnabled: @NO,
+                                    UDKeyHolidaySnowfallAmount: @0.5,
+                                    UDKeyHolidayButtonsEnabled: @NO,
+                                    UDKeyHolidayCrystalLoaderEnabled: @NO,
+                                    UDKeyHolidayCandyCaneThreadsEnabled: @NO,
+                                    UDKeyHolidayPeppermintJumpEnabled: @NO,
+                                    UDKeyHolidayHollyFlairsEnabled: @NO,
+                                    UDKeyHolidayLightsEnabled: @NO,
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
@@ -4500,6 +4508,17 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sHolidaySnowfallEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowfallEnabled];
     sHolidaySnowCapEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowCapEnabled];
     sHolidayTabIconsEnabled = [standardDefaults boolForKey:UDKeyHolidayTabIconsEnabled];
+    sHolidayFeedIconsEnabled = [standardDefaults boolForKey:UDKeyHolidayFeedIconsEnabled];
+    sHolidaySnowfallAmount = [standardDefaults doubleForKey:UDKeyHolidaySnowfallAmount];
+    // 0 is never stored (the slider's 0 switches Snowfall off), so anything
+    // outside the range is a damaged value: back to the shipped amount.
+    if (!(sHolidaySnowfallAmount > 0.0 && sHolidaySnowfallAmount <= 1.0)) sHolidaySnowfallAmount = 0.5;
+    sHolidayButtonsEnabled = [standardDefaults boolForKey:UDKeyHolidayButtonsEnabled];
+    sHolidayCrystalLoaderEnabled = [standardDefaults boolForKey:UDKeyHolidayCrystalLoaderEnabled];
+    sHolidayCandyCaneThreadsEnabled = [standardDefaults boolForKey:UDKeyHolidayCandyCaneThreadsEnabled];
+    sHolidayPeppermintJumpEnabled = [standardDefaults boolForKey:UDKeyHolidayPeppermintJumpEnabled];
+    sHolidayHollyFlairsEnabled = [standardDefaults boolForKey:UDKeyHolidayHollyFlairsEnabled];
+    sHolidayLightsEnabled = [standardDefaults boolForKey:UDKeyHolidayLightsEnabled];
     sAutomaticBackupIntervalDays = [standardDefaults integerForKey:UDKeyAutomaticBackupIntervalDays];
     if (![@[@1, @3, @7] containsObject:@(sAutomaticBackupIntervalDays)]) {
         sAutomaticBackupIntervalDays = 3;
@@ -4838,8 +4857,16 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sSubredditListEnhancements = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySubredditListEnhancements];
     sSubredditFeedIconStyle = [standardDefaults integerForKey:UDKeySubredditFeedIconStyle];
     sSubredditFeedLayout = [standardDefaults integerForKey:UDKeySubredditFeedLayout];
+    if (sSubredditFeedIconStyle == ApolloSubredditFeedIconStyleHoliday) {
+        // Holiday used to be picked as an Icon Style. It is the Holiday theme's
+        // Subreddit List Icons switch now, so carry the choice over once.
+        sHolidayFeedIconsEnabled = YES;
+        [standardDefaults setBool:YES forKey:UDKeyHolidayFeedIconsEnabled];
+        sSubredditFeedIconStyle = ApolloSubredditFeedIconStyleClassic;
+        [standardDefaults setInteger:sSubredditFeedIconStyle forKey:UDKeySubredditFeedIconStyle];
+    }
     if (sSubredditFeedIconStyle < ApolloSubredditFeedIconStyleClassic ||
-        sSubredditFeedIconStyle > ApolloSubredditFeedIconStyleHoliday) {
+        sSubredditFeedIconStyle > ApolloSubredditFeedIconStyleMonochrome) {
         sSubredditFeedIconStyle = ApolloSubredditFeedIconStyleClassic;
         [standardDefaults setInteger:sSubredditFeedIconStyle forKey:UDKeySubredditFeedIconStyle];
     }

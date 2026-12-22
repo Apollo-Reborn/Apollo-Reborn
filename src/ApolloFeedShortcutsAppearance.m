@@ -263,6 +263,11 @@ static NSNumber *ApolloFeedShortcutIconCacheKey(NSInteger index,
     return @(key);
 }
 
+ApolloSubredditFeedIconStyle ApolloFeedShortcutActiveIconStyle(void) {
+    if (sHolidayFeedIconsEnabled) return ApolloSubredditFeedIconStyleHoliday;
+    return (ApolloSubredditFeedIconStyle)sSubredditFeedIconStyle;
+}
+
 UIImage *ApolloFeedShortcutIconImage(NSInteger index,
                                      ApolloSubredditFeedIconStyle style,
                                      ApolloSubredditFeedLayout layout,

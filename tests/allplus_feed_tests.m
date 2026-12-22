@@ -330,6 +330,79 @@ static void TestDisableFlagOnly(void) {
     CHECK(sRequests.count == 1, @"no second search once the flag is off, got %lu", (unsigned long)sRequests.count);
 }
 
+// A child whose hot rank comes out at `hot` for the given score.
+static NSDictionary *ChildAtHot(NSString *name, double score, double hot) {
+    return Child(name, score, 1134028003.0 + (hot - log10(score)) * 45000.0);
+}
+
+// `count` natives named <prefix>00.. with hot ranks evenly from `top` down to `bottom`.
+static NSMutableArray *NativesFrom(NSString *prefix, double top, double bottom, NSUInteger count) {
+    NSMutableArray *natives = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) {
+        double hot = count > 1 ? top - (top - bottom) * (double)i / (double)(count - 1) : top;
+        [natives addObject:ChildAtHot([NSString stringWithFormat:@"%@%02lu", prefix, (unsigned long)i], 20000, hot)];
+    }
+    return natives;
+}
+
+static NSUInteger CandidateCount(NSArray<NSString *> *names) {
+    NSUInteger count = 0;
+    for (NSString *name in names) if ([name hasPrefix:@"t3_c"]) count++;
+    return count;
+}
+
+// The longest run of candidates with no native between them.
+static NSUInteger LongestCandidateRun(NSArray<NSString *> *names) {
+    NSUInteger longest = 0, run = 0;
+    for (NSString *name in names) {
+        run = [name hasPrefix:@"t3_c"] ? run + 1 : 0;
+        longest = MAX(longest, run);
+    }
+    return longest;
+}
+
+// #1783: one native far below the rest of its page must not let the whole
+// buffer in. Shaped like the reporter's log (boost 0): page 2's weakest
+// native was 14703.183 and nothing cleared it; page 3's weakest was 14702.678,
+// half a point lower where the usual step is about 0.1 a page, and 39 of the
+// 100 buffered candidates went into that one page, most of them in a single
+// run behind the page's other natives. Every candidate here sits 0.013 below
+// the last, and page 3 is 24 ordinary natives plus that one outlier.
+static void TestOutlierNative(void) {
+    SignIn(@"alice", @"tokA");
+    CHECK(Rewrite(kHotPage1, NativesFrom(@"t3_p1n", 14703.60, 14703.41, 25)) == nil, @"cold page 1 must be left stock");
+    NSMutableArray *candidates = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 100; i++) {
+        [candidates addObject:ChildAtHot([NSString stringWithFormat:@"t3_c%02lu", (unsigned long)i], 3000, 14703.175 - 0.013 * i)];
+    }
+    Complete(sRequests[0], candidates, nil);
+    CHECK(sAPBuffer.count == 100, @"all 100 candidates buffered, got %lu", (unsigned long)sAPBuffer.count);
+
+    CHECK(Rewrite(kHotPage2, NativesFrom(@"t3_p2n", 14703.40, 14703.183, 25)) == nil,
+          @"page 2: no candidate reaches its natives, so it stays stock");
+
+    NSMutableArray *page3 = NativesFrom(@"t3_p3n", 14703.17, 14703.05, 24);
+    [page3 insertObject:ChildAtHot(@"t3_p3out", 20000, 14702.678) atIndex:20];
+    NSArray<NSString *> *names3 = Rewrite(kHotPage2, page3);
+    NSUInteger injected3 = CandidateCount(names3);
+    CHECK(injected3 >= 1 && injected3 <= 10, @"page 3 should take the few candidates that rank among its natives, got %lu", (unsigned long)injected3);
+    CHECK(LongestCandidateRun(names3) <= 3, @"page 3 stacked %lu candidates in a row: %@", (unsigned long)LongestCandidateRun(names3), names3);
+
+    // The candidates page 3 passed over are still buffered and join the later
+    // pages they rank on, a few per page, never in a pile.
+    NSUInteger placed = injected3;
+    NSArray *later = @[ NativesFrom(@"t3_p4n", 14703.04, 14702.95, 25), NativesFrom(@"t3_p5n", 14702.94, 14702.85, 25),
+                        NativesFrom(@"t3_p6n", 14702.84, 14702.75, 25), NativesFrom(@"t3_p7n", 14702.74, 14702.65, 25) ];
+    for (NSUInteger page = 0; page < later.count; page++) {
+        NSArray<NSString *> *names = Rewrite(kHotPage2, later[page]);
+        NSUInteger injected = CandidateCount(names);
+        CHECK(injected >= 1 && injected <= 10, @"page %lu should take a few candidates, got %lu", (unsigned long)page + 4, (unsigned long)injected);
+        CHECK(LongestCandidateRun(names) <= 3, @"page %lu stacked %lu candidates in a row", (unsigned long)page + 4, (unsigned long)LongestCandidateRun(names));
+        placed += injected;
+    }
+    CHECK(placed + sAPBuffer.count == 100, @"no candidate is lost: %lu placed + %lu buffered", (unsigned long)placed, (unsigned long)sAPBuffer.count);
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -344,6 +417,7 @@ int main(int argc, const char *argv[]) {
             @"sort-restricted": ^{ TestSortRestricted(); },
             @"disable-in-flight": ^{ TestDisableInFlight(); },
             @"disable-flag-only": ^{ TestDisableFlagOnly(); },
+            @"outlier-native": ^{ TestOutlierNative(); },
         };
         dispatch_block_t test = scenarios[@(argv[1])];
         if (!test) return 2;

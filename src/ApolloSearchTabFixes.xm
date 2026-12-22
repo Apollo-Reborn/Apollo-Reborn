@@ -36,6 +36,14 @@
 // only by SearchViewController's cell provider (xrefs: 0x1002b3ab4 / 0x1002b4d58 /
 // 0x1002b50e8), so patching it at the cell is complete coverage.
 //
+// ── #1887: no subreddit suggestions when a whole word is entered at once ──
+//
+// Apollo's text handler (0x1002b6894) treats the first change to an empty field as "enter
+// search mode": it shows local matches (subscribed subreddits and so on) and returns. Only
+// later changes schedule the 300 ms search_reddit_names request. Typing hides this, because
+// the second letter asks. A swiped, pasted or dictated word is a single change, so Reddit
+// was never asked and the list stayed empty.
+//
 // ── Reddit / Google search engine (feature request "In-app Google Search") ──
 //
 // This is the Search tab's one hook module, so Google mode rides on the hooks
@@ -675,9 +683,18 @@ static void ApolloSearchTabScheduleLandingUpdate(UIViewController *vc) {
 
 - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
     BOOL nextDefaultState = text.length == 0;
+    BOOL wasSearching = ApolloSearchTabNativeSearching(self);
     if (!nextDefaultState) ApolloSearchTabSetLandingVisible(self, NO);
     ApolloSearchTabPrepareForModeTransition(self, nextDefaultState);
     %orig;
+    // #1887: that call only entered search mode. Run Apollo's handler again as if
+    // another key was pressed, which asks Reddit for suggestions. A lone first letter
+    // is left alone, so typing normally sends no extra request.
+    if (!wasSearching && text.length > 1 && ApolloSearchTabNativeSearching(self)) {
+        ApolloLog(@"[SearchTabFixes] %lu characters entered at once; asking Reddit for suggestions",
+                  (unsigned long)text.length);
+        %orig;
+    }
     ApolloSearchTabFinishModeTransition(self, nextDefaultState);
     ApolloSearchTabApplyTopInset(self, bar);
     ApolloSearchTabUpdateRefreshAvailability(self);

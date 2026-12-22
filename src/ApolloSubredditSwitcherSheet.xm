@@ -5,6 +5,7 @@
 #import "ApolloSwiftRuntime.h"
 #import "ApolloState.h"
 #import "ApolloSubredditSwitcherSheet.h"
+#import "ApolloSubredditSwitcherHold.h"
 #import "ApolloThemeRuntime.h"
 #import "settings/ApolloSettingsTableViewController.h"
 #import "ApolloDuoUIKitCompatibility.h"
@@ -95,6 +96,8 @@ static BOOL ApolloSubredditSheetIsActive(UITabBarController *tabs) {
     if (@available(iOS 15.0, *)) table.sectionHeaderTopPadding = 0.0;
     self.tableView = table;
     [self.view addSubview:table];
+    // A plain drag scrolls, hides the keyboard or pulls the sheet down.
+    ApolloSubredditSwitcherHoldPrepareList(table, NO);
 
     // Search stays above the scrolling results. UIKit moves only the list's
     // bottom edge with the keyboard, including interactive dismissal.
@@ -423,6 +426,16 @@ static BOOL ApolloPresentSubredditSheet(_TtC6Apollo7JumpBar *jump) {
     return ApolloPresentSubredditSheetForFeed(owner, owner);
 }
 
+UITableView *ApolloOpenSubredditSwitcherList(UIView *jumpBar) {
+    UIViewController *owner = ApolloReadSwiftWeakObjectIvar(jumpBar, "delegate");
+    if (![owner isKindOfClass:ApolloClassPostsViewController]) return nil;
+    UITableView *native = ApolloObjectIvar(owner, "dropDownTableView");
+    if (!native) return nil;
+    ApolloSubredditSheetReference *reference = objc_getAssociatedObject(native, &kApolloSubredditSheetReference);
+    if (reference.sheet) return reference.sheet.tableView;
+    return native.hidden ? nil : native;
+}
+
 static UITabBarController *ApolloSubredditTabsInController(UIViewController *controller) {
     if ([controller isKindOfClass:UITabBarController.class]) return (id)controller;
     for (UIViewController *child in controller.childViewControllers) {
@@ -550,6 +563,7 @@ BOOL ApolloPresentPostsTabSubredditSheet(UIWindow *sourceWindow) {
     if (dropdown && object_getClass(dropdown) == UITableView.class) {
         object_setClass(dropdown, ApolloClassicDropdownTableView.class);
         dropdown.frame = dropdown.frame;
+        ApolloSubredditSwitcherHoldPrepareList(dropdown, YES);
     }
 }
 

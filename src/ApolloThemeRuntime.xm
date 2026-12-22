@@ -4,6 +4,7 @@
 #import "ApolloThemeGalleryCatalog.h"
 #import "ApolloClassicBarTheme.h"
 #import "ApolloCommon.h"
+#import "ApolloHolidayButtons.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import <CoreText/CoreText.h>
@@ -2211,7 +2212,9 @@ static ASImageNodeTintColorModificationBlockFn ASImageNodeTintColorModificationB
 
 - (void)setImageModificationBlock:(id)block {
     const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
-    if (snapshot->enabled && snapshot->voteArrowsAccent[CurrentRuntimeMode()]) {
+    // Post Action Buttons draw these in their own colors.
+    if (snapshot->enabled && snapshot->voteArrowsAccent[CurrentRuntimeMode()] &&
+        !ApolloHolidayButtonsOwnsImageNode(self)) {
         Class dualStateCls = ApolloClassDualStateButtonNode;
         id supernode = dualStateCls ? [(ASDisplayNode *)self supernode] : nil;
         // isActive==YES is Apollo's own "this is the cast vote" state (white

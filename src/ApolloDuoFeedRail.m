@@ -507,7 +507,7 @@ static UIImage *ApolloDuoFeedRailGlyph(UIImage *source) {
     for (NSNumber *index in ApolloFeedShortcutVisibleIndexes()) {
         if (index.integerValue <= 2 || self.showsModerator) [shortcuts addObject:index];
     }
-    NSInteger style = sSubredditFeedIconStyle;
+    NSInteger style = ApolloFeedShortcutActiveIconStyle();
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     for (id name in [NSUserDefaults.standardUserDefaults arrayForKey:UDKeyApolloFavoriteSubreddits] ?: @[]) {
         if ([name isKindOfClass:NSString.class] && [name length]) [names addObject:name];

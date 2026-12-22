@@ -48,6 +48,13 @@ static NSArray<NSString *> *ApolloGalleryFiltersUserList(id user, NSString *sele
     return ApolloGalleryFiltersLowercased(((id (*)(id, SEL))objc_msgSend)(user, selector));
 }
 
+NSSet<NSString *> *ApolloFilteredSubredditNames(id user) {
+    NSMutableSet<NSString *> *names = [NSMutableSet set];
+    [names addObjectsFromArray:ApolloGalleryFiltersUserList(user, @"filteredSubreddits")];
+    [names addObjectsFromArray:ApolloGalleryFiltersUserList(user, @"locallyFilteredSubreddits")];
+    return names;
+}
+
 static NSArray<NSString *> *ApolloGalleryFiltersKeywords(void) {
     static NSString *const kKeywordsKey = @"KeywordFilters";
     NSUserDefaults *group = [[NSUserDefaults alloc] initWithSuiteName:@"group.com.christianselig.apollo"];
@@ -113,12 +120,7 @@ static BOOL ApolloGalleryFiltersExcludesSubscriptions(UIViewController *feed) {
     if (!filtersSubreddits && !_excludesSubscriptions) return self;
 
     id user = ApolloGalleryFiltersCurrentUser();
-    if (filtersSubreddits) {
-        NSMutableSet<NSString *> *subreddits = [NSMutableSet set];
-        [subreddits addObjectsFromArray:ApolloGalleryFiltersUserList(user, @"filteredSubreddits")];
-        [subreddits addObjectsFromArray:ApolloGalleryFiltersUserList(user, @"locallyFilteredSubreddits")];
-        _subreddits = subreddits;
-    }
+    if (filtersSubreddits) _subreddits = ApolloFilteredSubredditNames(user);
     if (_excludesSubscriptions) {
         _subscriptions = [NSSet setWithArray:ApolloGalleryFiltersUserList(user, @"subscribedSubreddits")];
     }

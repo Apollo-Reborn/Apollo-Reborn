@@ -108,11 +108,12 @@
           completion:(void (^)(NSHTTPURLResponse *, id, NSError *))completion;
 @end
 
-// Headers/ObjC/RDKUser.h — the two properties the subscription-walk guard
-// below reads and hooks.
+// Headers/ObjC/RDKUser.h — the properties the subscription-walk guard below
+// reads and hooks.
 @interface RDKUser : NSObject
 @property (nonatomic, copy) NSString *username;
 @property (nonatomic, copy) NSArray *subscribedSubreddits;
+@property (nonatomic, copy) NSArray *moderatedSubreddits;
 @end
 
 // ~100 years, so Apollo never considers the token expired and never tries to
@@ -1133,35 +1134,45 @@ static id ApolloWebJSONParametersForAccountRead(NSString *username, NSString *me
     return [raised copy];
 }
 
-static BOOL ApolloWebJSONRequestIsSubscriptionWalk(NSString *method, NSString *path) {
-    return [method.uppercaseString isEqualToString:@"GET"]
-        && [ApolloWebJSONBarePath(path) hasPrefix:@"subreddits/mine/subscriber"];
+// Which of the account's lists a request loads: its subscriptions, the
+// subreddits it moderates, or neither.
+static ApolloSubscriptionListKind ApolloSubscriptionWalkKind(NSString *method, NSString *path) {
+    if (![method.uppercaseString isEqualToString:@"GET"]) return ApolloSubscriptionListKindNone;
+    NSString *barePath = ApolloWebJSONBarePath(path);
+    if ([barePath hasPrefix:@"subreddits/mine/subscriber"]) return ApolloSubscriptionListKindSubscribed;
+    if ([barePath hasPrefix:@"subreddits/mine/moderator"]) return ApolloSubscriptionListKindModerated;
+    return ApolloSubscriptionListKindNone;
 }
 
-// A subscription refresh that fails still reaches AccountManager's timer
-// completion, which stores whatever pages it had: nothing when the first page
+static NSString *ApolloSubscriptionWalkListName(ApolloSubscriptionListKind kind) {
+    return kind == ApolloSubscriptionListKindModerated ? @"moderated subreddits" : @"subscriptions";
+}
+
+// A refresh that fails still reaches AccountManager's completion, which stores
+// whatever pages it had. Subscriptions, on its timer: nothing when the first page
 // fails (#1635: the subreddit list loses every subscription until a pull to
 // refresh), part of the list when a later one does (#1409: 1,935 became 947).
-// Every account, API key or not. Mechanism and binary addresses:
-// ApolloSubscriptionRefreshGuard.h.
+// Moderated subreddits, at each sign-in and launch: no MODERATOR section and no
+// moderator tools (#1802). Every account, API key or not. Mechanism and binary
+// addresses: ApolloSubscriptionRefreshGuard.h.
 //
 // The account a walk belongs to: the web session's user for an API-Key-Free
 // account, else the client's signed-in user. nil for anything else.
 static NSString *ApolloSubscriptionWalkUsername(RDKClient *client, NSString *webSessionUsername,
-                                                NSString *method, NSString *path) {
-    if (!ApolloWebJSONRequestIsSubscriptionWalk(method, path)) return nil;
+                                                ApolloSubscriptionListKind kind) {
+    if (kind == ApolloSubscriptionListKindNone) return nil;
     if (webSessionUsername.length > 0) return webSessionUsername;
     RDKUser *user = [client currentUser];
     return [user isKindOfClass:objc_getClass("RDKUser")] && user.username.length > 0 ? user.username : nil;
 }
 
-// At most one "page failed" line a minute per account: while offline, Apollo's
-// subreddit list retries its own walk every 5 seconds (FUN_10063b574).
-static BOOL ApolloSubscriptionWalkShouldLogFailure(NSString *username) {
+// At most one "page failed" line a minute per account and list: while offline,
+// Apollo's subreddit list retries its own walks every 5 seconds (FUN_10063b574).
+static BOOL ApolloSubscriptionWalkShouldLogFailure(NSString *username, ApolloSubscriptionListKind kind) {
     static NSMutableDictionary<NSString *, NSDate *> *lastLogged;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lastLogged = [NSMutableDictionary dictionary]; });
-    NSString *key = username.lowercaseString;
+    NSString *key = [NSString stringWithFormat:@"%ld|%@", (long)kind, username.lowercaseString];
     NSDate *now = [NSDate date];
     @synchronized (lastLogged) {
         NSDate *last = lastLogged[key];
@@ -1171,45 +1182,62 @@ static BOOL ApolloSubscriptionWalkShouldLogFailure(NSString *username) {
     return YES;
 }
 
-// Hands a page of a subscriptions walk to its completion. A failed page (an
-// error, or an HTTP error status RedditKit let through) is delivered inside the
-// guard's scope, so the list it cuts short can be refused by the setter below.
-static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLResponse *response, NSError *error,
+// Hands a page of one of those walks to its completion. A failed page (an error,
+// or an HTTP error status RedditKit let through) is delivered inside the guard's
+// scope, so the list it cuts short can be refused by the setters below.
+static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, ApolloSubscriptionListKind kind,
+                                          NSHTTPURLResponse *response, NSError *error,
                                           void (NS_NOESCAPE ^deliver)(void)) {
     NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? response.statusCode : 0;
     if (walkUsername.length == 0 || (!error && status < 400)) {
         deliver();
         return;
     }
-    if (ApolloSubscriptionWalkShouldLogFailure(walkUsername)) {
-        ApolloLog(@"[SubscriptionRefresh] A page of u/%@'s subscriptions failed (HTTP %ld%@); keeping the list the account had if the refresh stops here",
-                  walkUsername, (long)status,
+    if (ApolloSubscriptionWalkShouldLogFailure(walkUsername, kind)) {
+        ApolloLog(@"[SubscriptionRefresh] A page of u/%@'s %@ failed (HTTP %ld%@); keeping the list the account had if the refresh stops here",
+                  walkUsername, ApolloSubscriptionWalkListName(kind), (long)status,
                   error ? [NSString stringWithFormat:@", %@ %ld", error.domain, (long)error.code] : @"");
     }
-    ApolloSubscriptionRefreshDeliverFailedPage(walkUsername, deliver);
+    ApolloSubscriptionRefreshDeliverFailedPage(walkUsername, kind, deliver);
+}
+
+// Whether an RDKUser setter should store `list` over `current`: NO only for the
+// list a failed refresh cut short.
+static BOOL ApolloSubscriptionWalkShouldStoreList(RDKUser *user, ApolloSubscriptionListKind kind,
+                                                  NSArray *current, NSArray *list) {
+    NSUInteger currentCount = [current isKindOfClass:[NSArray class]] ? current.count : 0;
+    NSUInteger newCount = [list isKindOfClass:[NSArray class]] ? list.count : 0;
+    NSString *listName = ApolloSubscriptionWalkListName(kind);
+    switch (ApolloSubscriptionRefreshDecideList(user.username, kind, current, list)) {
+        case ApolloSubscriptionListDecisionKeep:
+            ApolloLog(@"[SubscriptionRefresh] Kept u/%@'s %lu %@: the refresh stopped at %lu because a page failed",
+                      user.username, (unsigned long)currentCount, listName, (unsigned long)newCount);
+            return NO;
+        case ApolloSubscriptionListDecisionApplyNothingToKeep:
+            ApolloLog(@"[SubscriptionRefresh] u/%@'s refresh failed but there are no %@ to keep; storing its %lu",
+                      user.username, listName, (unsigned long)newCount);
+            return YES;
+        case ApolloSubscriptionListDecisionApplyNotShorter:
+            ApolloLog(@"[SubscriptionRefresh] u/%@'s refresh failed but its %@ aren't fewer (%lu -> %lu); storing them",
+                      user.username, listName, (unsigned long)currentCount, (unsigned long)newCount);
+            return YES;
+        case ApolloSubscriptionListDecisionApply:
+            return YES;
+    }
+    return YES;
 }
 
 %hook RDKUser
 - (void)setSubscribedSubreddits:(NSArray *)list {
-    NSArray *current = self.subscribedSubreddits;
-    NSUInteger currentCount = [current isKindOfClass:[NSArray class]] ? current.count : 0;
-    NSUInteger newCount = [list isKindOfClass:[NSArray class]] ? list.count : 0;
-    switch (ApolloSubscriptionRefreshDecideList(self.username, current, list)) {
-        case ApolloSubscriptionListDecisionKeep:
-            ApolloLog(@"[SubscriptionRefresh] Kept u/%@'s %lu subscriptions: the refresh stopped at %lu because a page failed",
-                      self.username, (unsigned long)currentCount, (unsigned long)newCount);
-            return;
-        case ApolloSubscriptionListDecisionApplyNothingToKeep:
-            ApolloLog(@"[SubscriptionRefresh] u/%@'s refresh failed but there's no list to keep; storing its %lu",
-                      self.username, (unsigned long)newCount);
-            break;
-        case ApolloSubscriptionListDecisionApplyNotShorter:
-            ApolloLog(@"[SubscriptionRefresh] u/%@'s refresh failed but its list isn't shorter (%lu -> %lu); storing it",
-                      self.username, (unsigned long)currentCount, (unsigned long)newCount);
-            break;
-        case ApolloSubscriptionListDecisionApply:
-            break;
-    }
+    if (!ApolloSubscriptionWalkShouldStoreList(self, ApolloSubscriptionListKindSubscribed, self.subscribedSubreddits, list)) return;
+    %orig;
+}
+
+// ApolloHideModSubreddits.xm hooks the getter to leave out hidden subreddits, but
+// only while the subreddit list's own table methods run. A page's completion is its
+// own main-queue block, never inside one of those, so this reads the whole list.
+- (void)setModeratedSubreddits:(NSArray *)list {
+    if (!ApolloSubscriptionWalkShouldStoreList(self, ApolloSubscriptionListKindModerated, self.moderatedSubreddits, list)) return;
     %orig;
 }
 %end
@@ -1277,8 +1305,10 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
     // The account this client reads for, API-key or API-Key-Free, for the
     // suspension check on its own account object below.
     NSString *ownUsername = username ?: ApolloWebJSONClientUsername(self);
-    // Every account's subscriptions walk (#1635), not only API-Key-Free ones.
-    NSString *walkUsername = ApolloSubscriptionWalkUsername(self, username, requestMethod, requestPath);
+    // Every account's subscriptions (#1635) and moderated subreddits (#1802),
+    // not only API-Key-Free ones.
+    ApolloSubscriptionListKind walkKind = ApolloSubscriptionWalkKind(requestMethod, requestPath);
+    NSString *walkUsername = ApolloSubscriptionWalkUsername(self, username, walkKind);
     void (^wrapped)(NSHTTPURLResponse *, id, NSError *) = ^(NSHTTPURLResponse *response, id object, NSError *error) {
         // API-key accounts (#1608, #1615): oauth.reddit.com answers some keys'
         // /api/info and /api/morechildren with Reddit's block page, which
@@ -1342,7 +1372,7 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
         }
         NSError *sessionError = ApolloWebJSONAccountSessionError(username);
         if (sessionError) {
-            ApolloSubscriptionWalkDeliver(walkUsername, response, sessionError, ^{
+            ApolloSubscriptionWalkDeliver(walkUsername, walkKind, response, sessionError, ^{
                 completion(response, nil, sessionError);
             });
             return;
@@ -1360,7 +1390,7 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, NSHTTPURLRespo
         // After the guard, so a refusal RedditKit doesn't report (an HTML page,
         // an empty 429) counts as the failed page it is.
         NSError *deliveredError = error;
-        ApolloSubscriptionWalkDeliver(walkUsername, response, deliveredError, ^{
+        ApolloSubscriptionWalkDeliver(walkUsername, walkKind, response, deliveredError, ^{
             completion(response, guarded, deliveredError);
         });
     };
