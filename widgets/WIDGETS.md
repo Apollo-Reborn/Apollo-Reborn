@@ -208,6 +208,17 @@ what's hot.
 - **How it works:** fetches the current top ~10 (Hot) and rotates through their
   titles; tap opens the post in Apollo. Text-only, like all Lock-Screen widgets.
 
+### Floating Tabs (Live Activity)
+Not a widget you add: the tabs kept by Apollo Reborn's Floating Tabs, listed in
+the Dynamic Island and on the Lock Screen while another app is in front.
+- **Turn on:** Settings → Apollo Reborn → Posts & Feeds → **Show Outside Apollo**
+  (off by default, and only in builds that contain this extension).
+- **How it works:** the tweak starts it when you leave Apollo with tabs open and
+  sends everything it shows, titles and one small picture of the faces, within
+  ActivityKit's 4 KB. No network, no Setup Code. Tapping a tab opens it in Apollo.
+- **Limits:** iOS ends it after eight hours; it comes back the next time you
+  leave Apollo. iPad has no Dynamic Island, so there it is Lock Screen only.
+
 ---
 
 ## Availability notes

@@ -133,6 +133,30 @@ static inline APOLLO_IVAR_NAME NSString *ApolloReadSwiftStringIvar(id object, co
     return ApolloDecodeSwiftString(*(uint64_t *)(base + offset), *(uint64_t *)(base + offset + 0x08));
 }
 
+// Optional enum with an Int64 raw value, stored inline (Apollo's currentSort,
+// currentTimeSort): the raw value, then an is-nil byte. Reading answers NO for
+// .none; both answer NO, touching nothing, when the ivar is missing or doesn't
+// fit inside the instance.
+static inline APOLLO_IVAR_NAME BOOL ApolloReadOptionalEnumIvar(id object, const char *name, int64_t *outRaw) {
+    ptrdiff_t offset = ApolloIvarOffset(object_getClass(object), name);
+    if (offset < 0 || (size_t)(offset + 9) > class_getInstanceSize(object_getClass(object))) return NO;
+    const uint8_t *base = (const uint8_t *)(__bridge const void *)object;
+    if (*(base + offset + 8) & 0x1) return NO;
+    int64_t raw = 0;
+    memcpy(&raw, base + offset, sizeof(raw));
+    if (outRaw) *outRaw = raw;
+    return YES;
+}
+
+static inline APOLLO_IVAR_NAME BOOL ApolloWriteOptionalEnumIvar(id object, const char *name, int64_t raw) {
+    ptrdiff_t offset = ApolloIvarOffset(object_getClass(object), name);
+    if (offset < 0 || (size_t)(offset + 9) > class_getInstanceSize(object_getClass(object))) return NO;
+    uint8_t *base = (uint8_t *)(__bridge void *)object;
+    memcpy(base + offset, &raw, sizeof(raw));
+    *(base + offset + 8) = 0;
+    return YES;
+}
+
 // Element count of a Swift Array<T> stored inline as a buffer pointer (the count
 // word sits at buffer+0x10; see ApolloNativeActionMenus.xm's action-array layout
 // comments for the full element stride/offset convention built on top of this).

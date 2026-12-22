@@ -36,9 +36,10 @@ BOOL sForwardSwipeForgetAfterScrolling = NO; // scrolling the feed away expires 
 BOOL sSwipeUpForComments = NO;
 BOOL sDevvitInteractivePosts = NO;
 BOOL sDevvitFeedWidgets = YES;
-BOOL sFloatingPostTabs = NO;         // chat-heads-style floating post tabs (ApolloFloatingTabs.xm)
+BOOL sFloatingPostTabs = NO;         // chat-heads-style floating tabs (ApolloFloatingTabs.xm)
 BOOL sFloatingPostTabsMagnet = YES;  // effective default ON via registerDefaults; consulted only while master is on
 BOOL sFloatingPostTabsPreview = YES; // effective default ON via registerDefaults; hold-to-preview peek cards
+BOOL sFloatingPostTabsOutside = NO;  // tabs in the Dynamic Island / on the Lock Screen (ApolloFloatingTabsActivity.swift)
 NSInteger sPreferredGIFFallbackFormat = 1; // 0=GIF, 1=MP4
 
 NSInteger sReadPostMaxCount = 0;

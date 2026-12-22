@@ -946,9 +946,9 @@ static NSString *const UDKeyDevvitInteractivePosts = @"DevvitInteractivePosts";
 // only consulted while DevvitInteractivePosts is on.
 static NSString *const UDKeyDevvitFeedWidgets = @"DevvitFeedWidgets";
 
-// Floating Post Tabs: chat-heads-style bubbles (max 5) that keep posts open
-// for instant return, created from the comments "..." menu. Default OFF
-// (opt-in). See ApolloFloatingTabs.xm.
+// Floating Tabs: chat-heads-style bubbles (max 8) that keep posts and
+// subreddits open for instant return, created from their "..." menus. Default
+// OFF (opt-in). See ApolloFloatingTabs.xm.
 static NSString *const UDKeyFloatingPostTabs = @"FloatingPostTabs";
 // Sub-toggle: bubbles released near each other magnetize into a draggable
 // pile (tap fans it apart). Default ON; only consulted while the master
@@ -959,6 +959,11 @@ static NSString *const UDKeyFloatingPostTabsMagnet = @"FloatingPostTabsMagnet";
 // cancel). Default ON; only consulted while the master toggle is on. Off =
 // long-press does nothing (bubbles only tap and drag).
 static NSString *const UDKeyFloatingPostTabsPreview = @"FloatingPostTabsPreview";
+// Sub-toggle: a Live Activity lists the open tabs in the Dynamic Island and on
+// the Lock Screen while another app is in front. Default OFF (opt-in: the Lock
+// Screen shows the titles); only consulted while the master toggle is on, and
+// only offered where ApolloFloatingTabsOutsideSupported().
+static NSString *const UDKeyFloatingPostTabsOutside = @"FloatingPostTabsOutside";
 // Persisted open tabs (array of dicts: linkKey/permalink/title/subreddit +
 // dock state), rewritten on every tab mutation so bubbles survive relaunch.
 // Deliberately NOT registered with a default — absent means "no tabs".

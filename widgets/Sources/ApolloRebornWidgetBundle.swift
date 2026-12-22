@@ -16,6 +16,7 @@ struct ApolloRebornWidgetBundle: WidgetBundle {
         // Restores the "follow thread" Live Activity that the stock
         // AthenaWidgetExtension used to render (removed in the widget swap).
         FollowThreadLiveActivity()
+        FloatingTabsLiveActivity()
     }
 }
 
