@@ -4816,7 +4816,20 @@ static void ApolloDeletedCommentsAdoptRawDeletedStubIfNeeded(id cellNode) {
 
 - (void)layout {
     %orig;
+    BOOL wasDeletedRow = objc_getAssociatedObject((id)self, kApolloDeletedCommentsHighlightViewKey) != nil;
     ApolloDeletedCommentsApplyCellHighlight((id)self);
+    if (wasDeletedRow || !objc_getAssociatedObject((id)self, kApolloDeletedCommentsHighlightViewKey)) return;
+    // This row just became a deleted one. Show Deleted Comments is tapped with the
+    // thread's rows already on screen, and Apollo keeps them, so neither -didLoad nor
+    // -didEnterDisplayState runs again to set it up. It had no recognizers, so the
+    // first tap on a hidden comment (Tap to Show) or on a link in recovered text
+    // collapsed the comment instead. Once per change, and off the layout pass, because
+    // UpdateCell invalidates layout (see -calculatedLayoutDidChange).
+    __weak id weakSelf = (id)self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id cellNode = weakSelf;
+        if (cellNode && ApolloDeletedCommentsFeatureActive()) ApolloDeletedCommentsUpdateCell(cellNode);
+    });
 }
 
 %end
@@ -4868,7 +4881,9 @@ static void ApolloDeletedCommentsRevealCommentInsteadOfCollapsing(RDKComment *co
         RDKComment *cellComment = ApolloDeletedCommentsCommentFromCellNode(cellNode);
         if (![ApolloDeletedCommentsFullNameForComment(cellComment) isEqualToString:fullName]) continue;
 
-        ApolloDeletedCommentsForceCommentExpanded(comment, cellNode);
+        // Only when it is collapsed: setCollapsed: starts the wait for the collapse
+        // animation, and the row then grew 0.7 s after its text had changed.
+        if (ApolloDeletedCommentsCommentIsCollapsed(comment)) ApolloDeletedCommentsForceCommentExpanded(comment, cellNode);
         ApolloDeletedCommentsSynchronizeCommentModelDisplayState(cellNode);
 
         // Prefer the MarkdownNode captured live from its own layout hook; fall
