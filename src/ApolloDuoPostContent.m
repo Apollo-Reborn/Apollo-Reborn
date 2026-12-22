@@ -6,6 +6,7 @@
 #import "ApolloGalleryImageLoader.h"
 #import "ApolloGalleryImageViewer.h"
 #import "ApolloGallerySource.h"
+#import "ApolloHolidayEffects.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
@@ -445,6 +446,21 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 
 typedef struct { CGSize min; CGSize max; } ApolloDuoPostSizeRange;
 
+// The column's copy of the post's title, above the pieces. Set on the main
+// thread and read by the layout, so atomic.
+static char kApolloDuoPostBodyTitleKey;
+
+static UIColor *ApolloDuoPostCardColor(void) {
+    return ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
+}
+
+// Once the column has laid out, the holly goes on the title copy's flairs.
+static void ApolloDuoPostBodyLayoutDidFinish(id self, SEL _cmd) {
+    struct objc_super base = { self, class_getSuperclass(object_getClass(self)) };
+    ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&base, _cmd);
+    ApolloHolidayHollyHangOnText(objc_getAssociatedObject(self, &kApolloDuoPostBodyTitleKey));
+}
+
 // An ASScrollNode with a `link` ivar: the inline-picture code finds a body's
 // post by walking up its supernodes for one, as it does in the header.
 static Class ApolloDuoPostBodyScrollNodeClass(void) {
@@ -456,6 +472,7 @@ static Class ApolloDuoPostBodyScrollNodeClass(void) {
         Class made = objc_allocateClassPair(base, "ApolloDuoPostBodyScrollNode", 0);
         if (!made) { cls = objc_getClass("ApolloDuoPostBodyScrollNode"); return; }
         class_addIvar(made, "link", sizeof(id), (uint8_t)log2(sizeof(id)), "@");
+        class_addMethod(made, @selector(layoutDidFinish), (IMP)ApolloDuoPostBodyLayoutDidFinish, "v@:");
         objc_registerClassPair(made);
         cls = made;
     });
@@ -469,9 +486,6 @@ static char kApolloDuoPostBodyLinkKey;
 static char kApolloDuoPostBodyPiecesKey;
 static char kApolloDuoPostBodyCardKey;
 static char kApolloDuoPostBodyBottomKey;
-// The column's copy of the post's title, above the pieces. Set on the main
-// thread and read by the layout, so atomic.
-static char kApolloDuoPostBodyTitleKey;
 
 // Apollo's own pieces go on the card; the live widget is the one that isn't.
 static BOOL ApolloDuoPostPiecesAreWidget(NSArray *pieces) {
@@ -533,7 +547,7 @@ void ApolloDuoPostContentDrawNewNode(id node) {
     Ivar linkIvar = class_getInstanceVariable(scrollClass, "link");
     if (linkIvar) object_setIvar(scroll, linkIvar, link);
     // The card is a plain view, so its color follows light and dark itself.
-    UIColor *cardColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
+    UIColor *cardColor = ApolloDuoPostCardColor();
     id card = [[ApolloClassASDisplayNode alloc] initWithViewBlock:^UIView *{
         UIView *view = [UIView new];
         view.backgroundColor = cardColor;
@@ -665,16 +679,22 @@ void ApolloDuoPostContentDrawNewNode(id node) {
 // The header's title, with its flair and NSFW or spoiler tags after it as
 // Apollo draws them: on the title's last line when they fit there, else on a
 // line of their own, as text wraps around an inline picture. The tags are
-// pictures of the header's own, which hold Reddit's flair emoji.
+// pictures of the header's own, which hold Reddit's flair emoji. A flair's
+// holly sprig hangs past its edges, so it's left out of the picture and hung
+// on the copy instead.
 static UIImage *ApolloDuoPostTitleTagImage(id tag, CGSize size) {
     ((void (*)(id, SEL, BOOL))objc_msgSend)(tag, @selector(recursivelyEnsureDisplaySynchronously:), YES);
     CALayer *layer = ((CALayer *(*)(id, SEL))objc_msgSend)(tag, @selector(layer));
     if (!layer) return nil;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [layer renderInContext:context.CGContext];
-    }];
+    __block UIImage *image = nil;
+    ApolloHolidayHollyDrawFlairWithoutSprig(tag, ^{
+        image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [layer renderInContext:context.CGContext];
+        }];
+    });
+    return image;
 }
 
 // The header's title text and the sizes of its laid-out tags, or nil before
@@ -732,6 +752,7 @@ static NSArray *ApolloDuoPostTitleParts(id title, NSArray **tagsOut, BOOL *compl
         }];
         NSDictionary *attributes = [text attributesAtIndex:text.length - 1 effectiveRange:NULL];
         UIFont *font = attributes[NSFontAttributeName] ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        NSMutableArray<NSNumber *> *hollyIndexes = [NSMutableArray array];
         for (id tag in tags) {
             CGSize size = ((CGRect (*)(id, SEL))objc_msgSend)(tag, @selector(frame)).size;
             UIImage *image = ApolloDuoPostTitleTagImage(tag, size);
@@ -742,6 +763,7 @@ static NSArray *ApolloDuoPostTitleParts(id title, NSArray **tagsOut, BOOL *compl
             NSMutableAttributedString *picture = [[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
             [picture addAttributes:attributes range:NSMakeRange(0, picture.length)];
             [copy appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attributes]];
+            if (ApolloHolidayHollyFitsFlair(tag)) [hollyIndexes addObject:@(copy.length)];
             [copy appendAttributedString:picture];
         }
         id node = self.titleCopyNode;
@@ -751,6 +773,7 @@ static NSArray *ApolloDuoPostTitleParts(id title, NSArray **tagsOut, BOOL *compl
         }
         ((void (*)(id, SEL, id))objc_msgSend)(node, @selector(setAttributedText:), copy);
         ((void (*)(id, SEL, id))objc_msgSend)(node, @selector(setAccessibilityLabel:), text.string);
+        ApolloHolidayHollySetTextFlairs(node, hollyIndexes, ApolloDuoPostCardColor());
         objc_setAssociatedObject(scroll, &kApolloDuoPostBodyTitleKey, node, OBJC_ASSOCIATION_RETAIN);
         ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
         ApolloLog(@"[DuoPostContent] title copied onto the card (%lu tags%@)", (unsigned long)tags.count,
@@ -896,7 +919,7 @@ static NSArray *ApolloDuoPostTitleParts(id title, NSArray **tagsOut, BOOL *compl
     holder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     holder.insetsLayoutMarginsFromSafeArea = NO;
     UIView *card = [UIView new];
-    card.backgroundColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
+    card.backgroundColor = ApolloDuoPostCardColor();
     card.layer.cornerRadius = 20;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.translatesAutoresizingMaskIntoConstraints = NO;

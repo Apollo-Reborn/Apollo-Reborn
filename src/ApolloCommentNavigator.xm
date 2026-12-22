@@ -22,6 +22,7 @@
 #import "ApolloCommentNavigationModel.h"
 #import "ApolloCommentNavigator.h"
 #import "ApolloCommon.h"
+#import "ApolloHolidayEffects.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloThemeRuntime.h"
@@ -169,10 +170,20 @@ static void CNTintBadge(UIButton *button, ApolloCommentNavigationButtonStyle *st
     style.badge.textColor = templated ? (button.imageView.tintColor ?: button.tintColor) : UIColor.whiteColor;
 }
 
+static void CNStyleNativeButton(UIButton *button);
+
 static void CNStyleButton(UIViewController *controller) {
     id raw = ApolloObjectIvar(controller, "commentJumpButton");
     if (![raw isKindOfClass:UIButton.class]) return;
     UIButton *button = raw;
+    CNStyleNativeButton(button);
+    // The peppermint draws its own NEW, so the caption hides under it.
+    ApolloHolidayPeppermintStyleJumpButton(button);
+    ApolloCommentNavigationButtonStyle *style = objc_getAssociatedObject(button, &kCNButtonStyleKey);
+    style.badge.hidden = ApolloHolidayPeppermintActive();
+}
+
+static void CNStyleNativeButton(UIButton *button) {
     ApolloCommentNavigationButtonStyle *style = objc_getAssociatedObject(button, &kCNButtonStyleKey);
     if (ApolloCommentNavigatorMode() == ApolloCommentNavigationModeParentThreads) {
         if (!style) return;
@@ -218,6 +229,10 @@ static void CNStyleButton(UIViewController *controller) {
     [button bringSubviewToFront:style.badge];
     button.accessibilityLabel = @"Next new comment";
     button.accessibilityHint = @"Hold to jump to the previous new comment.";
+}
+
+void ApolloCommentNavigatorRefreshButtons(void) {
+    for (UIViewController *controller in sCNControllers.allObjects) CNStyleButton(controller);
 }
 
 void ApolloCommentNavigatorSetMode(ApolloCommentNavigationMode mode) {
