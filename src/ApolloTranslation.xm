@@ -5014,8 +5014,8 @@ static void ApolloTranslateTextViaNetwork(NSString *text,
 
 // The composer Translate button's online leg (ApolloComposerTranslate.xm). Unlike
 // ApolloTranslateTextWithFallback it ignores the Don't Translate list: the user
-// is translating their own text, which is usually in a skipped language. Apple
-// as the chosen provider counts as Google here; the composer runs Apple itself.
+// is translating their own text, which is usually in a skipped language. The
+// composer runs Apple itself, so it never asks this with Apple as the provider.
 void ApolloTranslationTranslateUserText(NSString *text, NSString *targetLanguage,
                                         void (^completion)(NSString *translated, NSString *provider, NSError *error)) {
     if (!completion) return;

@@ -52,7 +52,8 @@ public final class ApolloComposerTranslator: NSObject {
     @objc public static func modelWritesLanguage(_ code: String) -> Bool {
         let supported = ApolloFoundationModels.shared.supportedLanguageCodes()
         if supported.isEmpty { return true }
-        return supported.contains(code.lowercased())
+        // The model lists Norwegian as Bokmål.
+        return supported.contains(code.lowercased()) || (code.lowercased() == "no" && supported.contains("nb"))
     }
 
     #if canImport(FoundationModels)

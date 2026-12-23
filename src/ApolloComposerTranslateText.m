@@ -12,21 +12,29 @@ static const NSUInteger kApolloComposerThreadPieceLength = 200;
 typedef NS_ENUM(NSInteger, ApolloComposerPlaceholderKind) {
     // A span with words on both sides of it: a link, a name, code. Put back as is.
     ApolloComposerPlaceholderStandalone = 0,
-    // A marker that opens something (a list or quote prefix, ">!", an opening
-    // "**"). Sent as "PLACEHOLDER " so it stays its own word; the space after
+    // A marker that opens something (a list or quote prefix, an opening "**").
+    // Sent as "PLACEHOLDER " so it stays its own word; the space after
     // it is ours and goes on restore.
     ApolloComposerPlaceholderOpens,
-    // A marker that closes something ("!<", a closing "**", a link's "(url)"
-    // after its "]"). Sent as " PLACEHOLDER"; the space before it is ours.
+    // A marker that closes something (a closing "**", a link's "(url)" after
+    // its "]"). Sent as " PLACEHOLDER"; the space before it is ours.
     ApolloComposerPlaceholderCloses,
 };
 
 @interface ApolloComposerTranslationPayload ()
 @property (nonatomic, copy, readwrite) NSString *originalText;
 @property (nonatomic, copy, readwrite) NSString *engineText;
+@property (nonatomic, copy, readwrite) NSArray<NSString *> *engineTexts;
 @property (nonatomic, copy, readwrite) NSDictionary<NSString *, NSString *> *placeholders;
 @property (nonatomic, readwrite) BOOL hasTranslatableText;
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *kinds;
+// Whether engineText itself has words, so whether it is one of engineTexts.
+@property (nonatomic) BOOL hasOwnWords;
+// @[opening placeholder, closing placeholder] of each bold, italic or struck span.
+@property (nonatomic, copy) NSArray<NSArray<NSString *> *> *pairs;
+// The placeholders that stand for a spoiler, in reading order, and what is in each.
+@property (nonatomic, copy) NSArray<NSString *> *spoilers;
+@property (nonatomic, copy) NSDictionary<NSString *, ApolloComposerTranslationPayload *> *spoilerWords;
 @property (nonatomic, copy) NSString *leadingWhitespace;
 @property (nonatomic, copy) NSString *trailingWhitespace;
 @end
@@ -54,6 +62,9 @@ static NSRegularExpression *ApolloComposerRegex(NSString *pattern, NSRegularExpr
 @interface ApolloComposerClaim : NSObject
 @property (nonatomic) NSRange range;
 @property (nonatomic) ApolloComposerPlaceholderKind kind;
+@property (nonatomic) BOOL spoiler;
+// An opening marker's closing one.
+@property (nonatomic, weak) ApolloComposerClaim *closer;
 @end
 
 @implementation ApolloComposerClaim
@@ -68,14 +79,29 @@ static BOOL ApolloComposerRangeIsFree(NSArray<ApolloComposerClaim *> *claims, NS
     return YES;
 }
 
-static void ApolloComposerClaimRange(NSMutableArray<ApolloComposerClaim *> *claims, NSRange range,
-                                     ApolloComposerPlaceholderKind kind) {
-    if (range.location == NSNotFound || range.length == 0) return;
-    if (!ApolloComposerRangeIsFree(claims, range)) return;
+static ApolloComposerClaim *ApolloComposerClaimRange(NSMutableArray<ApolloComposerClaim *> *claims, NSRange range,
+                                                     ApolloComposerPlaceholderKind kind) {
+    if (range.location == NSNotFound || range.length == 0) return nil;
+    if (!ApolloComposerRangeIsFree(claims, range)) return nil;
     ApolloComposerClaim *claim = [ApolloComposerClaim new];
     claim.range = range;
     claim.kind = kind;
     [claims addObject:claim];
+    return claim;
+}
+
+// A whole spoiler, with any code already claimed inside it. Not when it is
+// itself part of some code.
+static void ApolloComposerClaimSpoiler(NSMutableArray<ApolloComposerClaim *> *claims, NSRange range) {
+    NSMutableArray<ApolloComposerClaim *> *inside = [NSMutableArray array];
+    for (ApolloComposerClaim *claim in claims) {
+        NSRange shared = NSIntersectionRange(claim.range, range);
+        if (shared.length == 0) continue;
+        if (!NSEqualRanges(shared, claim.range)) return;
+        [inside addObject:claim];
+    }
+    [claims removeObjectsInArray:inside];
+    ApolloComposerClaimRange(claims, range, ApolloComposerPlaceholderStandalone).spoiler = YES;
 }
 
 // Each match's capture group `group` (0 = the whole match) becomes a span.
@@ -97,18 +123,54 @@ static NSRange ApolloComposerTrimURLPunctuation(NSString *text, NSRange range) {
     return range;
 }
 
+static BOOL ApolloComposerIsSpaceOrTab(unichar c) {
+    return c == ' ' || c == '\t' || c == 0x00A0 || c == 0x202F || c == 0x3000;
+}
+
+static NSUInteger ApolloComposerIndentColumns(NSString *line) {
+    NSUInteger columns = 0;
+    for (NSUInteger i = 0; i < line.length; i++) {
+        unichar c = [line characterAtIndex:i];
+        if (c == '\t') columns += 4 - columns % 4;
+        else if (c == ' ') columns++;
+        else break;
+    }
+    return columns;
+}
+
+// The list item the line at `location` is part of when it is indented: how far
+// in that item's own text starts, or 0 when there is no such item. Four spaces
+// under a list item are a second paragraph of it; code needs four more.
+static NSUInteger ApolloComposerListItemIndent(NSString *text, NSUInteger location, NSRegularExpression *listItem) {
+    NSArray<NSString *> *lines = [[text substringToIndex:location] componentsSeparatedByString:@"\n"];
+    BOOL flushParagraph = NO;
+    // The last piece is the start of the line itself.
+    for (NSUInteger i = lines.count - 1; i > 0; i--) {
+        NSString *line = lines[i - 1];
+        if ([line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length == 0) {
+            // The text above the blank line has no part in a paragraph at the margin.
+            if (flushParagraph) return 0;
+            continue;
+        }
+        NSTextCheckingResult *item = [listItem firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+        if (item) return item.range.length;
+        flushParagraph = ApolloComposerIndentColumns(line) == 0;
+    }
+    return 0;
+}
+
 // The spans of `text` that must reach the reader unchanged, by priority: a span
 // already claimed keeps later patterns out of it (a URL inside code stays code).
 static NSArray<ApolloComposerClaim *> *ApolloComposerFindClaims(NSString *text) {
     static NSRegularExpression *fencedCode, *indentedCode, *inlineCode, *image, *linkTarget, *bareURL,
-                               *mention, *entity, *rule, *linePrefix, *spoilerOpen, *spoilerClose,
+                               *mention, *entity, *rule, *linePrefix, *listItem, *spoiler, *spoilerMark,
                                *strong, *emphasis;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         // ``` or ~~~ through its closing fence (an empty block, then the nearest
         // close), or to the end when it never closes. The line break after the
-        // close stays outside, with the text.
-        fencedCode = ApolloComposerRegex(@"^[ \\t]*(```|~~~)[^\\n]*(?:\\n[ \\t]*\\1[ \\t]*$|\\n.*?\\n[ \\t]*\\1[ \\t]*$|\\z|\\n.*\\z)",
+        // close stays outside, with the text. ```code``` on one line is inline.
+        fencedCode = ApolloComposerRegex(@"^[ \\t]*(```|~~~)(?![^\\n]*```)[^\\n]*(?:\\n[ \\t]*\\1[ \\t]*$|\\n.*?\\n[ \\t]*\\1[ \\t]*$|\\z|\\n.*\\z)",
                                          NSRegularExpressionAnchorsMatchLines | NSRegularExpressionDotMatchesLineSeparators);
         // Four spaces or a tab at the start of the text or after a blank line (an
         // indented code block can't interrupt a paragraph), through every line
@@ -129,8 +191,10 @@ static NSArray<ApolloComposerClaim *> *ApolloComposerFindClaims(NSString *text) 
         // Quote markers (not a spoiler's >!), headings and list markers that open a line.
         linePrefix = ApolloComposerRegex(@"^[ \\t]*(?:>(?!!)[ \\t]?|#{1,6}[ \\t]+|(?:[-*+]|\\d{1,9}[.)])[ \\t]+)+",
                                          NSRegularExpressionAnchorsMatchLines);
-        spoilerOpen = ApolloComposerRegex(@">!", 0);
-        spoilerClose = ApolloComposerRegex(@"!<", 0);
+        listItem = ApolloComposerRegex(@"^[ \\t]*(?:[-*+]|\\d{1,9}[.)])[ \\t]+", 0);
+        // >!a spoiler!<, up to the end of its paragraph.
+        spoiler = ApolloComposerRegex(@">!(?:(?!>!|!<|\\n[ \\t]*\\n).)+!<", NSRegularExpressionDotMatchesLineSeparators);
+        spoilerMark = ApolloComposerRegex(@">!|!<", 0);
         // **strong**, __strong__, ~~struck~~ (markers only; the words inside translate).
         strong = ApolloComposerRegex(@"(?<![*_~\\w\\\\])(\\*\\*|__|~~)(?=[^\\s*_~])[^\\n]*?(?<=[^\\s*_~\\\\])(\\1)(?![*_~\\w])", 0);
         // *emphasis*, _emphasis_.
@@ -139,8 +203,32 @@ static NSArray<ApolloComposerClaim *> *ApolloComposerFindClaims(NSString *text) 
 
     NSMutableArray<ApolloComposerClaim *> *claims = [NSMutableArray array];
     ApolloComposerClaimMatches(claims, text, fencedCode, 0, ApolloComposerPlaceholderStandalone);
-    ApolloComposerClaimMatches(claims, text, indentedCode, 0, ApolloComposerPlaceholderStandalone);
+    for (NSTextCheckingResult *match in [indentedCode matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+        NSUInteger itemIndent = ApolloComposerListItemIndent(text, match.range.location, listItem);
+        if (itemIndent == 0 ||
+            ApolloComposerIndentColumns([text substringWithRange:match.range]) >= itemIndent + 4) {
+            ApolloComposerClaimRange(claims, match.range, ApolloComposerPlaceholderStandalone);
+            continue;
+        }
+        // A list item's second paragraph: its words go out, its indent doesn't.
+        NSUInteger line = match.range.location;
+        while (line < NSMaxRange(match.range)) {
+            NSUInteger words = line;
+            while (words < NSMaxRange(match.range) && ApolloComposerIsSpaceOrTab([text characterAtIndex:words])) words++;
+            NSRange rest = NSMakeRange(words, NSMaxRange(match.range) - words);
+            // A nested item's marker takes its indent along (linePrefix).
+            if ([listItem firstMatchInString:text options:NSMatchingAnchored range:NSMakeRange(line, NSMaxRange(match.range) - line)] == nil) {
+                ApolloComposerClaimRange(claims, NSMakeRange(line, words - line), ApolloComposerPlaceholderOpens);
+            }
+            NSRange lineBreak = [text rangeOfString:@"\n" options:0 range:rest];
+            if (lineBreak.location == NSNotFound) break;
+            line = NSMaxRange(lineBreak);
+        }
+    }
     ApolloComposerClaimMatches(claims, text, inlineCode, 0, ApolloComposerPlaceholderStandalone);
+    for (NSTextCheckingResult *match in [spoiler matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+        ApolloComposerClaimSpoiler(claims, match.range);
+    }
     ApolloComposerClaimMatches(claims, text, image, 0, ApolloComposerPlaceholderStandalone);
     ApolloComposerClaimMatches(claims, text, linkTarget, 1, ApolloComposerPlaceholderCloses);
     for (NSTextCheckingResult *match in [bareURL matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
@@ -150,16 +238,24 @@ static NSArray<ApolloComposerClaim *> *ApolloComposerFindClaims(NSString *text) 
     ApolloComposerClaimMatches(claims, text, entity, 0, ApolloComposerPlaceholderStandalone);
     ApolloComposerClaimMatches(claims, text, rule, 0, ApolloComposerPlaceholderStandalone);
     ApolloComposerClaimMatches(claims, text, linePrefix, 0, ApolloComposerPlaceholderOpens);
-    ApolloComposerClaimMatches(claims, text, spoilerOpen, 0, ApolloComposerPlaceholderOpens);
-    ApolloComposerClaimMatches(claims, text, spoilerClose, 0, ApolloComposerPlaceholderCloses);
+    // Spoiler marks without a partner. One with a space next to it keeps that space.
+    for (NSTextCheckingResult *match in [spoilerMark matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+        NSRange mark = match.range;
+        BOOL opens = [text characterAtIndex:mark.location] == '>';
+        NSUInteger neighbor = opens ? NSMaxRange(mark) : mark.location - 1;
+        BOOL touchesWord = neighbor < text.length &&
+            ![NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[text characterAtIndex:neighbor]];
+        ApolloComposerClaimRange(claims, mark, !touchesWord ? ApolloComposerPlaceholderStandalone
+                                               : opens ? ApolloComposerPlaceholderOpens : ApolloComposerPlaceholderCloses);
+    }
     for (NSRegularExpression *pair in @[ strong, emphasis ]) {
         for (NSTextCheckingResult *match in [pair matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
             NSRange open = [match rangeAtIndex:1];
             NSRange close = [match rangeAtIndex:2];
             // Both markers or neither: a lone one would come back unbalanced.
             if (!ApolloComposerRangeIsFree(claims, open) || !ApolloComposerRangeIsFree(claims, close)) continue;
-            ApolloComposerClaimRange(claims, open, ApolloComposerPlaceholderOpens);
-            ApolloComposerClaimRange(claims, close, ApolloComposerPlaceholderCloses);
+            ApolloComposerClaim *opener = ApolloComposerClaimRange(claims, open, ApolloComposerPlaceholderOpens);
+            opener.closer = ApolloComposerClaimRange(claims, close, ApolloComposerPlaceholderCloses);
         }
     }
     [claims sortUsingComparator:^NSComparisonResult(ApolloComposerClaim *a, ApolloComposerClaim *b) {
@@ -211,12 +307,23 @@ ApolloComposerTranslationPayload *ApolloComposerTranslationPrepare(NSString *tex
     NSMutableString *engineText = [core mutableCopy];
     NSMutableDictionary<NSString *, NSString *> *placeholders = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSNumber *> *kinds = [NSMutableDictionary dictionary];
+    NSMutableArray<NSArray<NSString *> *> *pairs = [NSMutableArray array];
+    NSMutableArray<NSString *> *spoilers = [NSMutableArray array];
+    NSMutableDictionary<NSString *, ApolloComposerTranslationPayload *> *spoilerWords = [NSMutableDictionary dictionary];
     // Numbered in reading order, replaced back to front so ranges stay valid.
     for (NSInteger i = (NSInteger)claims.count - 1; i >= 0; i--) {
         ApolloComposerClaim *claim = claims[(NSUInteger)i];
         NSString *placeholder = ApolloComposerPlaceholder((NSUInteger)i);
         placeholders[placeholder] = [core substringWithRange:claim.range];
         kinds[placeholder] = @(claim.kind);
+        if (claim.closer) {
+            [pairs addObject:@[ placeholder, ApolloComposerPlaceholder([claims indexOfObjectIdenticalTo:claim.closer]) ]];
+        }
+        if (claim.spoiler) {
+            [spoilers insertObject:placeholder atIndex:0];
+            spoilerWords[placeholder] = ApolloComposerTranslationPrepare(
+                [core substringWithRange:NSMakeRange(claim.range.location + 2, claim.range.length - 4)]);
+        }
         NSString *replacement = placeholder;
         if (claim.kind == ApolloComposerPlaceholderOpens) replacement = [placeholder stringByAppendingString:@" "];
         if (claim.kind == ApolloComposerPlaceholderCloses) replacement = [@" " stringByAppendingString:placeholder];
@@ -225,7 +332,15 @@ ApolloComposerTranslationPayload *ApolloComposerTranslationPrepare(NSString *tex
     payload.engineText = engineText;
     payload.placeholders = placeholders;
     payload.kinds = kinds;
-    payload.hasTranslatableText = ApolloComposerHasLetters(ApolloComposerRemovingPlaceholders(engineText, placeholders));
+    payload.pairs = pairs;
+    payload.spoilers = spoilers;
+    payload.spoilerWords = spoilerWords;
+    payload.hasOwnWords = ApolloComposerHasLetters(ApolloComposerRemovingPlaceholders(engineText, placeholders));
+    NSMutableArray<NSString *> *engineTexts = [NSMutableArray array];
+    if (payload.hasOwnWords) [engineTexts addObject:engineText];
+    for (NSString *spoiler in spoilers) [engineTexts addObjectsFromArray:spoilerWords[spoiler].engineTexts];
+    payload.engineTexts = engineTexts;
+    payload.hasTranslatableText = engineTexts.count > 0;
     return payload;
 }
 
@@ -234,47 +349,125 @@ static NSError *ApolloComposerError(ApolloComposerTranslationError code, NSStrin
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
-static BOOL ApolloComposerIsSpaceOrTab(unichar c) {
-    return c == ' ' || c == '\t' || c == 0x00A0 || c == 0x202F || c == 0x3000;
+static NSString *ApolloComposerBroken(NSString *message, NSError **error) {
+    if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorLostPlaceholder, message);
+    return nil;
 }
 
-NSString *ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payload, NSString *engineOutput, NSError **error) {
-    NSString *output = [engineOutput isKindOfClass:[NSString class]] ? engineOutput : @"";
+// Whether a bold, italic or struck span came back as one: opened before it is
+// closed, on one line, with words in it.
+static BOOL ApolloComposerPairIsWhole(NSString *output, NSString *source, NSArray<NSString *> *pair) {
+    NSString *(^between)(NSString *) = ^NSString *(NSString *text) {
+        NSRange open = [text rangeOfString:pair[0] options:NSCaseInsensitiveSearch];
+        NSRange close = [text rangeOfString:pair[1] options:NSCaseInsensitiveSearch];
+        if (open.location == NSNotFound || close.location == NSNotFound || close.location < NSMaxRange(open)) return nil;
+        // One of each: the last is also the first.
+        NSRange lastOpen = [text rangeOfString:pair[0] options:NSCaseInsensitiveSearch | NSBackwardsSearch];
+        NSRange lastClose = [text rangeOfString:pair[1] options:NSCaseInsensitiveSearch | NSBackwardsSearch];
+        if (lastOpen.location != open.location || lastClose.location != close.location) return nil;
+        return [[text substringWithRange:NSMakeRange(NSMaxRange(open), close.location - NSMaxRange(open))]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    };
+    BOOL (^hasWords)(NSString *) = ^BOOL(NSString *text) {
+        return [text rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location != NSNotFound;
+    };
+    NSString *inside = between(output);
+    if (inside.length == 0 || [inside rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return NO;
+    return hasWords(inside) || !hasWords(between(source));
+}
+
+// An engine can translate part of a placeholder ("KEEP" came back from Apple
+// Translate as "BEHALTEN" in German) or put a space in it. Its number still says
+// which one it is.
+static NSString *ApolloComposerRepairPlaceholders(NSString *output) {
+    static NSRegularExpression *translated;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        translated = ApolloComposerRegex(@"APOLLOTRANSLATION(?!KEEP[0-9]+TOKEN)\\p{L}*([0-9]+)(?:\\p{L}+| TOKEN)", NSRegularExpressionCaseInsensitive);
+    });
+    return [translated stringByReplacingMatchesInString:output options:0 range:NSMakeRange(0, output.length)
+        withTemplate:[kApolloComposerPlaceholderPrefix stringByAppendingString:@"$1TOKEN"]];
+}
+
+// Takes a bold, italic or struck span's markers out, with the spaces that were
+// put next to them. The words stay.
+static void ApolloComposerRemovePair(NSMutableString *output, NSArray<NSString *> *pair) {
+    for (NSString *marker in pair) {
+        BOOL opens = marker == pair[0];
+        NSRange found;
+        while ((found = [output rangeOfString:marker options:NSCaseInsensitiveSearch]).location != NSNotFound) {
+            while (opens && NSMaxRange(found) < output.length &&
+                   ApolloComposerIsSpaceOrTab([output characterAtIndex:NSMaxRange(found)])) found.length++;
+            while (!opens && found.location > 0 && ApolloComposerIsSpaceOrTab([output characterAtIndex:found.location - 1])) {
+                found.location--;
+                found.length++;
+            }
+            [output deleteCharactersInRange:found];
+        }
+    }
+}
+
+// `payload`'s text out of the answers from `next` on.
+static NSString *ApolloComposerRestore(ApolloComposerTranslationPayload *payload, NSArray<NSString *> *answers,
+                                       NSUInteger *next, NSError **error) {
+    NSString *output = payload.engineText;
+    if (payload.hasOwnWords) {
+        output = *next < answers.count ? answers[*next] : @"";
+        (*next)++;
+    }
     NSString *trimmed = [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (trimmed.length == 0) {
+    if (trimmed.length == 0 && payload.hasOwnWords) {
         if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorEmpty, @"The translation came back empty");
         return nil;
     }
+
+    NSMutableDictionary<NSString *, NSString *> *spans = [payload.placeholders mutableCopy];
+    // Bold is no reason to go without the translation: where an engine didn't
+    // keep it around words, only the markers go. Inner spans come first, so one
+    // that only held another's markers goes with them.
+    NSMutableString *kept = [ApolloComposerRepairPlaceholders(trimmed) mutableCopy];
+    for (NSArray<NSString *> *pair in payload.pairs) {
+        if (ApolloComposerPairIsWhole(kept, payload.engineText, pair)) continue;
+        ApolloComposerRemovePair(kept, pair);
+        [spans removeObjectsForKeys:pair];
+    }
+    trimmed = kept;
 
     // The loop below finds each placeholder exactly once, so any more than that
     // is one the engine made up, which would be posted as it is.
     NSUInteger mentions = [[trimmed lowercaseString] componentsSeparatedByString:
                         kApolloComposerPlaceholderPrefix.lowercaseString].count - 1;
-    if (mentions > payload.placeholders.count) {
-        if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorLostPlaceholder, @"The translation repeated a link or some formatting");
-        return nil;
+    if (mentions > spans.count) {
+        return ApolloComposerBroken(@"The translation repeated a link or some formatting", error);
+    }
+
+    for (NSString *spoiler in payload.spoilers) {
+        NSString *words = ApolloComposerRestore(payload.spoilerWords[spoiler], answers, next, error);
+        if (!words) return nil;
+        spans[spoiler] = [NSString stringWithFormat:@">!%@!<", words];
     }
 
     NSMutableString *restored = [trimmed mutableCopy];
     // Highest number first, so a later placeholder's text can't contain an
     // earlier one's (they never do, but the order costs nothing).
-    NSArray<NSString *> *ordered = [payload.placeholders.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+    NSArray<NSString *> *ordered = [spans.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         return [b compare:a options:NSNumericSearch];
     }];
     for (NSString *placeholder in ordered) {
-        NSRange found = [restored rangeOfString:placeholder options:NSCaseInsensitiveSearch];
+        NSRange found = [trimmed rangeOfString:placeholder options:NSCaseInsensitiveSearch];
         if (found.location == NSNotFound) {
-            if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorLostPlaceholder, @"The translation lost a link or some formatting");
-            return nil;
+            return ApolloComposerBroken(@"The translation lost a link or some formatting", error);
         }
-        NSRange again = [restored rangeOfString:placeholder options:NSCaseInsensitiveSearch
-                                          range:NSMakeRange(NSMaxRange(found), restored.length - NSMaxRange(found))];
+        NSRange again = [trimmed rangeOfString:placeholder options:NSCaseInsensitiveSearch
+                                         range:NSMakeRange(NSMaxRange(found), trimmed.length - NSMaxRange(found))];
         if (again.location != NSNotFound) {
-            if (error) *error = ApolloComposerError(ApolloComposerTranslationErrorLostPlaceholder, @"The translation repeated a link or some formatting");
-            return nil;
+            return ApolloComposerBroken(@"The translation repeated a link or some formatting", error);
         }
+    }
+
+    for (NSString *placeholder in ordered) {
+        NSRange replace = [restored rangeOfString:placeholder options:NSCaseInsensitiveSearch];
         ApolloComposerPlaceholderKind kind = (ApolloComposerPlaceholderKind)payload.kinds[placeholder].integerValue;
-        NSRange replace = found;
         if (kind == ApolloComposerPlaceholderOpens) {
             while (NSMaxRange(replace) < restored.length &&
                    ApolloComposerIsSpaceOrTab([restored characterAtIndex:NSMaxRange(replace)])) replace.length++;
@@ -283,10 +476,20 @@ NSString *ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payl
                 replace.location--;
                 replace.length++;
             }
+            // [words](address): the address has to follow the words' bracket.
+            if ([spans[placeholder] hasPrefix:@"("] &&
+                (replace.location == 0 || [restored characterAtIndex:replace.location - 1] != ']')) {
+                return ApolloComposerBroken(@"The translation broke a link", error);
+            }
         }
-        [restored replaceCharactersInRange:replace withString:payload.placeholders[placeholder]];
+        [restored replaceCharactersInRange:replace withString:spans[placeholder]];
     }
     return [NSString stringWithFormat:@"%@%@%@", payload.leadingWhitespace ?: @"", restored, payload.trailingWhitespace ?: @""];
+}
+
+NSString *ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payload, NSArray<NSString *> *answers, NSError **error) {
+    NSUInteger next = 0;
+    return ApolloComposerRestore(payload, answers, &next, error);
 }
 
 #pragma mark - Model output
@@ -487,7 +690,13 @@ static NSString *ApolloComposerDetectLanguage(NSString *text, double minimumConf
     if (outLetters) *outLetters = 0;
     if (![text isKindOfClass:[NSString class]] || text.length == 0) return nil;
     ApolloComposerTranslationPayload *payload = ApolloComposerTranslationPrepare(text);
-    NSString *bare = ApolloComposerRemovingPlaceholders(payload.engineText, payload.placeholders);
+    NSMutableArray<NSString *> *words = [NSMutableArray arrayWithObject:
+        ApolloComposerRemovingPlaceholders(payload.engineText, payload.placeholders)];
+    for (NSString *placeholder in payload.spoilers) {
+        ApolloComposerTranslationPayload *spoiler = payload.spoilerWords[placeholder];
+        [words addObject:ApolloComposerRemovingPlaceholders(spoiler.engineText, spoiler.placeholders)];
+    }
+    NSString *bare = [words componentsJoinedByString:@"\n"];
     NSUInteger letters = 0;
     for (NSUInteger i = 0; i < bare.length && letters < MAX(letterCap, 3); i++) {
         if ([NSCharacterSet.letterCharacterSet characterIsMember:[bare characterAtIndex:i]]) letters++;

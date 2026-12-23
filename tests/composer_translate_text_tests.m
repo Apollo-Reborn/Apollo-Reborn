@@ -27,7 +27,7 @@ static NSString *EngineWords(ApolloComposerTranslationPayload *payload) {
 static void CheckRoundTrip(NSString *text, const char *msg) {
     ApolloComposerTranslationPayload *payload = ApolloComposerTranslationPrepare(text);
     NSError *error = nil;
-    NSString *back = ApolloComposerTranslationFinish(payload, payload.engineText, &error);
+    NSString *back = ApolloComposerTranslationFinish(payload, payload.engineTexts, &error);
     CHECK_EQ(back, text, msg);
     CHECK(error == nil, msg);
 }
@@ -60,7 +60,9 @@ static NSString *FakeEngine(NSString *text) {
 static NSString *Translate(NSString *text) {
     ApolloComposerTranslationPayload *payload = ApolloComposerTranslationPrepare(text);
     NSError *error = nil;
-    NSString *result = ApolloComposerTranslationFinish(payload, FakeEngine(payload.engineText), &error);
+    NSMutableArray<NSString *> *answers = [NSMutableArray array];
+    for (NSString *words in payload.engineTexts) [answers addObject:FakeEngine(words)];
+    NSString *result = ApolloComposerTranslationFinish(payload, answers, &error);
     if (!result) NSLog(@"translate failed: %@", error);
     return result;
 }
@@ -94,7 +96,8 @@ static void TestProtectedSpans(void) {
     CHECK_EQ(EngineWords(p), @"great goal \u2022 wow", "a GIF token is kept");
 
     p = ApolloComposerTranslationPrepare(@"he leaves >!in June!< sadly");
-    CHECK_EQ(EngineWords(p), @"he leaves \u2022 in June \u2022 sadly", "spoiler markers are kept, the words inside go out");
+    CHECK_EQ(EngineWords(p), @"he leaves \u2022 sadly", "a spoiler is one span");
+    CHECK_EQ(p.engineTexts, (@[ p.engineText, @"in June" ]), "a spoiler's words go out on their own");
 
     p = ApolloComposerTranslationPrepare(@"this is **really bold** and ~~gone~~ and *soft*");
     CHECK_EQ(EngineWords(p), @"this is \u2022 really bold \u2022 and \u2022 gone \u2022 and \u2022 soft \u2022",
@@ -148,26 +151,119 @@ static void TestBrokenEngineAnswers(void) {
     ApolloComposerTranslationPayload *payload = ApolloComposerTranslationPrepare(@"see https://example.com now");
     NSString *placeholder = payload.placeholders.allKeys.firstObject;
     NSError *error = nil;
-    CHECK(ApolloComposerTranslationFinish(payload, @"veja agora", &error) == nil, "a lost link fails");
+    CHECK(ApolloComposerTranslationFinish(payload, @[ @"veja agora" ], &error) == nil, "a lost link fails");
     CHECK(error.code == ApolloComposerTranslationErrorLostPlaceholder, "lost link is a placeholder error");
 
     error = nil;
     NSString *twice = [NSString stringWithFormat:@"veja %@ agora %@", placeholder, placeholder];
-    CHECK(ApolloComposerTranslationFinish(payload, twice, &error) == nil, "a repeated link fails");
+    CHECK(ApolloComposerTranslationFinish(payload, @[ twice ], &error) == nil, "a repeated link fails");
 
     error = nil;
     NSString *broken = [placeholder stringByReplacingOccurrencesOfString:@"TOKEN" withString:@" TOKEN"];
-    CHECK(ApolloComposerTranslationFinish(payload, [NSString stringWithFormat:@"veja %@ agora", broken], &error) == nil,
-          "a placeholder split in two fails");
+    CHECK_EQ(ApolloComposerTranslationFinish(payload, @[ [NSString stringWithFormat:@"veja %@ agora", broken] ], &error),
+             @"veja https://example.com agora", "a placeholder split in two still counts");
+    broken = [placeholder stringByReplacingOccurrencesOfString:@"TOKEN" withString:@" JETON"];
+    CHECK(ApolloComposerTranslationFinish(payload, @[ [NSString stringWithFormat:@"veja %@ agora", broken] ], &error) == nil,
+          "one with a piece that can't be told from the text fails");
 
     error = nil;
-    CHECK(ApolloComposerTranslationFinish(payload, @"  \n", &error) == nil, "an empty answer fails");
+    CHECK(ApolloComposerTranslationFinish(payload, @[ @"  \n" ], &error) == nil, "an empty answer fails");
     CHECK(error.code == ApolloComposerTranslationErrorEmpty, "empty answer is its own error");
 
     error = nil;
     NSString *lower = [NSString stringWithFormat:@"veja %@ agora", placeholder.lowercaseString];
-    CHECK_EQ(ApolloComposerTranslationFinish(payload, lower, &error), @"veja https://example.com agora",
+    CHECK_EQ(ApolloComposerTranslationFinish(payload, @[ lower ], &error), @"veja https://example.com agora",
              "a placeholder the engine lowercased still counts");
+}
+
+// Word order moves in many languages: what an engine puts outside a spoiler's
+// marks is read by everyone.
+static void TestSpoilers(void) {
+    // "She finds out that >!he is her father!<" in German, where the verb goes last.
+    ApolloComposerTranslationPayload *p = ApolloComposerTranslationPrepare(@"She finds out >!he is her father!<.");
+    CHECK_EQ(p.engineTexts, (@[ @"She finds out APOLLOTRANSLATIONKEEP0TOKEN.", @"he is her father" ]), "two texts go out");
+    NSError *error = nil;
+    CHECK_EQ(ApolloComposerTranslationFinish(p, (@[ @"APOLLOTRANSLATIONKEEP0TOKEN, findet sie heraus.", @"er ist ihr Vater" ]), &error),
+             @">!er ist ihr Vater!<, findet sie heraus.", "the spoiler moves as one, its words stay inside");
+    CHECK(ApolloComposerTranslationFinish(p, @[ @"Sie findet APOLLOTRANSLATIONKEEP0TOKEN heraus." ], &error) == nil &&
+          error.code == ApolloComposerTranslationErrorEmpty, "a spoiler with no answer fails");
+
+    p = ApolloComposerTranslationPrepare(@">!he dies!<");
+    CHECK_EQ(p.engineTexts, @[ @"he dies" ], "a comment that is all spoiler sends only its words");
+    CHECK_EQ(ApolloComposerTranslationFinish(p, @[ @"er stirbt" ], &error), @">!er stirbt!<", "and comes back as one");
+
+    p = ApolloComposerTranslationPrepare(@"a >!see **this** at https://x.com/a, u/me!< b >!goal!<");
+    CHECK_EQ(p.engineTexts[1], @"see APOLLOTRANSLATIONKEEP0TOKEN this APOLLOTRANSLATIONKEEP1TOKEN at "
+                                "APOLLOTRANSLATIONKEEP2TOKEN, APOLLOTRANSLATIONKEEP3TOKEN",
+             "links, names and formatting inside a spoiler are kept too");
+    CHECK_EQ(p.engineTexts.lastObject, @"goal", "each spoiler is its own text");
+    CHECK_EQ(Translate(@"see >!this **goal**!< and >!for me!<\n\n>!spoiler!<"),
+             @"veja >!isto **golo**!< e >!por mim!<\n\n>!spoiler!<", "several spoilers");
+
+    p = ApolloComposerTranslationPrepare(@"`>!not one!<` but >!run `make`!<");
+    CHECK_EQ(EngineWords(p), @"\u2022 but \u2022", "spoiler marks in code stay code; code in a spoiler goes with it");
+    CHECK_EQ(p.engineTexts.lastObject, @"run APOLLOTRANSLATIONKEEP0TOKEN", "and isn't translated there");
+    p = ApolloComposerTranslationPrepare(@"hi >!\U0001F602!<");
+    CHECK_EQ(p.engineTexts, @[ @"hi APOLLOTRANSLATIONKEEP0TOKEN" ], "a spoiler without words isn't sent");
+    CheckRoundTrip(@"a >!open spoiler\n\nb!< and !< c", "marks that don't pair up");
+    CheckRoundTrip(@"> >!quoted **spoiler**!< then\n- >!item!<\n>!two\nlines!<", "spoilers in blocks");
+    CheckRoundTrip(@">! padded !<", "spaces inside the marks");
+    CHECK_EQ(ApolloComposerTranslationDetectLanguage(@">!Ela descobre que ele é o pai dela no último episódio!<", 0.5, NULL), @"pt",
+             "a spoiler's words tell the language too");
+}
+
+static void TestBrokenFormatting(void) {
+    ApolloComposerTranslationPayload *p = ApolloComposerTranslationPrepare(@"this is **really bold** ok");
+    NSString *open = @"APOLLOTRANSLATIONKEEP0TOKEN", *close = @"APOLLOTRANSLATIONKEEP1TOKEN";
+    // What comes back for each answer: bold where it still surrounds words on one
+    // line, and the words without it anywhere else.
+    NSDictionary<NSString *, NSString *> *answers = @{
+        @"isto é <b> negrito </b> ok": @"isto é **negrito** ok",
+        @"<b> negrito </b>": @"**negrito**",
+        @"isto é negrito <b> </b> ok": @"isto é negrito ok",
+        @"isto é negrito <b> </b>.": @"isto é negrito.",
+        @"isto é </b> negrito <b> ok": @"isto é negrito ok",
+        @"isto é <b> negrito\n</b> ok": @"isto é negrito\n ok",
+        @"isto é <b> negrito ok": @"isto é negrito ok",
+        @"isto é negrito ok": @"isto é negrito ok",
+        @"<b> isto </b> é <b> negrito </b> ok": @"isto é negrito ok",
+    };
+    for (NSString *answer in answers) {
+        NSString *output = [[answer stringByReplacingOccurrencesOfString:@"<b>" withString:open]
+            stringByReplacingOccurrencesOfString:@"</b>" withString:close];
+        CHECK_EQ(ApolloComposerTranslationFinish(p, @[ output ], NULL), answers[answer], "bold stays around words or goes");
+    }
+    p = ApolloComposerTranslationPrepare(@"this is **really _bold_ text** ok");
+    NSString *nested = @"isto é negrito APOLLOTRANSLATIONKEEP0TOKEN APOLLOTRANSLATIONKEEP1TOKEN APOLLOTRANSLATIONKEEP2TOKEN APOLLOTRANSLATIONKEEP3TOKEN ok";
+    CHECK_EQ(ApolloComposerTranslationFinish(p, @[ nested ], NULL), @"isto é negrito ok", "markers around nothing but markers go");
+
+    // Apple Translate's German for "He dies, >!she survives!<".
+    p = ApolloComposerTranslationPrepare(@"He dies, >!she survives!<");
+    CHECK_EQ(ApolloComposerTranslationFinish(p, @[ @"Er stirbt, APOLLOTRANSLATIONBEHALTEN0TOKEN", @"Sie überlebt" ], NULL),
+             @"Er stirbt, >!Sie überlebt!<", "a placeholder with a translated word in it is still that one");
+    CHECK(ApolloComposerTranslationFinish(p, @[ @"Er stirbt, APOLLOTRANSLATIONBEHALTEN1TOKEN", @"Sie überlebt" ], NULL) == nil,
+          "a number that was never sent fails");
+    CheckRoundTrip(@"**\U0001F602** and **[a](https://x.com)** and **`x`** and ***both***", "bold around things that aren't words");
+
+    p = ApolloComposerTranslationPrepare(@"see [this link](https://x.com) please");
+    CHECK(ApolloComposerTranslationFinish(p, @[ @"veja [este link], APOLLOTRANSLATIONKEEP0TOKEN" ], NULL) == nil,
+          "an address away from its link's words fails");
+}
+
+static void TestCode(void) {
+    ApolloComposerTranslationPayload *p = ApolloComposerTranslationPrepare(@"```make``` is great\n\nThanks for everything");
+    CHECK_EQ(EngineWords(p), @"\u2022 is great\n\nThanks for everything", "backticks closed on the same line are inline code");
+    p = ApolloComposerTranslationPrepare(@"```\nlet x\n```\nThanks");
+    CHECK_EQ(EngineWords(p), @"\u2022\nThanks", "a real fence is still one");
+
+    p = ApolloComposerTranslationPrepare(@"- first\n\n    second paragraph\n    and more\n\nafter");
+    CHECK_EQ(EngineWords(p), @"\u2022 first\n\n\u2022 second paragraph\n\u2022 and more\n\nafter", "a list item's second paragraph goes out");
+    CHECK_EQ(Translate(@"1. first\n\n    see this\n\n    see me"), @"1. primeiro\n\n    veja isto\n\n    veja mim", "and keeps its indent");
+    p = ApolloComposerTranslationPrepare(@"- first\n\n        let x = 1\n\nafter");
+    CHECK_EQ(EngineWords(p), @"\u2022 first\n\n\u2022\n\nafter", "code under a list item is code");
+    p = ApolloComposerTranslationPrepare(@"- first\n\nafter\n\n    let x = 1");
+    CHECK_EQ(EngineWords(p), @"\u2022 first\n\nafter\n\n\u2022", "a paragraph at the margin ends the list");
+    CheckRoundTrip(@"- a\n\n    - b\n\n        c\n\n    d", "nested items and their paragraphs");
 }
 
 static void TestModelCleanup(void) {
@@ -242,21 +338,21 @@ static void TestModelAnswerEndToEnd(void) {
     NSString *cleaned = ApolloComposerTranslationCleanModelOutput(
         @"\"\"\"\nSim, eu vejo o que você está fazendo e não vou tolerar isso", payload.engineText);
     NSError *error = nil;
-    CHECK_EQ(ApolloComposerTranslationFinish(payload, cleaned, &error),
+    CHECK_EQ(ApolloComposerTranslationFinish(payload, @[ cleaned ], &error),
              @"Sim, eu vejo o que você está fazendo e não vou tolerar isso ", "only the translation is left");
 
     // The second one: two marks stuck to the start, the closing ones gone.
     ApolloComposerTranslationPayload *second = ApolloComposerTranslationPrepare(
         @"It's honestly incredible to see this team. even losing so early. You already know they're going to come back. ");
     error = nil;
-    CHECK_EQ(ApolloComposerTranslationFinish(second, ApolloComposerTranslationCleanModelOutput(
+    CHECK_EQ(ApolloComposerTranslationFinish(second, @[ ApolloComposerTranslationCleanModelOutput(
                  @"\"\"É honestamente incrível ver este time. mesmo perdendo tão cedo. Você já sabe que eles vão voltar.",
-                 second.engineText), &error),
+                 second.engineText) ], &error),
              @"É honestamente incrível ver este time. mesmo perdendo tão cedo. Você já sabe que eles vão voltar. ",
              "no marks are left above or before the translation");
 
     error = nil;
-    CHECK(ApolloComposerTranslationFinish(payload, @"APOLLOTRANSLATIONKEEP0TOKEN, sim", &error) == nil,
+    CHECK(ApolloComposerTranslationFinish(payload, @[ @"APOLLOTRANSLATIONKEEP0TOKEN, sim" ], &error) == nil,
           "a placeholder the text never had fails");
     CHECK(error.code == ApolloComposerTranslationErrorLostPlaceholder, "an invented placeholder is a placeholder error");
 }
@@ -348,6 +444,9 @@ int main(void) {
         TestRoundTrips();
         TestTranslations();
         TestBrokenEngineAnswers();
+        TestSpoilers();
+        TestBrokenFormatting();
+        TestCode();
         TestModelCleanup();
         TestModelAnswerEndToEnd();
         TestLanguages();

@@ -4,13 +4,16 @@
 //
 // A comment is Markdown. Engines translate words, but they also "translate"
 // what must not change: a link's address, u/ and r/ names, code, a GIF's
-// ![gif](giphy|…) token, the >! !< of a spoiler, list and quote markers. So
-// those spans are swapped for placeholder words before the text goes out and
-// swapped back after. The placeholder is the all-caps single word the bulk
+// ![gif](giphy|…) token, list and quote markers. So those spans are swapped for
+// placeholder words before the text goes out and swapped back after. The placeholder is the all-caps single word the bulk
 // translator already uses for links (ApolloTranslation.xm), a shape Google,
 // Microsoft, LibreTranslate, Apple Translate and the on-device model all leave
 // alone. An engine that drops or repeats one fails the request, so the caller
 // tries the next engine instead of posting a comment with a link missing.
+//
+// A spoiler is one placeholder too, and its words go out as a text of their own:
+// word order changes between languages, and with only the >! and !< marked, words
+// that belong inside came back outside, in plain sight.
 //
 // Foundation + NaturalLanguage only: tests/run_composer_translate_text_tests.sh
 // compiles this file as shipped on the Mac.
@@ -23,7 +26,7 @@ __BEGIN_DECLS
 FOUNDATION_EXPORT NSString *const ApolloComposerTranslationErrorDomain;
 
 typedef NS_ENUM(NSInteger, ApolloComposerTranslationError) {
-    // The engine lost, repeated or garbled a placeholder.
+    // The engine lost, repeated or garbled a link, a name, code or a spoiler.
     ApolloComposerTranslationErrorLostPlaceholder = 1,
     // The engine answered with nothing.
     ApolloComposerTranslationErrorEmpty = 2,
@@ -32,9 +35,12 @@ typedef NS_ENUM(NSInteger, ApolloComposerTranslationError) {
 @interface ApolloComposerTranslationPayload : NSObject
 // The text the user wrote, as given.
 @property (nonatomic, copy, readonly) NSString *originalText;
-// What an engine translates: the original without its outer whitespace, with
-// every protected span swapped for a placeholder.
+// The original without its outer whitespace, with every protected span swapped
+// for a placeholder.
 @property (nonatomic, copy, readonly) NSString *engineText;
+// What an engine translates, each on its own: engineText, when it has any words,
+// then the words of each spoiler.
+@property (nonatomic, copy, readonly) NSArray<NSString *> *engineTexts;
 // Placeholder -> the span it stands for.
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, NSString *> *placeholders;
 // NO when nothing is left to translate once the protected spans are set aside
@@ -44,10 +50,12 @@ typedef NS_ENUM(NSInteger, ApolloComposerTranslationError) {
 
 ApolloComposerTranslationPayload *ApolloComposerTranslationPrepare(NSString *text);
 
-// Puts the protected spans and the outer whitespace back. nil, with *error set,
-// when a placeholder is missing, repeated, made up or no longer whole.
+// Puts the protected spans, the spoilers and the outer whitespace back. `answers`
+// has one for each of the payload's engineTexts. Bold, italic or strikethrough
+// that no longer surrounds words is left out. nil, with *error set, when any
+// other placeholder is missing, repeated, made up or no longer whole.
 NSString *_Nullable ApolloComposerTranslationFinish(ApolloComposerTranslationPayload *payload,
-                                                    NSString *engineOutput,
+                                                    NSArray<NSString *> *answers,
                                                     NSError *_Nullable *_Nullable error);
 
 // A language model sometimes wraps its answer: quotes, a code fence, the

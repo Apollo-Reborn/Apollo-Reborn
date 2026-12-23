@@ -20,9 +20,11 @@
 //            Translation provider (Google / Microsoft / LibreTranslate, with
 //            its usual fallback). When the provider is Apple, it never goes
 //            online, and Apple Translate may offer its download sheet instead.
-//   ai / apple / online — only that one.
+//   ai / apple / online — only that one (online is the Translation provider,
+//            which is Apple Translate when that's the one chosen).
 // Links, u/ and r/ names, code, GIFs and Markdown markers never reach an engine
-// (ApolloComposerTranslateText); an engine that loses one fails over to the next.
+// (ApolloComposerTranslateText), and a spoiler's words go out on their own; an
+// engine that loses one fails over to the next.
 //
 // The text is replaced through UITextInput, so the keyboard's Undo puts the
 // original back too. Nothing is sent anywhere until a language is picked.
@@ -359,46 +361,14 @@ static CGFloat ApolloComposerTranslateBarTopInHost(UIView *bar, UIView *host) {
     return [host convertPoint:inHostWindow fromView:nil].y;
 }
 
-static void ApolloComposerTranslateShowNote(UIView *input, UIView *bar, NSString *title, NSString *detail,
+static void ApolloComposerTranslateFillNote(ApolloComposerTranslatePill *pill, NSString *title, NSString *detail,
                                             BOOL busy, BOOL error) {
-    UIView *host = ApolloComposerTranslatePillHost(input);
-    if (!host || !host.window) return;
-    ApolloComposerTranslatePill *pill = objc_getAssociatedObject(host, &kApolloComposerTranslatePillKey);
-    if (!pill || pill.superview != host) {
-        [pill removeFromSuperview];
-        pill = [ApolloComposerTranslatePill new];
-        [host addSubview:pill];
-        pill.bottom = [pill.bottomAnchor constraintEqualToAnchor:host.topAnchor constant:host.bounds.size.height - 80.0];
-        [NSLayoutConstraint activateConstraints:@[
-            pill.bottom,
-            [pill.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
-            [pill.leadingAnchor constraintGreaterThanOrEqualToAnchor:host.safeAreaLayoutGuide.leadingAnchor constant:24.0],
-            [pill.trailingAnchor constraintLessThanOrEqualToAnchor:host.safeAreaLayoutGuide.trailingAnchor constant:-24.0],
-        ]];
-        objc_setAssociatedObject(host, &kApolloComposerTranslatePillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [host bringSubviewToFront:pill];
-
     pill.titleLabel.text = title;
     pill.detailLabel.text = detail;
     pill.detailLabel.hidden = detail.length == 0;
     pill.titleLabel.textColor = error ? [UIColor colorWithRed:1.0 green:0.55 blue:0.52 alpha:1.0] : UIColor.whiteColor;
     if (busy) [pill.spinner startAnimating];
     else [pill.spinner stopAnimating];
-
-    // Above the button row; with no row (a post's title), just under the
-    // text, where the keyboard can't cover it.
-    CGFloat barTop = bar ? ApolloComposerTranslateBarTopInHost(bar, host) : -1.0;
-    if (barTop > 0.0) {
-        pill.bottom.constant = barTop - 10.0;
-    } else if (!bar && input.window == host.window) {
-        CGFloat inputBottom = CGRectGetMaxY([input convertRect:input.bounds toView:host]);
-        CGFloat height = [pill systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
-        pill.bottom.constant = inputBottom + 10.0 + height;
-    } else {
-        pill.bottom.constant = host.bounds.size.height - host.safeAreaInsets.bottom - 12.0;
-    }
-    [host layoutIfNeeded];
 
     NSUInteger token = ++pill.token;
     [UIView animateWithDuration:0.2 animations:^{ pill.alpha = 1.0; }];
@@ -416,6 +386,44 @@ static void ApolloComposerTranslateShowNote(UIView *input, UIView *bar, NSString
             if (strong.token == token) [strong.spinner stopAnimating];
         }];
     });
+}
+
+static ApolloComposerTranslatePill *ApolloComposerTranslateShowNote(UIView *input, UIView *bar, NSString *title,
+                                                                    NSString *detail, BOOL busy, BOOL error) {
+    UIView *host = ApolloComposerTranslatePillHost(input);
+    if (!host || !host.window) return nil;
+    ApolloComposerTranslatePill *pill = objc_getAssociatedObject(host, &kApolloComposerTranslatePillKey);
+    if (!pill || pill.superview != host) {
+        [pill removeFromSuperview];
+        pill = [ApolloComposerTranslatePill new];
+        [host addSubview:pill];
+        pill.bottom = [pill.bottomAnchor constraintEqualToAnchor:host.topAnchor constant:host.bounds.size.height - 80.0];
+        [NSLayoutConstraint activateConstraints:@[
+            pill.bottom,
+            [pill.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
+            [pill.leadingAnchor constraintGreaterThanOrEqualToAnchor:host.safeAreaLayoutGuide.leadingAnchor constant:24.0],
+            [pill.trailingAnchor constraintLessThanOrEqualToAnchor:host.safeAreaLayoutGuide.trailingAnchor constant:-24.0],
+        ]];
+        objc_setAssociatedObject(host, &kApolloComposerTranslatePillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [host bringSubviewToFront:pill];
+
+    ApolloComposerTranslateFillNote(pill, title, detail, busy, error);
+
+    // Above the button row; with no row (a post's title), just under the
+    // text, where the keyboard can't cover it.
+    CGFloat barTop = bar ? ApolloComposerTranslateBarTopInHost(bar, host) : -1.0;
+    if (barTop > 0.0) {
+        pill.bottom.constant = barTop - 10.0;
+    } else if (!bar && input.window == host.window) {
+        CGFloat inputBottom = CGRectGetMaxY([input convertRect:input.bounds toView:host]);
+        CGFloat height = [pill systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
+        pill.bottom.constant = inputBottom + 10.0 + height;
+    } else {
+        pill.bottom.constant = host.bounds.size.height - host.safeAreaInsets.bottom - 12.0;
+    }
+    [host layoutIfNeeded];
+    return pill;
 }
 
 #pragma mark - Engines
@@ -437,6 +445,10 @@ typedef NS_ENUM(NSInteger, ApolloComposerTranslateEngine) {
 @property (nonatomic, copy) NSString *targetCode;
 @property (nonatomic) NSUInteger generation;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *engines;
+// The current engine's answers so far, one for each of the payload's engineTexts.
+@property (nonatomic, strong) NSMutableArray<NSString *> *answers;
+@property (nonatomic, weak) ApolloComposerTranslatePill *note;   // "Translating…"
+@property (nonatomic) NSUInteger noteToken;
 @property (nonatomic, strong) NSError *lastError;
 @property (nonatomic) ApolloComposerTranslateEngine lastEngine;
 @end
@@ -485,7 +497,8 @@ static NSString *ApolloComposerTranslateFailureDetail(ApolloComposerTranslateReq
     NSError *error = request.lastError;
     NSString *target = ApolloComposerTranslateLanguageName(request.targetCode);
     if ([error.domain isEqualToString:ApolloComposerTranslationErrorDomain]) {
-        return @"The translation lost a link or some formatting";
+        return error.code == ApolloComposerTranslationErrorEmpty ? @"No translation came back"
+                                                                 : @"The translation lost a link or some formatting";
     }
     if (request.lastEngine == ApolloComposerTranslateEngineModel) {
         switch (error.code) {
@@ -503,27 +516,45 @@ static NSString *ApolloComposerTranslateFailureDetail(ApolloComposerTranslateReq
 
 static void ApolloComposerTranslateRunNextEngine(ApolloComposerTranslateRequest *request);
 
+// Whether `input` is on screen, or on a screen that another one covers for now:
+// a post's title while its body is being written, or any field under the photo
+// picker. NO once its screen was left or closed.
+static BOOL ApolloComposerTranslateInputIsOpen(UIView *input) {
+    if (!input) return NO;
+    if (input.window) return YES;
+    UIViewController *controller = ApolloComposerTranslateOwningController(input);
+    UINavigationController *navigation = controller.navigationController;
+    if (!navigation || !(navigation.viewIfLoaded.window || navigation.presentedViewController)) return NO;
+    while (controller && controller.parentViewController != navigation) controller = controller.parentViewController;
+    return controller != nil;
+}
+
 static BOOL ApolloComposerTranslateIsCurrent(ApolloComposerTranslateRequest *request) {
     UIView<UITextInput> *input = request.input;
-    if (!input || !input.window) return NO;
+    if (!ApolloComposerTranslateInputIsOpen(input)) return NO;
     NSNumber *generation = objc_getAssociatedObject(input, &kApolloComposerTranslateGenerationKey);
     return generation.unsignedIntegerValue == request.generation;
 }
 
-static void ApolloComposerTranslateSetBusy(ApolloComposerTranslateRequest *request, BOOL busy) {
-    UIButton *button = request.button;
+static void ApolloComposerTranslateSetButtonBusy(UIButton *button, BOOL busy) {
     if (!button) return;
     button.alpha = busy ? 0.4 : 1.0;
     ApolloComposerGlassToolbarSetNeedsSync(button);
 }
 
+// An answer nobody waits for: the user picked again or put the original back
+// (the note has moved on), or left the editor, which its note then says.
+static void ApolloComposerTranslateDrop(ApolloComposerTranslateRequest *request) {
+    ApolloLog(@"[ComposerTranslate] dropped a translation: a newer request, or the editor closed");
+    ApolloComposerTranslatePill *note = request.note;
+    if (!note.window || note.token != request.noteToken) return;
+    ApolloComposerTranslateSetButtonBusy(request.button, NO);
+    ApolloComposerTranslateFillNote(note, @"Translation Not Applied", @"The editor closed before it was ready", NO, YES);
+}
+
 static void ApolloComposerTranslateFinish(ApolloComposerTranslateRequest *request, NSString *translatedPart, NSString *engineName) {
-    if (!ApolloComposerTranslateIsCurrent(request)) {
-        ApolloLog(@"[ComposerTranslate] dropped a finished translation: a newer request or the composer closed");
-        return;
-    }
     UIView<UITextInput> *input = request.input;
-    ApolloComposerTranslateSetBusy(request, NO);
+    ApolloComposerTranslateSetButtonBusy(request.button, NO);
     NSString *target = ApolloComposerTranslateLanguageName(request.targetCode);
     NSString *current = ApolloComposerTranslateInputText(input);
     if (![current isEqualToString:request.fullText]) {
@@ -551,7 +582,10 @@ static void ApolloComposerTranslateFinish(ApolloComposerTranslateRequest *reques
         [(UITextField *)input sendActionsForControlEvents:UIControlEventEditingChanged];
     }
     NSString *translatedFull = ApolloComposerTranslateInputText(input);
-    objc_setAssociatedObject(input, &kApolloComposerTranslateUndoKey, @[ request.fullText, translatedFull ],
+    // Translating a translation: Show Original still means what the user wrote.
+    NSArray<NSString *> *undo = objc_getAssociatedObject(input, &kApolloComposerTranslateUndoKey);
+    NSString *written = undo.count == 2 && [undo[1] isEqualToString:request.fullText] ? undo[0] : request.fullText;
+    objc_setAssociatedObject(input, &kApolloComposerTranslateUndoKey, @[ written, translatedFull ],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloComposerTranslateRememberLanguage(request.targetCode);
     ApolloLog(@"[ComposerTranslate] applied %lu -> %lu chars, %@ -> %@ via %@",
@@ -561,24 +595,34 @@ static void ApolloComposerTranslateFinish(ApolloComposerTranslateRequest *reques
 }
 
 static void ApolloComposerTranslateFail(ApolloComposerTranslateRequest *request) {
-    if (!ApolloComposerTranslateIsCurrent(request)) return;
-    ApolloComposerTranslateSetBusy(request, NO);
+    ApolloComposerTranslateSetButtonBusy(request.button, NO);
     NSString *detail = request.lastError ? ApolloComposerTranslateFailureDetail(request) : @"No translation engine is available";
     ApolloLog(@"[ComposerTranslate] failed %@ -> %@: %@ (%@ #%ld)", request.sourceCode ?: @"?", request.targetCode,
               detail, request.lastError.domain ?: @"-", (long)request.lastError.code);
     ApolloComposerTranslateShowNote(request.input, request.bar, @"Couldn't Translate", detail, NO, YES);
 }
 
-// One engine's answer: placeholders back in, or on to the next engine.
+static void ApolloComposerTranslateRunEngine(ApolloComposerTranslateRequest *request, ApolloComposerTranslateEngine engine);
+
+// One engine's answer: on to its next text, placeholders back in after the last
+// one, or on to the next engine.
 static void ApolloComposerTranslateEngineAnswered(ApolloComposerTranslateRequest *request, ApolloComposerTranslateEngine engine,
                                                   NSString *output, NSString *engineName, NSError *error) {
-    if (!ApolloComposerTranslateIsCurrent(request)) return;
+    if (!ApolloComposerTranslateIsCurrent(request)) {
+        ApolloComposerTranslateDrop(request);
+        return;
+    }
     request.lastEngine = engine;
     if (output.length > 0) {
-        NSString *answer = engine == ApolloComposerTranslateEngineModel
-            ? ApolloComposerTranslationCleanModelOutput(output, request.payload.engineText) : output;
+        NSArray<NSString *> *texts = request.payload.engineTexts;
+        [request.answers addObject:engine == ApolloComposerTranslateEngineModel
+            ? ApolloComposerTranslationCleanModelOutput(output, texts[request.answers.count]) : output];
+        if (request.answers.count < texts.count) {
+            ApolloComposerTranslateRunEngine(request, engine);
+            return;
+        }
         NSError *finishError = nil;
-        NSString *restored = ApolloComposerTranslationFinish(request.payload, answer, &finishError);
+        NSString *restored = ApolloComposerTranslationFinish(request.payload, request.answers, &finishError);
         if (restored) {
             ApolloComposerTranslateFinish(request, restored, engineName);
             return;
@@ -592,14 +636,19 @@ static void ApolloComposerTranslateEngineAnswered(ApolloComposerTranslateRequest
 }
 
 static void ApolloComposerTranslateRunNextEngine(ApolloComposerTranslateRequest *request) {
-    if (!ApolloComposerTranslateIsCurrent(request)) return;
     if (request.engines.count == 0) {
         ApolloComposerTranslateFail(request);
         return;
     }
     ApolloComposerTranslateEngine engine = (ApolloComposerTranslateEngine)request.engines.firstObject.integerValue;
     [request.engines removeObjectAtIndex:0];
-    NSString *text = request.payload.engineText;
+    request.answers = [NSMutableArray array];
+    ApolloComposerTranslateRunEngine(request, engine);
+}
+
+// Asks `engine` for the payload's next text.
+static void ApolloComposerTranslateRunEngine(ApolloComposerTranslateRequest *request, ApolloComposerTranslateEngine engine) {
+    NSString *text = request.payload.engineTexts[request.answers.count];
     NSString *target = request.targetCode;
 
     switch (engine) {
@@ -630,7 +679,10 @@ static void ApolloComposerTranslateRunNextEngine(ApolloComposerTranslateRequest 
             BOOL mayDownload = [ApolloComposerTranslateEngineSetting() isEqualToString:@"apple"] ||
                                [sTranslationProvider isEqualToString:@"apple"];
             [ApolloComposerTranslator appleStatusFrom:source to:target completion:^(NSInteger status) {
-                if (!ApolloComposerTranslateIsCurrent(request)) return;
+                if (!ApolloComposerTranslateIsCurrent(request)) {
+                    ApolloComposerTranslateDrop(request);
+                    return;
+                }
                 if (status == 0 || (status == 1 && !mayDownload)) {
                     NSString *message = status == 0
                         ? [NSString stringWithFormat:@"Apple Translate can't translate %@ to %@",
@@ -668,14 +720,14 @@ static NSMutableArray<NSNumber *> *ApolloComposerTranslateEngineOrder(NSString *
     BOOL providerIsApple = [sTranslationProvider isEqualToString:@"apple"];
     if ([setting isEqualToString:@"ai"]) {
         [engines addObject:@(ApolloComposerTranslateEngineModel)];
-    } else if ([setting isEqualToString:@"apple"]) {
+    } else if ([setting isEqualToString:@"apple"] || ([setting isEqualToString:@"online"] && providerIsApple)) {
+        // Apple as the Primary Provider means "keep it on the phone".
         [engines addObject:@(ApolloComposerTranslateEngineApple)];
     } else if ([setting isEqualToString:@"online"]) {
         [engines addObject:@(ApolloComposerTranslateEngineOnline)];
     } else {
         if (ApolloComposerTranslateModelWorthTrying(targetCode)) [engines addObject:@(ApolloComposerTranslateEngineModel)];
         if (ApolloComposerTranslateAppleSupported()) [engines addObject:@(ApolloComposerTranslateEngineApple)];
-        // Apple as the provider means "keep it on the phone".
         if (!providerIsApple) [engines addObject:@(ApolloComposerTranslateEngineOnline)];
     }
     return engines;
@@ -739,8 +791,10 @@ static void ApolloComposerTranslateStart(UIView *bar, UIButton *button, UIView<U
               selectionOnly ? @"selection" : @"text", (unsigned long)part.length, (unsigned long)payload.placeholders.count,
               request.sourceCode ?: @"?", confidence, targetCode, ApolloComposerTranslateEngineSetting(),
               [request.engines componentsJoinedByString:@","]);
-    ApolloComposerTranslateSetBusy(request, YES);
-    ApolloComposerTranslateShowNote(input, bar, [NSString stringWithFormat:@"Translating to %@…", targetName], nil, YES, NO);
+    ApolloComposerTranslateSetButtonBusy(button, YES);
+    request.note = ApolloComposerTranslateShowNote(input, bar, [NSString stringWithFormat:@"Translating to %@…", targetName],
+                                                   nil, YES, NO);
+    request.noteToken = request.note.token;
     ApolloComposerTranslateRunNextEngine(request);
 }
 
@@ -750,7 +804,8 @@ static void ApolloComposerTranslateShowOriginal(UIView *bar, UIView<UITextInput>
     if (undo.count != 2 || ![current isEqualToString:undo[1]]) return;
     UITextRange *all = [input textRangeFromPosition:input.beginningOfDocument toPosition:input.endOfDocument];
     if (!all) return;
-    // A newer request must not land on top of the restored text.
+    // A request still running must not land on top of the restored text.
+    ApolloComposerTranslateSetButtonBusy(objc_getAssociatedObject(bar, &kApolloComposerTranslateButtonKey), NO);
     NSNumber *previous = objc_getAssociatedObject(input, &kApolloComposerTranslateGenerationKey);
     objc_setAssociatedObject(input, &kApolloComposerTranslateGenerationKey, @(previous.unsignedIntegerValue + 1),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -842,7 +897,8 @@ static NSArray<UIMenuElement *> *ApolloComposerTranslateMenuElementsForInput(UIV
 
     NSMutableArray<NSDictionary<NSString *, NSString *> *> *options = [NSMutableArray array];
     for (NSDictionary<NSString *, NSString *> *option in ApolloTranslationLanguageOptions()) {
-        if ([option[@"code"] length] > 0 && ![option[@"code"] isEqualToString:source]) [options addObject:option];
+        // Every one, the text's own included: that guess is only right most of the time.
+        if ([option[@"code"] length] > 0) [options addObject:option];
     }
     [options sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
