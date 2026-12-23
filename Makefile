@@ -216,6 +216,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloNewVideoPost.xm \
     $(SRC_DIR)/ApolloPhotoPostComposerScrollFix.xm \
     $(SRC_DIR)/ApolloMarkdownToolbarGif.xm \
+    $(SRC_DIR)/ApolloNativeGiphyComment.m \
     $(SRC_DIR)/ApolloComposerToolbarTint.xm \
     $(SRC_DIR)/ApolloComposerGlassToolbar.xm \
     $(SRC_DIR)/ApolloComposerLayout.xm \
