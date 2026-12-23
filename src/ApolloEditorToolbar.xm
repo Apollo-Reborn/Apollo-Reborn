@@ -28,13 +28,6 @@ static NSString *const kApolloEditorToolbarImageGateIdentifier = @"apollo-tweak-
 static NSString *const kApolloEditorToolbarTranslateIdentifier = @"apollo-tweak-translate-button";
 static NSString *const kApolloEditorToolbarButtonIdentifierPrefix = @"apollo-editor-toolbar.";
 
-// Where the row's first button starts and its last one ends, and the buttons'
-// size (QuickBarKeyboardView.nib and the GIF button's spacing).
-static const CGFloat kApolloEditorToolbarLeadingInset = 17.0;
-static const CGFloat kApolloEditorToolbarTrailingInset = 4.0;
-static const CGFloat kApolloEditorToolbarSlotWidth = 36.0;
-// Apollo's six buttons, the GIF one and •••.
-static const NSUInteger kApolloEditorToolbarUsualSlots = 8;
 static const CGFloat kApolloEditorToolbarParkedOffset = -10000.0;
 
 static char kApolloEditorToolbarRowKey;
@@ -147,23 +140,6 @@ static UIView *ApolloEditorToolbarBarContaining(UIView *view) {
     return nil;
 }
 
-NSUInteger ApolloEditorToolbarSlotsForWidth(CGFloat width) {
-    CGFloat available = width - kApolloEditorToolbarLeadingInset - kApolloEditorToolbarTrailingInset;
-    return available > 0.0 ? (NSUInteger)floor(available / kApolloEditorToolbarSlotWidth) : 0;
-}
-
-NSArray<NSNumber *> *ApolloEditorToolbarSlotOffsets(CGFloat width, NSUInteger count, BOOL endsWithMore) {
-    CGFloat span = width - kApolloEditorToolbarLeadingInset - kApolloEditorToolbarTrailingInset - kApolloEditorToolbarSlotWidth;
-    CGFloat usualStep = span / (CGFloat)(kApolloEditorToolbarUsualSlots - 1);
-    CGFloat step = count > 1 ? MIN(span / (CGFloat)(count - 1), usualStep) : 0.0;
-    NSMutableArray<NSNumber *> *offsets = [NSMutableArray array];
-    for (NSUInteger i = 0; i < count; i++) {
-        BOOL last = endsWithMore && i + 1 == count;
-        [offsets addObject:@(kApolloEditorToolbarLeadingInset + (last ? span : step * (CGFloat)i))];
-    }
-    return offsets;
-}
-
 BOOL ApolloEditorToolbarOwnsRow(UIView *view) {
     return !IsLiquidGlass() && ApolloEditorToolbarIsCustomized() && ApolloEditorToolbarBarContaining(view);
 }
@@ -243,7 +219,7 @@ static void ApolloEditorToolbarLayOutRow(UIView *bar, ApolloEditorToolbarRow *ro
     }
     if (menuIDs.count > 0) [slots addObject:more];
 
-    CGFloat slotWidth = kApolloEditorToolbarSlotWidth;
+    CGFloat slotWidth = ApolloEditorToolbarSlotWidth;
     NSArray<NSNumber *> *offsets = ApolloEditorToolbarSlotOffsets(width, slots.count, menuIDs.count > 0);
     for (NSUInteger i = 0; i < slots.count; i++) {
         UIView *slot = slots[i];
@@ -346,6 +322,16 @@ static BOOL ApolloEditorToolbarOpenButtonMenu(UIView *bar, UIControl *control) {
     return YES;
 }
 
+// The row's own button for an item that sits in •••, parked off the row.
+static UIControl *ApolloEditorToolbarControlForItem(UIView *bar, NSString *itemID) {
+    UIView *container = ApolloSendObject(bar, @selector(mainActionButtonsView));
+    for (UIView *subview in container.subviews) {
+        if ([subview isKindOfClass:[UIControl class]] &&
+            [ApolloEditorToolbarItemIDForControl(bar, (UIControl *)subview) isEqualToString:itemID]) return (UIControl *)subview;
+    }
+    return nil;
+}
+
 static NSArray<ApolloActionMenuSpec *> *ApolloEditorToolbarSheetRows(UIView *bar, NSArray<NSString *> *itemIDs) {
     NSMutableArray<ApolloActionMenuSpec *> *rows = [NSMutableArray array];
     __weak UIView *weakBar = bar;
@@ -357,6 +343,13 @@ static NSArray<ApolloActionMenuSpec *> *ApolloEditorToolbarSheetRows(UIView *bar
         row.title = ^NSString *(__unused id controller, __unused UITableViewCell *donor) { return item.title; };
         row.image = ^UIImage *(__unused id controller, __unused UITableViewCell *donor) { return ApolloEditorToolbarIcon(itemID); };
         row.legacyDismissesSheet = YES;
+        // Photo and GIF fade where the subreddit doesn't take them, and a tap says
+        // why (ApolloMarkdownToolbarGif.xm). Their rows here do both too.
+        row.dimmed = ^BOOL(__unused id controller) {
+            UIView *strongBar = weakBar;
+            UIControl *control = strongBar && item.actionKind == NSNotFound ? ApolloEditorToolbarControlForItem(strongBar, itemID) : nil;
+            return control && control.alpha < 1.0;
+        };
         row.perform = ^(__unused id controller) {
             UIView *strongBar = weakBar;
             if (!strongBar.window) return;
@@ -364,15 +357,8 @@ static NSArray<ApolloActionMenuSpec *> *ApolloEditorToolbarSheetRows(UIView *bar
                 ApolloEditorToolbarPerformMoreAction(strongBar, strongBar, item.actionKind);
                 return;
             }
-            UIView *container = ApolloSendObject(strongBar, @selector(mainActionButtonsView));
-            for (UIView *subview in container.subviews) {
-                if (![subview isKindOfClass:[UIControl class]] ||
-                    ![ApolloEditorToolbarItemIDForControl(strongBar, (UIControl *)subview) isEqualToString:itemID]) continue;
-                if (!ApolloEditorToolbarOpenButtonMenu(strongBar, (UIControl *)subview)) {
-                    ApolloEditorToolbarPressControl(strongBar, (UIControl *)subview);
-                }
-                return;
-            }
+            UIControl *control = ApolloEditorToolbarControlForItem(strongBar, itemID);
+            if (control && !ApolloEditorToolbarOpenButtonMenu(strongBar, control)) ApolloEditorToolbarPressControl(strongBar, control);
         };
         [rows addObject:row];
     }

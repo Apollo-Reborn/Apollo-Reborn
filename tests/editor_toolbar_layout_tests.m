@@ -120,6 +120,91 @@ static void TestPlaces(void) {
     CheckSplit(All(), 40, Join(All()), @"", @"all in the row");
 }
 
+// One saved order serves both looks. The classic screen's two lists can't show
+// how the row and the menu mix on glass, so a drag there mustn't change it.
+static void TestGlassOrderSurvivesClassic(void) {
+    NSArray *row = IDs(kRow), *menu = IDs(kMenu);
+    ApolloEditorToolbarReset();
+    NSMutableArray *glass = [All() mutableCopy];
+    [glass removeObject:@"quote"];
+    [glass insertObject:@"quote" atIndex:0];
+    [glass removeObject:@"code"];
+    [glass insertObject:@"code" atIndex:3];
+    ApolloEditorToolbarSetOrder(glass);
+    NSString *arranged = Join(ApolloEditorToolbarOrder());
+    CHECK([arranged hasPrefix:@"quote photo gif code link bold italic"], @"arranged on glass: %@", arranged);
+
+    // Saving what the classic screen shows, untouched, changes nothing.
+    NSArray *(^shown)(BOOL) = ^NSArray *(BOOL inMenu) {
+        return [ApolloEditorToolbarOrder() filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *itemID, __unused NSDictionary *b) {
+            return ApolloEditorToolbarItemIsInMenu(itemID) == inMenu;
+        }]];
+    };
+    ApolloEditorToolbarSetRowAndMenu(shown(NO), shown(YES));
+    CHECK([Join(ApolloEditorToolbarOrder()) isEqualToString:arranged], @"untouched: %@", Join(ApolloEditorToolbarOrder()));
+
+    // Bold dragged before Photo on classic: Quote stays up front on glass.
+    NSMutableArray *dragged = [shown(NO) mutableCopy];
+    [dragged removeObject:@"bold"];
+    [dragged insertObject:@"bold" atIndex:0];
+    NSArray *before = shown(YES);
+    ApolloEditorToolbarSetRowAndMenu(dragged, before);
+    CHECK([Join(ApolloEditorToolbarOrder()) hasPrefix:@"quote bold photo code gif link italic"], @"a drag in the row: %@", Join(ApolloEditorToolbarOrder()));
+    CHECK([shown(NO) isEqualToArray:dragged] && [shown(YES) isEqualToArray:before], @"classic shows what was dragged");
+
+    // Quote dragged into the row, after Bold: next to its new neighbor.
+    [dragged insertObject:@"quote" atIndex:1];
+    NSMutableArray *less = [before mutableCopy];
+    [less removeObject:@"quote"];
+    ApolloEditorToolbarSetRowAndMenu(dragged, less);
+    CHECK([Join(ApolloEditorToolbarOrder()) hasPrefix:@"bold quote photo code gif"], @"a drag out of the menu: %@", Join(ApolloEditorToolbarOrder()));
+    CHECK([shown(NO) isEqualToArray:dragged] && [shown(YES) isEqualToArray:less], @"classic shows it in the row");
+
+    // From the default, each drag and its way back end at the default.
+    for (NSString *moved in @[ @"photo", @"bold", @"user", @"preview", @"quote", @"spongetext" ]) {
+        for (NSNumber *atFront in @[ @YES, @NO ]) {
+            ApolloEditorToolbarReset();
+            BOOL fromRow = [row containsObject:moved];
+            NSMutableArray *newRow = [row mutableCopy], *newMenu = [menu mutableCopy];
+            [newRow removeObject:moved];
+            [newMenu removeObject:moved];
+            NSMutableArray *target = fromRow ? newMenu : newRow;
+            [target insertObject:moved atIndex:atFront.boolValue ? 0 : target.count];
+            ApolloEditorToolbarSetRowAndMenu(newRow, newMenu);
+            CHECK([shown(NO) isEqualToArray:newRow] && [shown(YES) isEqualToArray:newMenu], @"%@ moved over: %@", moved, Join(ApolloEditorToolbarOrder()));
+            ApolloEditorToolbarSetRowAndMenu(row, menu);
+            CHECK(!ApolloEditorToolbarHasCustomOrder(), @"%@ moved back is the default: %@", moved, Join(ApolloEditorToolbarOrder()));
+        }
+    }
+    ApolloEditorToolbarReset();
+}
+
+static void TestSpacing(void) {
+    // iPhone SE, mini, 17, Pro Max: Apollo's own row has eight.
+    NSDictionary *slots = @{ @320: @8, @375: @9, @390: @10, @440: @11, @0: @0, @20: @0 };
+    for (NSNumber *width in slots) {
+        NSUInteger got = ApolloEditorToolbarSlotsForWidth(width.doubleValue);
+        CHECK(got == [slots[width] unsignedIntegerValue], @"%@ pt holds %lu", width, (unsigned long)got);
+    }
+    for (NSNumber *width in @[ @320, @375, @390, @440 ]) {
+        CGFloat trailing = width.doubleValue - ApolloEditorToolbarSlotWidth - 4.0;
+        for (NSUInteger count = 1; count <= ApolloEditorToolbarSlotsForWidth(width.doubleValue); count++) {
+            NSArray<NSNumber *> *offsets = ApolloEditorToolbarSlotOffsets(width.doubleValue, count, YES);
+            CHECK(offsets.count == count && fabs(offsets.lastObject.doubleValue - trailing) < 0.01,
+                  @"%@ pt, %lu: ••• ends the row (%@)", width, (unsigned long)count, offsets.lastObject);
+            for (NSUInteger i = 1; i < count; i++) {
+                CHECK(offsets[i].doubleValue - offsets[i - 1].doubleValue >= ApolloEditorToolbarSlotWidth - 0.01,
+                      @"%@ pt, %lu: buttons %lu and %lu don't overlap", width, (unsigned long)count, (unsigned long)i - 1, (unsigned long)i);
+            }
+        }
+        // Few buttons keep the usual gap instead of spreading over the row.
+        NSArray<NSNumber *> *usual = ApolloEditorToolbarSlotOffsets(width.doubleValue, 8, NO);
+        NSArray<NSNumber *> *few = ApolloEditorToolbarSlotOffsets(width.doubleValue, 3, NO);
+        CHECK(fabs(few[2].doubleValue - usual[2].doubleValue) < 0.01, @"%@ pt: three buttons sit where the first three of eight do", width);
+    }
+    CHECK(ApolloEditorToolbarSlotOffsets(390.0, 0, NO).count == 0, @"an empty row");
+}
+
 static void TestOverflow(void) {
     ApolloEditorToolbarReset();
     ApolloEditorToolbarSetRowAndMenu(All(), @[]);
@@ -205,6 +290,8 @@ int main(void) {
         TestHide();
         TestOrder();
         TestPlaces();
+        TestGlassOrderSurvivesClassic();
+        TestSpacing();
         TestOverflow();
         TestUnknown();
         TestTranslate();

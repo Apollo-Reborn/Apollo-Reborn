@@ -68,6 +68,14 @@ void ApolloEditorToolbarSplit(NSArray<NSString *> *offered, NSUInteger slots,
                               NSArray<NSString *> *_Nonnull *_Nonnull outRow,
                               NSArray<NSString *> *_Nonnull *_Nonnull outMenu);
 
+/// Classic: how many buttons, ••• included, fit in a bar this wide.
+NSUInteger ApolloEditorToolbarSlotsForWidth(CGFloat width);
+/// Classic: each slot's leading edge. Buttons start at the left, never further
+/// apart than in Apollo's own row, and ••• keeps its spot at the right.
+NSArray<NSNumber *> *ApolloEditorToolbarSlotOffsets(CGFloat width, NSUInteger count, BOOL endsWithMore);
+// One slot's width in the classic row.
+extern const CGFloat ApolloEditorToolbarSlotWidth;
+
 void ApolloEditorToolbarSetOrder(NSArray<NSString *> *order);
 // Classic: the row's buttons and the ••• menu's, each in order.
 void ApolloEditorToolbarSetRowAndMenu(NSArray<NSString *> *row, NSArray<NSString *> *menu);

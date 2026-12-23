@@ -24,11 +24,6 @@ id _Nullable ApolloEditorToolbarCaptureMoreSheet(UIView *_Nullable bar, UIView *
 /// fresh sheet, so the row acts on the current text and selection.
 void ApolloEditorToolbarPerformMoreAction(UIView *_Nullable bar, UIView *source, NSUInteger actionKind);
 
-/// Classic: how many buttons, ••• included, fit in a bar this wide.
-NSUInteger ApolloEditorToolbarSlotsForWidth(CGFloat width);
-/// Classic: each slot's leading edge. Buttons start at the left, never further
-/// apart than in Apollo's own row, and ••• keeps its spot at the right.
-NSArray<NSNumber *> *ApolloEditorToolbarSlotOffsets(CGFloat width, NSUInteger count, BOOL endsWithMore);
 /// Classic: whether this lays out the bar's row right now. The GIF button's
 /// spacing (ApolloMarkdownToolbarGif) leaves such a row alone.
 BOOL ApolloEditorToolbarOwnsRow(UIView *_Nullable view);

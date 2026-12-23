@@ -251,6 +251,33 @@ void ApolloEditorToolbarSplit(NSArray<NSString *> *offered, NSUInteger slots,
     *outMenu = menu;
 }
 
+#pragma mark - The classic row's spacing
+
+// Where the row's first button starts and its last one ends, and the buttons'
+// size (QuickBarKeyboardView.nib and the GIF button's spacing).
+static const CGFloat kApolloEditorToolbarLeadingInset = 17.0;
+static const CGFloat kApolloEditorToolbarTrailingInset = 4.0;
+const CGFloat ApolloEditorToolbarSlotWidth = 36.0;
+// Apollo's six buttons, the GIF one and •••.
+static const NSUInteger kApolloEditorToolbarUsualSlots = 8;
+
+NSUInteger ApolloEditorToolbarSlotsForWidth(CGFloat width) {
+    CGFloat available = width - kApolloEditorToolbarLeadingInset - kApolloEditorToolbarTrailingInset;
+    return available > 0.0 ? (NSUInteger)floor(available / ApolloEditorToolbarSlotWidth) : 0;
+}
+
+NSArray<NSNumber *> *ApolloEditorToolbarSlotOffsets(CGFloat width, NSUInteger count, BOOL endsWithMore) {
+    CGFloat span = width - kApolloEditorToolbarLeadingInset - kApolloEditorToolbarTrailingInset - ApolloEditorToolbarSlotWidth;
+    CGFloat usualStep = span / (CGFloat)(kApolloEditorToolbarUsualSlots - 1);
+    CGFloat step = count > 1 ? MIN(span / (CGFloat)(count - 1), usualStep) : 0.0;
+    NSMutableArray<NSNumber *> *offsets = [NSMutableArray array];
+    for (NSUInteger i = 0; i < count; i++) {
+        BOOL last = endsWithMore && i + 1 == count;
+        [offsets addObject:@(kApolloEditorToolbarLeadingInset + (last ? span : step * (CGFloat)i))];
+    }
+    return offsets;
+}
+
 #pragma mark - Changing
 
 void ApolloEditorToolbarSetOrder(NSArray<NSString *> *order) {
@@ -260,10 +287,43 @@ void ApolloEditorToolbarSetOrder(NSArray<NSString *> *order) {
                              ApolloEditorToolbarHiddenInLayout(layout), ApolloEditorToolbarMenuInLayout(layout));
 }
 
+// The one order behind both looks, after the classic screen rearranged its two
+// lists. The classic look only shows each list by itself, so how the two mix is
+// something only the glass look can set, and a drag here mustn't undo it (writing
+// the row and then the menu would send a Quote that glass has up front to the
+// back). Each list's buttons trade places among the ones that list already held;
+// a button that changed lists goes next to its new neighbor.
+static NSArray<NSString *> *ApolloEditorToolbarInterleave(NSArray<NSString *> *row, NSArray<NSString *> *menu,
+                                                          NSArray<NSString *> *order, NSSet<NSString *> *wasInMenu) {
+    NSMutableArray<NSString *> *stayedInRow = [NSMutableArray array], *stayedInMenu = [NSMutableArray array];
+    for (NSString *itemID in row) if (![wasInMenu containsObject:itemID]) [stayedInRow addObject:itemID];
+    for (NSString *itemID in menu) if ([wasInMenu containsObject:itemID]) [stayedInMenu addObject:itemID];
+
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    NSUInteger nextInRow = 0, nextInMenu = 0;
+    for (NSString *itemID in order) {
+        if ([stayedInRow containsObject:itemID]) [result addObject:stayedInRow[nextInRow++]];
+        else if ([stayedInMenu containsObject:itemID]) [result addObject:stayedInMenu[nextInMenu++]];
+    }
+    for (NSArray<NSString *> *list in @[row, menu]) {
+        for (NSUInteger i = 0; i < list.count; i++) {
+            if ([result containsObject:list[i]]) continue;
+            NSUInteger index = i > 0 ? [result indexOfObject:list[i - 1]] + 1 : NSNotFound;
+            for (NSUInteger j = i + 1; index == NSNotFound && j < list.count; j++) index = [result indexOfObject:list[j]];
+            [result insertObject:list[i] atIndex:index == NSNotFound ? result.count : index];
+        }
+    }
+    return result;
+}
+
 void ApolloEditorToolbarSetRowAndMenu(NSArray<NSString *> *row, NSArray<NSString *> *menu) {
     NSDictionary *layout = ApolloEditorToolbarStoredLayout();
-    NSArray<NSString *> *known = ApolloEditorToolbarStoredIDs(@{ kApolloEditorToolbarOrderKey: [row arrayByAddingObjectsFromArray:menu] },
-                                                              kApolloEditorToolbarOrderKey);
+    NSArray<NSString *> *listed = ApolloEditorToolbarStoredIDs(@{ kApolloEditorToolbarOrderKey: [row arrayByAddingObjectsFromArray:menu] },
+                                                               kApolloEditorToolbarOrderKey);
+    NSPredicate *inRow = [NSPredicate predicateWithFormat:@"SELF IN %@", row];
+    NSArray<NSString *> *known = ApolloEditorToolbarInterleave([listed filteredArrayUsingPredicate:inRow],
+                                                               [listed filteredArrayUsingPredicate:[NSCompoundPredicate notPredicateWithSubpredicate:inRow]],
+                                                               ApolloEditorToolbarOrderInLayout(layout), ApolloEditorToolbarMenuInLayout(layout));
     // One in neither list isn't offered right now and keeps its place.
     NSMutableSet<NSString *> *inMenu = [ApolloEditorToolbarMenuInLayout(layout) mutableCopy];
     [inMenu minusSet:[NSSet setWithArray:known]];
