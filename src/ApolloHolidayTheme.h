@@ -4,8 +4,10 @@
 // place for the seasonal extras, with a switch over all of them.
 //
 // The extras themselves are ApolloHolidaySnow (snowfall, the tab bar's snow
-// cap), ApolloHolidayTabIcons and the Holiday feed shortcut art in
-// ApolloFeedShortcutsAppearance. Each keeps its own setting. The theme as a
+// cap), ApolloHolidayTabIcons, the Holiday feed shortcut art in
+// ApolloFeedShortcutsAppearance, ApolloHolidayButtons, ApolloHolidayEffects
+// (loader, threads, jump button, holly) and ApolloHolidayLights. Each keeps its
+// own setting. The theme as a
 // whole has no setting of its own: it is on while any of them is, so the two
 // can never disagree.
 NS_ASSUME_NONNULL_BEGIN
@@ -18,6 +20,12 @@ typedef NS_ENUM(NSInteger, ApolloHolidayOption) {
     ApolloHolidayOptionSnowCap,
     ApolloHolidayOptionTabIcons,
     ApolloHolidayOptionListIcons,
+    ApolloHolidayOptionButtons,
+    ApolloHolidayOptionCrystalLoader,
+    ApolloHolidayOptionCandyCaneThreads,
+    ApolloHolidayOptionPeppermintJump,
+    ApolloHolidayOptionHollyFlairs,
+    ApolloHolidayOptionLights,
     ApolloHolidayOptionCount,
 };
 
