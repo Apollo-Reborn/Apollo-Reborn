@@ -260,11 +260,13 @@ static NSString *const UDKeyOpenLinksInBlueskyApp = @"OpenLinksInBlueskyApp";
 static NSString *const UDKeyOpenTwitterLinksViaNitter = @"OpenTwitterLinksViaNitter";
 static NSString *const UDKeyNitterInstanceHost = @"NitterInstanceHost";
 static NSString *const UDKeyCollapsePinnedComments = @"CollapsePinnedComments";
+// The old "Always Show" mode, which looked up every post opened. Only read at
+// launch, to move whoever had it on to the setting below (Tweak.xm).
 static NSString *const UDKeyShowDeletedComments = @"ShowDeletedComments";
 static NSString *const UDKeyTapToRevealDeletedComments = @"TapToRevealDeletedComments";
-// Passive mode: deleted comments stay off globally, but can be turned on for a
-// single comment thread from the comments "..." menu; the per-thread switch
-// resets when that thread is left. See ApolloDeletedCommentsMenu.xm.
+// Show Deleted Comments: puts the item in the comments "..." menu, which turns
+// them on for that one thread until it is left. Named for the "Passive" mode it
+// used to be. See ApolloDeletedCommentsMenu.xm.
 static NSString *const UDKeyPassiveDeletedComments = @"PassiveDeletedComments";
 static NSString *const UDKeyFilterNSFWRecentlyRead = @"FilterNSFWRecentlyRead";
 // Recently Read's own post size (BOOL, compact when YES); unset follows Apollo's.
@@ -422,6 +424,24 @@ static NSString *const UDKeyHolidayTabIconsEnabled = @"HolidayTabIconsEnabled";
 // at the top of the Subreddits list, over whatever Icon Style is picked.
 // Default OFF. Before this it was the Icon Style "Holiday".
 static NSString *const UDKeyHolidayFeedIconsEnabled = @"HolidayFeedIconsEnabled";
+// Holiday post action icons and tap animations. Default OFF.
+// See ApolloHolidayButtons.xm.
+static NSString *const UDKeyHolidayButtonsEnabled = @"HolidayButtonsEnabled";
+// Holiday: an ice-blue snowflake turns in place of the loading spinner.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCrystalLoaderEnabled = @"HolidayCrystalLoaderEnabled";
+// Holiday: comment thread lines become candy canes, red, green and gold by
+// reply level. Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCandyCaneThreadsEnabled = @"HolidayCandyCaneThreadsEnabled";
+// Holiday: the next-comment button becomes a peppermint. Default OFF. See
+// ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayPeppermintJumpEnabled = @"HolidayPeppermintJumpEnabled";
+// Holiday: a sprig of holly on the corner of each flair with room for one.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayHollyFlairsEnabled = @"HolidayHollyFlairsEnabled";
+// Holiday: a string of lights on the subreddit list's section lines and
+// ornaments for the favorite stars. Default OFF. See ApolloHolidayLights.xm.
+static NSString *const UDKeyHolidayLightsEnabled = @"HolidayLightsEnabled";
 // Holiday: the options that were on when the whole theme was last switched
 // off (an array of their keys above), so switching it back on restores them.
 static NSString *const UDKeyHolidayThemeRememberedOptions = @"HolidayThemeRememberedOptions";
@@ -695,6 +715,18 @@ static NSString *const UDKeyPictureInPictureSkipSeconds = @"PictureInPictureSkip
 static NSString *const UDKeyPictureInPictureProgressBar = @"PictureInPictureProgressBar";
 // 0–3 = fixed corner (TL/TR/BL/BR), 4 = remember last position (ApolloPiPStartPosition).
 static NSString *const UDKeyPictureInPictureStartPosition = @"PictureInPictureStartPosition";
+// What the in-app PiP card does when another video gets sound (ApolloPiPSoundConflict):
+// 0 = PiP keeps sound, 1 = the other video takes the sound, 2 = close PiP (default;
+// a card without the sound stays). Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureSoundConflict = @"PictureInPictureSoundConflict";
+// Whether the in-app PiP card unmutes the video as it opens (ApolloPiPUnmuteOnOpen):
+// 0 = always, 1 = only when the user opened it explicitly, 2 = never (default).
+// Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureUnmuteOnOpen = @"PictureInPictureUnmuteOnOpen";
+// Whether the in-app PiP card returns the video to its post when the post
+// scrolls back on screen. Default YES (today's behaviour); when NO the card
+// keeps playing until closed.
+static NSString *const UDKeyPictureInPictureReturnToPost = @"PictureInPictureReturnToPost";
 // Internal (no settings UI): persisted floating-card geometry. The resting
 // position is a normalized center (fraction of window bounds) so it survives
 // rotation and differing video aspect ratios. The size is stored as an AREA
@@ -956,9 +988,9 @@ static NSString *const UDKeyDevvitInteractivePosts = @"DevvitInteractivePosts";
 // only consulted while DevvitInteractivePosts is on.
 static NSString *const UDKeyDevvitFeedWidgets = @"DevvitFeedWidgets";
 
-// Floating Post Tabs: chat-heads-style bubbles (max 5) that keep posts open
-// for instant return, created from the comments "..." menu. Default OFF
-// (opt-in). See ApolloFloatingTabs.xm.
+// Floating Tabs: chat-heads-style bubbles (max 8) that keep posts and
+// subreddits open for instant return, created from their "..." menus. Default
+// OFF (opt-in). See ApolloFloatingTabs.xm.
 static NSString *const UDKeyFloatingPostTabs = @"FloatingPostTabs";
 // Sub-toggle: bubbles released near each other magnetize into a draggable
 // pile (tap fans it apart). Default ON; only consulted while the master
@@ -969,6 +1001,11 @@ static NSString *const UDKeyFloatingPostTabsMagnet = @"FloatingPostTabsMagnet";
 // cancel). Default ON; only consulted while the master toggle is on. Off =
 // long-press does nothing (bubbles only tap and drag).
 static NSString *const UDKeyFloatingPostTabsPreview = @"FloatingPostTabsPreview";
+// Sub-toggle: a Live Activity lists the open tabs in the Dynamic Island and on
+// the Lock Screen while another app is in front. Default OFF (opt-in: the Lock
+// Screen shows the titles); only consulted while the master toggle is on, and
+// only offered where ApolloFloatingTabsOutsideSupported().
+static NSString *const UDKeyFloatingPostTabsOutside = @"FloatingPostTabsOutside";
 // Persisted open tabs (array of dicts: linkKey/permalink/title/subreddit +
 // dock state), rewritten on every tab mutation so bubbles survive relaunch.
 // Deliberately NOT registered with a default — absent means "no tabs".
@@ -1006,6 +1043,14 @@ static NSString *const UDKeyActionMenuLayouts = @"ActionMenuLayouts";
 static NSString *const UDKeyActionMenuLastPresented = @"ActionMenuLastPresented";
 // Posted (object = the context id) whenever a menu's order or hidden set changes.
 static NSString *const ApolloActionMenuLayoutsChangedNotification = @"ApolloActionMenuLayoutsChangedNotification";
+
+// The text editor's toolbar (Apollo Reborn → Interface → Customize Editor
+// Toolbar): { "order": [itemID…], "hidden": [itemID…], "menu": [itemID…] }, each
+// key saved only when it differs from the default. Absent means Apollo's own
+// toolbar, left untouched. Model and item IDs: ApolloEditorToolbarLayout.h.
+static NSString *const UDKeyEditorToolbarLayout = @"EditorToolbarLayout";
+// Whether that screen's preview stays pinned while the list scrolls (default).
+static NSString *const UDKeyEditorToolbarPreviewPinned = @"EditorToolbarPreviewPinned";
 
 // All+ r/all: blend NSFW posts into r/all the way old Reddit's r/all showed
 // them (see ApolloAllPlusNSFW.xm / ApolloAllPlusMerge.m). Opt-in, default OFF.

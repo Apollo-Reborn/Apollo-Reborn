@@ -1,0 +1,66 @@
+name: Request board sync
+
+# Opens a GitHub issue for each feature request the team marks Planned or
+# Started on request.apolloreborn.app, and keeps its label and state in step
+# with the board. Everything else stays on the board only. What happens when
+# is described at the top of .github/scripts/request-board-sync.js; tests in
+# tests/request_board_sync_tests.js.
+#
+# With a FIDER_API_KEY secret it also comments the issue's link on the request
+# and marks the request Completed when the issue is closed as completed. The
+# key comes from the board's Settings page of a Collaborator or Administrator,
+# and those comments and statuses show up under that account. Without the
+# secret the board is only read.
+#
+# Request text is only ever handled as data inside github-script; nothing from
+# the board is interpolated into a shell command.
+
+on:
+  schedule:
+    # Off the hour, when GitHub delays scheduled runs the most.
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only log what would change
+        type: boolean
+        default: false
+
+concurrency:
+  # Never two at once, or both could open an issue for the same request.
+  group: request-board-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read   # sparse checkout of .github/scripts
+  issues: write    # open, label, assign, close and reopen
+
+jobs:
+  sync:
+    name: Sync planned requests
+    # Not in forks, which would open the issues there too.
+    if: github.repository == 'Apollo-Reborn/Apollo-Reborn'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the sync script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Sync
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          FIDER_API_KEY: ${{ secrets.FIDER_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            const sync = require('./.github/scripts/request-board-sync.js');
+            await sync.run({
+              github,
+              context,
+              core,
+              boardKey: process.env.FIDER_API_KEY,
+              dryRun: process.env.DRY_RUN === 'true',
+            });

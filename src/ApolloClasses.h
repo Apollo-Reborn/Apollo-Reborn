@@ -59,6 +59,8 @@ extern Class ApolloClassRichMediaHeaderCellNode;
 extern Class ApolloClassCommentsViewController;
 extern Class ApolloClassMoreCommentsCellNode;
 extern Class ApolloClassAutoThemedSpinner;
+extern Class ApolloClassSpinnerCellNode;
+extern Class ApolloClassLoadNextPageCellNode;
 extern Class ApolloClassCompactPostCellNode;
 extern Class ApolloClassComposePostViewController;
 extern Class ApolloClassComposeViewController;
@@ -67,6 +69,7 @@ extern Class ApolloClassCrosspostPerformViewController;
 extern Class ApolloClassDualStateButtonNode;
 extern Class ApolloClassFLAnimatedImage;
 extern Class ApolloClassFLAnimatedImageView;
+extern Class ApolloClassFlairNode;
 extern Class ApolloClassJumpBar;
 extern Class ApolloClassLGFeaturedStripCell;
 extern Class ApolloClassLGPackGridRowCell;
@@ -152,6 +155,8 @@ extern Class ApolloClassUINavigationBarPlatterView;
 extern Class ApolloClassUINavigationBarTitleControl;
 extern Class ApolloClassUIScrollEdgeEffectStyle;
 extern Class ApolloClassUserCommentsViewController;
+extern Class ApolloClassYouTubePlayerController;
+extern Class ApolloClassYouTubeWebView;
 
 // TextInputUI is soft-linked by UIKit and loads the first time the keyboard
 // needs it, so this retries until the class appears.

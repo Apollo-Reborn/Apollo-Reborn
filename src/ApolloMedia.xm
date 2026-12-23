@@ -21,6 +21,7 @@
 #import "ApolloImageUploadHost.h"
 #import "ApolloTextureDecls.h"
 #import "ApolloMarkdownToolbarGif.h"
+#import "ApolloNativeGiphyComment.h"
 #import "Tweak.h"
 #import "ApolloClasses.h"
 #import "ApolloDuoRail.h"
@@ -1106,6 +1107,30 @@ static NSString *ApolloExtractGiphyIDFromToken(NSString *token) {
     return giphyID.length > 0 ? giphyID : nil;
 }
 
+// A valid media_metadata entry for the Giphy GIF keyed `giphy|<id>[|<variant>]`,
+// served from Giphy's own CDN. nil when the key holds no usable GIF id.
+static NSDictionary *ApolloGiphyMetadataEntryForKey(NSString *key) {
+    NSString *giphyID = ApolloExtractGiphyIDFromToken(key);
+    NSURL *gifMediaURL = [ApolloGiphyClient mediaURLForGIFID:giphyID];
+    if (!gifMediaURL) return nil;
+
+    NSString *extURL = [NSString stringWithFormat:@"https://giphy.com/gifs/%@", giphyID];
+    NSString *gifURL = gifMediaURL.absoluteString;
+    NSString *thumbURL = [NSString stringWithFormat:@"https://media.giphy.com/media/%@/200w_s.gif", giphyID];
+
+    return @{
+        @"status": @"valid",
+        @"e": @"AnimatedImage",
+        @"m": @"image/gif",
+        @"ext": extURL,
+        @"p": @[@{@"y": @200, @"x": @200, @"u": thumbURL}],
+        // Must use gifURL for 'mp4' or else will open in webview
+        @"s": @{@"y": @200, @"gif": gifURL, @"mp4": gifURL, @"x": @200},
+        @"t": @"giphy",
+        @"id": key,
+    };
+}
+
 static NSDictionary *ApolloFixInvalidGiphyMetadata(NSDictionary *orig) {
     if (![orig isKindOfClass:[NSDictionary class]] || orig.count == 0) {
         return orig;
@@ -1128,29 +1153,13 @@ static NSDictionary *ApolloFixInvalidGiphyMetadata(NSDictionary *orig) {
             continue;
         }
 
-        NSString *giphyID = ApolloExtractGiphyIDFromToken(key);
-        NSURL *gifMediaURL = [ApolloGiphyClient mediaURLForGIFID:giphyID];
-        if (!gifMediaURL) continue;
+        NSDictionary *rebuilt = ApolloGiphyMetadataEntryForKey(key);
+        if (!rebuilt) continue;
 
         if (!fixed) {
             fixed = [orig mutableCopy];
         }
-
-        NSString *extURL = [NSString stringWithFormat:@"https://giphy.com/gifs/%@", giphyID];
-        NSString *gifURL = gifMediaURL.absoluteString;
-        NSString *thumbURL = [NSString stringWithFormat:@"https://media.giphy.com/media/%@/200w_s.gif", giphyID];
-
-        fixed[key] = @{
-            @"status": @"valid",
-            @"e": @"AnimatedImage",
-            @"m": @"image/gif",
-            @"ext": extURL,
-            @"p": @[@{@"y": @200, @"x": @200, @"u": thumbURL}],
-            // Must use gifURL for 'mp4' or else will open in webview
-            @"s": @{@"y": @200, @"gif": gifURL, @"mp4": gifURL, @"x": @200},
-            @"t": @"giphy",
-            @"id": key,
-        };
+        fixed[key] = rebuilt;
     }
 
     return fixed ?: orig;
@@ -1298,6 +1307,66 @@ static NSString *ApolloRewriteNativeGiphyTokens(NSString *text, NSDictionary *me
 }
 
 %end
+
+// MARK: - Just-posted GIF comment
+
+// Reddit's answer to a GIF comment sometimes carries only its caption (see
+// ApolloNativeGiphyPostedCommentRepair), and Apollo would show the comment
+// without its GIF until the thread is reloaded. Puts back what the answer left
+// out, before Apollo inserts the comment. Called from the comment-submit
+// completion (ApolloPostedCommentInsert.xm), on the main thread.
+void ApolloNativeGiphyRepairPostedComment(id comment, NSString *submittedText) {
+    if (![submittedText isKindOfClass:[NSString class]]) return;
+    Class commentClass = objc_getClass("RDKComment");
+    if (!commentClass || ![comment isKindOfClass:commentClass]) return;
+    RDKComment *posted = (RDKComment *)comment;
+
+    // The body as parsed, not through -body: that getter (hooked above) swaps
+    // a token whose metadata is missing for a Giphy URL, which would hide the
+    // token from the check.
+    Ivar bodyIvar = class_getInstanceVariable(commentClass, "_body");
+    id rawBody = bodyIvar ? object_getIvar(posted, bodyIvar) : posted.body;
+    NSString *replyBody = [rawBody isKindOfClass:[NSString class]] ? rawBody : nil;
+    Ivar bodyHTMLIvar = class_getInstanceVariable(commentClass, "_bodyHTML");
+    id rawBodyHTML = bodyHTMLIvar ? object_getIvar(posted, bodyHTMLIvar) : posted.bodyHTML;
+    NSString *replyBodyHTML = [rawBodyHTML isKindOfClass:[NSString class]] ? rawBodyHTML : nil;
+    NSDictionary *replyMetadata = posted.mediaMetadata;
+
+    ApolloNativeGiphyPostedCommentRepair *repair = ApolloNativeGiphyRepairForPostedComment(submittedText, replyBody, replyBodyHTML, replyMetadata);
+    if (!repair) return; // no GIF in what was posted
+    if (!repair.needed) {
+        ApolloLog(@"[NativeGiphyBody] posted comment came back with its GIF(s) (%lu)", (unsigned long)repair.gifCount);
+        return;
+    }
+
+    NSUInteger added = 0;
+    if (repair.missingMetadataKeys.count > 0) {
+        NSMutableDictionary *metadata = [replyMetadata isKindOfClass:[NSDictionary class]]
+            ? [replyMetadata mutableCopy] : [NSMutableDictionary dictionary];
+        for (NSString *key in repair.missingMetadataKeys) {
+            NSDictionary *entry = ApolloGiphyMetadataEntryForKey(key);
+            if (!entry) continue;
+            metadata[key] = entry;
+            added++;
+        }
+        // Through the setter, so the hook above registers the entries for
+        // inline display too.
+        if (added > 0) ((void (*)(id, SEL, NSDictionary *))objc_msgSend)(posted, @selector(setMediaMetadata:), metadata);
+    }
+    if (repair.body) posted.body = repair.body;
+    // nil, not rebuilt: every reader of bodyHTML (the comment cell, inbox rows,
+    // a reply's parent preview, share links, translation) handles a comment
+    // without HTML, and the cell then draws the markdown, GIF included.
+    if (repair.dropBodyHTML) posted.bodyHTML = nil;
+
+    ApolloLog(@"[NativeGiphyBody] posted comment came back without its GIF (%lu GIF(s): %lu token(s) in the body, %lu media entr%@) - %@, added %lu media entr%@, %@",
+              (unsigned long)repair.gifCount,
+              (unsigned long)repair.tokensInReply, (unsigned long)repair.entriesInReply,
+              repair.entriesInReply == 1 ? @"y" : @"ies",
+              repair.body ? @"put the posted text back as the body" : @"kept the body",
+              (unsigned long)added, added == 1 ? @"y" : @"ies",
+              repair.dropBodyHTML ? @"dropped its paragraph-only HTML" : @"kept its HTML");
+}
 
 // MARK: - Failed gallery items (#1587)
 

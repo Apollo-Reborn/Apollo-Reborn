@@ -1719,9 +1719,9 @@ static NSString *ApolloCommentTextByEmbeddingRedditUploadedMediaURLs(NSString *t
 
 // Matches `![gif](giphy|<id>)` markdown tokens emitted by ApolloMarkdownToolbarGif
 // for native Reddit Giphy embeds. The cached regex itself lives in
-// `ApolloMarkdownToolbarGif.xm` (declared in `ApolloMarkdownToolbarGif.h`) so
-// the toolbar, submit-rewriter, and body renderer all share one source of
-// truth for the token shape. Capture group 1 is the bare Giphy GIF ID.
+// `ApolloNativeGiphyComment.m` so the toolbar, submit-rewriter, body renderer
+// and posted-comment check all share one source of truth for the token shape.
+// Capture group 1 is the bare Giphy GIF ID.
 
 // Builds a Reddit RTJSON `document` mixing text paragraphs and
 // `{e:gif,id:giphy|<id>}` blocks. Returns nil if no giphy tokens are found.

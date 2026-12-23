@@ -262,7 +262,8 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
     if ([context isEqualToString:ApolloActionMenuContextFeed]) {
         // Subreddit: 51,39,41,243,36,48,227,55,235,46,37,15,106 (+ Gallery
         // View after Submit Post, Show Hidden Posts appended on single
-        // subreddits). Home/Popular/All show the subset 243,235,15.
+        // subreddits, Keep in Floating Tab on every feed but Home when that
+        // feature is on). Home/Popular/All show the subset 243,235,15.
         // Submit Post is locked: Apollo keeps it at the head of the sheet (on
         // Liquid Glass with Polls on it is the four new-post buttons), so it
         // is neither movable nor hideable — everything after it is.
@@ -270,7 +271,7 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
             @[ ApolloAMLocked(ApolloAMItemSubmit()), ApolloAMItemGalleryView(), ApolloAMItemSubscribe(), ApolloAMItemFavorite(),
                ApolloAMItemHideRead(), ApolloAMItemSidebar(), ApolloAMItemRules(), ApolloAMItemFilterSub(),
                ApolloAMItemMultireddit(), ApolloAMItemPostSize(), ApolloAMItemUserFlair(), ApolloAMItemModerators(),
-               ApolloAMItemShare(), ApolloAMItemNotifications(), ApolloAMItemShowHiddenPosts() ],
+               ApolloAMItemShare(), ApolloAMItemNotifications(), ApolloAMItemShowHiddenPosts(), ApolloAMItemFloatingTabs() ],
             @[ ApolloAMItemExcludeSubscriptions() ]);
     }
     if ([context isEqualToString:ApolloActionMenuContextPost]) {

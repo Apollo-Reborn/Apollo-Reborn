@@ -1,6 +1,7 @@
 #import "ApolloCommon.h"
 #import "settings/ApolloBackupDocument.h"
 #import "ApolloDirectChatWeb.h"
+#import "ApolloFloatingTabs.h"
 #import "settings/ApolloSettingsRouter.h"
 #import <UserNotifications/UserNotifications.h>
 #import <objc/message.h>
@@ -31,6 +32,19 @@ static NSDictionary<NSString *, NSString *> *ApolloModernMailboxRouteFromURL(NSU
         NSString *mailPath = suffix.length > 0
             ? [@"/mail" stringByAppendingString:suffix] : @"/mail/all";
         return @{ @"kind": @"modmail", @"path": mailPath };
+    }
+    return nil;
+}
+
+// apollo://reborn/tab?key=… opens a floating tab: the links in the Live Activity
+// that Show Outside Apollo keeps up (widgets/Sources/FloatingTabsLiveActivity.swift).
+static NSString *ApolloFloatingTabKeyFromURL(NSURL *url) {
+    if (![url isKindOfClass:[NSURL class]] ||
+        ![[url.scheme lowercaseString] isEqualToString:@"apollo"] ||
+        ![[url.host lowercaseString] isEqualToString:@"reborn"] ||
+        ![url.path isEqualToString:@"/tab"]) return nil;
+    for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+        if ([item.name isEqualToString:@"key"] && item.value.length > 0) return item.value;
     }
     return nil;
 }
@@ -236,6 +250,16 @@ static BOOL ApolloQuickActionsHandleURL(NSURL *url, UIWindowScene *originatingSc
         dispatch_async(dispatch_get_main_queue(), ^{
             ApolloQuickActionsRetry(@"opening modern mailbox notification destination", ^BOOL{
                 return ApolloQuickActionsOpenModernMailboxNow(mailboxRoute, originatingScene);
+            }, 0);
+        });
+        return YES;
+    }
+
+    NSString *tabKey = ApolloFloatingTabKeyFromURL(url);
+    if (tabKey) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ApolloQuickActionsRetry(@"opening a floating tab", ^BOOL{
+                return ApolloFloatingTabsOpenTabWithKey(tabKey);
             }, 0);
         });
         return YES;

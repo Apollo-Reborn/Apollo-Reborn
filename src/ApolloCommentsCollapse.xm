@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloListRowTap.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -524,6 +525,7 @@ static void ShowCommentsCollapseCover(NSString *reason) {
 }
 
 - (void)setCollapsed:(BOOL)collapsed {
+    if (collapsed && ApolloListRowTapKeepsCommentExpanded(self)) return;
     BOOL wasCollapsed = [self collapsed];
     %orig;
     if (wasCollapsed != collapsed) {

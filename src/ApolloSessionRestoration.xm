@@ -100,26 +100,6 @@ static BOOL ApolloSessionControllerOwnsRestore(UIViewController *controller) {
         controllerScene == sApolloSessionRestoreScene);
 }
 
-static BOOL ApolloSessionReadOptionalEnum(id object, const char *name, int64_t *outRaw) {
-    ptrdiff_t offset = ApolloIvarOffset(object_getClass(object), name);
-    if (offset < 0 || (size_t)(offset + 9) > class_getInstanceSize(object_getClass(object))) return NO;
-    const uint8_t *base = (const uint8_t *)(__bridge const void *)object;
-    if ((*(base + offset + 8)) & 0x1) return NO;
-    int64_t raw = 0;
-    memcpy(&raw, base + offset, sizeof(raw));
-    if (outRaw) *outRaw = raw;
-    return YES;
-}
-
-static BOOL ApolloSessionWriteOptionalEnum(id object, const char *name, int64_t raw) {
-    ptrdiff_t offset = ApolloIvarOffset(object_getClass(object), name);
-    if (offset < 0 || (size_t)(offset + 9) > class_getInstanceSize(object_getClass(object))) return NO;
-    uint8_t *base = (uint8_t *)(__bridge void *)object;
-    memcpy(base + offset, &raw, sizeof(raw));
-    *(base + offset + 8) = 0;
-    return YES;
-}
-
 static NSInteger ApolloSessionCurrentFeedPage(UIViewController *controller) {
     ptrdiff_t offset = ApolloIvarOffset(object_getClass(controller), "currentPage");
     if (offset < 0 || (size_t)(offset + sizeof(NSInteger)) >
@@ -290,7 +270,7 @@ static void ApolloSessionCaptureOptionalEnum(NSMutableDictionary *snapshot, id c
                                              const char *ivarName, NSString *key,
                                              int64_t minimum, int64_t maximum) {
     int64_t raw = 0;
-    if (ApolloSessionReadOptionalEnum(controller, ivarName, &raw) && raw >= minimum && raw <= maximum) {
+    if (ApolloReadOptionalEnumIvar(controller, ivarName, &raw) && raw >= minimum && raw <= maximum) {
         snapshot[key] = @(raw);
     }
 }
@@ -627,8 +607,8 @@ static BOOL ApolloSessionApplyFeedSort(UIViewController *controller) {
         if (saved == (id)NSNull.null) continue;
         int64_t current = 0;
         const char *name = [entry[0] UTF8String];
-        if ((!ApolloSessionReadOptionalEnum(controller, name, &current) || current != saved.longLongValue) &&
-            ApolloSessionWriteOptionalEnum(controller, name, saved.longLongValue)) changed = YES;
+        if ((!ApolloReadOptionalEnumIvar(controller, name, &current) || current != saved.longLongValue) &&
+            ApolloWriteOptionalEnumIvar(controller, name, saved.longLongValue)) changed = YES;
     }
     return changed;
 }

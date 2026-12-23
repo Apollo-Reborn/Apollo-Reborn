@@ -56,6 +56,34 @@ static void TestSeen(void) {
     CHECK(ApolloNewSettingsHasUnseen(settings, seen), @"two left");
 }
 
+static void TestScreenSeen(void) {
+    NSArray *settings = @[
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Polar Lights" ]],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"North Pole" ]],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Frostbite" ]],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Hidden" ] available:^BOOL { return NO; }],
+        [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
+    ];
+    NSSet *none = [NSSet set];
+    NSArray *classics = ApolloNewSettingsIdentifiersOnScreen(settings, none, @"classics ");
+    CHECK(([classics isEqualToArray:@[ @"App Icon > Classics > Polar Lights", @"App Icon > Classics > North Pole" ]]),
+          @"every new choice on the screen: %@", classics);
+    CHECK(ApolloNewSettingsIdentifiersOnScreen(settings, none, @"App Icon").count == 0, @"a screen of trail rows has none of its own");
+    CHECK(ApolloNewSettingsIdentifiersOnScreen(settings, none, @"").count == 0, @"untitled screen");
+    NSArray *helios = ApolloNewSettingsIdentifiersOnScreen(settings, none, @"Helios");
+    CHECK([helios isEqualToArray:@[ @"App Icon > Helios > Frostbite" ]], @"unavailable choice left out: %@", helios);
+    NSArray *root = ApolloNewSettingsIdentifiersOnScreen(settings, none, ApolloNewSettingsRootScreen);
+    CHECK([root isEqualToArray:@[ @"What's New" ]], @"a root row's screen is Settings: %@", root);
+
+    NSSet *seen = [NSSet setWithArray:classics];
+    CHECK(ApolloNewSettingsIdentifiersOnScreen(settings, seen, @"Classics").count == 0, @"nothing left once seen");
+    CHECK(ApolloNewSettingsMarkForRow(settings, seen, @"App Icon", @"Classics") == ApolloNewSettingsRowMarkNone, @"the pack's trail clears");
+    CHECK(ApolloNewSettingsMarkForRow(settings, seen, @"App Icon", @"Helios") == ApolloNewSettingsRowMarkTrail, @"the other pack keeps its dot");
+    CHECK(ApolloNewSettingsMarkForRow(settings, seen, ApolloNewSettingsRootScreen, @"App Icon") == ApolloNewSettingsRowMarkTrail, @"the root keeps a dot for Helios");
+    seen = [seen setByAddingObjectsFromArray:helios];
+    CHECK(ApolloNewSettingsMarkForRow(settings, seen, ApolloNewSettingsRootScreen, @"App Icon") == ApolloNewSettingsRowMarkNone, @"the root clears with the last pack");
+}
+
 static void TestLaunch(void) {
     NSArray *settings = Sample();
     NSArray *fresh = ApolloNewSettingsSeenAtLaunch(settings, nil, YES);
@@ -75,6 +103,7 @@ int main(void) {
         TestTrail();
         TestAvailability();
         TestSeen();
+        TestScreenSeen();
         TestLaunch();
     }
     if (sFailures) {
