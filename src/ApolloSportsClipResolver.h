@@ -1,7 +1,7 @@
 // ApolloSportsClipResolver.h
 //
 // "Sports Clip Links Play Inline": makes short-clip host links (streamff.pro,
-// streamin.link, streamain.com, bangr.im, dubz.link, dropr.co, MLB clip CDNs —
+// streamin.link, streamain.com/streama.in, dubz.link, dropr.co, MLB clip CDNs —
 // the hosts r/soccer, r/formula1, r/baseball, etc. use for goal/highlight clips)
 // play inline exactly like Streamable links do, instead of rendering as a
 // link-preview card.
