@@ -514,7 +514,56 @@ static void LGClearPersistedActiveIconID(void) {
     [defaults synchronize];
 }
 
-// nil (Default) clears the record.
+// Whether iOS names the applied icon on this install. On the sideloaded
+// installs described above, alternateIconName stays nil even right after an
+// icon was applied, so a nil on the first launch of an update says nothing
+// about the home-screen icon there (see LGRepairHomeScreenIconAfterUpdateIfNeeded).
+//
+// Remembered as a file in the data container holding the icon that was applied
+// while iOS said nothing, rather than in the preferences: it describes this
+// install, and a settings backup restored here or on another device must not
+// pass for it.
+static NSString *LGUnreportedIconMarkerPath(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+                @"Library/Application Support/ApolloRebornUnreportedIcon"];
+}
+
+// The icon this install applied without iOS naming it, or nil when iOS names
+// its icons (or none was applied yet). Never carries the refresh suffix.
+static NSString *LGUnreportedAppliedIcon(void) {
+    NSString *name = [NSString stringWithContentsOfFile:LGUnreportedIconMarkerPath()
+                                               encoding:NSUTF8StringEncoding error:NULL];
+    return name.length ? name : nil;
+}
+
+// The alternate icon applied successfully in this process, until Default is:
+// the one time a nil from iOS can't mean "no icon".
+static NSString *sLGIconAppliedThisProcess = nil;
+
+// A name from iOS always clears the record; a nil only writes it while an
+// alternate icon is known to be applied.
+static void LGNoteWhetherSystemReportsIconName(void) {
+    BOOL reported = UIApplication.sharedApplication.alternateIconName.length > 0;
+    NSString *applied = sLGIconAppliedThisProcess;
+    if (!reported && !applied.length) return;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *path = LGUnreportedIconMarkerPath();
+    NSString *recorded = LGUnreportedAppliedIcon();
+    if (reported) {
+        if (!recorded) return;
+        [files removeItemAtPath:path error:NULL];
+        ApolloLog(@"[LGIconPicker] iOS reports the applied icon's name on this install");
+        return;
+    }
+    if ([recorded isEqualToString:applied]) return;
+    [files createDirectoryAtPath:path.stringByDeletingLastPathComponent
+     withIntermediateDirectories:YES attributes:nil error:NULL];
+    [applied writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    if (!recorded) ApolloLog(@"[LGIconPicker] iOS doesn't report the applied icon's name on this install");
+}
+
+// nil (Default) clears the record, and the unreported one with it: a backup
+// restored later can name that icon again while the home screen shows Default.
 static void LGPersistAppliedIconName(NSString *name) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (name.length) {
@@ -522,6 +571,15 @@ static void LGPersistAppliedIconName(NSString *name) {
     } else {
         [defaults removeObjectForKey:kLGAppliedIconNameDefaultsKey];
     }
+    sLGIconAppliedThisProcess = name.length ? ApolloLGCanonicalAlternateIconName(name) : nil;
+    if (!name.length) {
+        [NSFileManager.defaultManager removeItemAtPath:LGUnreportedIconMarkerPath() error:NULL];
+        return;
+    }
+    // After the setter's completion has returned, so iOS's record is settled.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LGNoteWhetherSystemReportsIconName();
+    });
 }
 
 // The iconID of the currently-applied alternate icon, or nil if Apollo's
@@ -2942,6 +3000,12 @@ static void LGMarkIconCheckedForThisInstall(void) {
 // picked. When the first launch of a new install sees that, apply the saved
 // choice once under its other registration: a real icon change, so iOS draws
 // the icon again (with its usual "You have changed the icon" confirmation).
+//
+// Not on an install where iOS never names the applied icon, while the saved
+// choice is the icon applied there: every update would look like this, and the
+// confirmation would come up after each one over an icon that is almost always
+// fine. Re-picking the selected icon in the App Icon screen still redraws one
+// that isn't.
 static void LGRepairHomeScreenIconAfterUpdateIfNeeded(void) {
     static BOOL attemptedThisProcess = NO;
     if (attemptedThisProcess) return;
@@ -2964,6 +3028,13 @@ static void LGRepairHomeScreenIconAfterUpdateIfNeeded(void) {
         if ([ApolloLGCanonicalAlternateIconName(system) isEqualToString:choice]) {
             LGPersistAppliedIconName(system);
         }
+        LGMarkIconCheckedForThisInstall();
+        return;
+    }
+
+    if ([LGUnreportedAppliedIcon() isEqualToString:choice]) {
+        ApolloLog(@"[LGIconPicker] new install reports no alternate icon, as this install always does; "
+                  @"leaving %@ as is", choice);
         LGMarkIconCheckedForThisInstall();
         return;
     }
@@ -4182,6 +4253,19 @@ static void LGNormalizeNativeIconCellBackground(UITableViewCell *cell,
     NSInteger _gi;
     UIColor *_cardBackgroundColor;
     BOOL _didRevealInitialSelection;
+    id _didEnterBackgroundObserver;
+}
+
+- (void)dealloc {
+    if (_didEnterBackgroundObserver) [NSNotificationCenter.defaultCenter removeObserver:_didEnterBackgroundObserver];
+}
+
+// Picking an icon changes the app icon, so a new icon's dot can't wait for a
+// tap: looking at its pack is what clears it. The dots stay up while the pack
+// is on screen and go once it has been left.
+- (void)lg_markNewIconsSeen {
+    const LGRuntimeGroup *group = LGGroupAt(_gi);
+    if (group) ApolloNewSettingsScreenSeen(group->title);
 }
 
 - (void)lg_refreshVisibleSelection {
@@ -4275,16 +4359,64 @@ static void LGNormalizeNativeIconCellBackground(UITableViewCell *cell,
     [self lg_installAppearanceMenu];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_didEnterBackgroundObserver) return;
+    // Leaving the app from this screen counts as leaving the pack: the app may
+    // not come back to it.
+    __weak LGGroupIconsViewController *weakSelf = self;
+    _didEnterBackgroundObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(__unused NSNotification *note) {
+        [weakSelf lg_markNewIconsSeen];
+    }];
+}
+
+// Not viewWillDisappear: a cancelled swipe-back hasn't left the pack.
+//
+// Nor has a Duo fold: it takes this screen off one pane's stack and puts it on
+// another's a layout pass later, with a viewDidDisappear: in between. So the
+// dots clear a moment after, and only if the pack isn't back on screen by then
+// (a popped pack is gone or off its window; a tab switch leaves it windowless).
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (_didEnterBackgroundObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:_didEnterBackgroundObserver];
+        _didEnterBackgroundObserver = nil;
+    }
+    const LGRuntimeGroup *group = LGGroupAt(_gi);
+    if (!group) return;
+    NSString *title = group->title;
+    __weak LGGroupIconsViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakSelf.viewIfLoaded.window) return;
+        ApolloNewSettingsScreenSeen(title);
+    });
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     LGScheduleAppearancePlacement(self);
     if (_didRevealInitialSelection || CGRectIsEmpty(self.collectionView.bounds)) return;
     _didRevealInitialSelection = YES;
 
-    NSString *activeID = LGActiveIconID();
     const LGRuntimeGroup *group = LGGroupAt(_gi);
-    if (!activeID.length || !group) return;
+    if (!group) return;
 
+    // A pack opened with new icons in it starts at the first of them: they sit
+    // at the end of a pack, and leaving the pack clears their dots. Otherwise
+    // it starts at the selected icon.
+    for (NSInteger index = 0; index < group->count; index++) {
+        if (!ApolloNewSettingsTitleIsNew(group->title, group->rows[index].displayName)) continue;
+        [self.collectionView scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0]
+                                    atScrollPosition:UICollectionViewScrollPositionTop
+                                            animated:NO];
+        return;
+    }
+
+    NSString *activeID = LGActiveIconID();
+    if (!activeID.length) return;
     for (NSInteger index = 0; index < group->count; index++) {
         if (![group->rows[index].iconID isEqualToString:activeID]) continue;
         NSIndexPath *indexPath = [NSIndexPath indexPathForItem:index inSection:0];
@@ -4696,6 +4828,9 @@ static void LGScheduleDailyFeaturedRollover(id viewController) {
                 LGApplySpotlightStandardIcon(weakTableView, standard);
                 return;
             }
+            // Picked from the strip, the icon's own tile in its pack was never tapped.
+            const LGRuntimeGroup *group = LGGroupAt(LGGroupIndexForIconID(row->iconID));
+            if (group) ApolloNewSettingsTitleSelected(group->title, row->displayName);
             LGApplyIconUsingPreferredAppearance(weakTableView, row, ^(BOOL success) {
                 if (success) LGRefreshVisiblePickerSelection(weakTableView, YES);
             });
@@ -5340,6 +5475,7 @@ static UIImage *LGActiveIconPreviewForSheets(void) {
             NSString *persistedDesc = persisted == nil ? @"(nil)" : (persisted.length ? persisted : @"(empty, non-nil)");
             ApolloLog(@"[LGIconPicker] foreground check: alternateIconName=%@ persisted=%@ applied=%@",
                       systemDesc, persistedDesc, applied ?: @"(nil)");
+            LGNoteWhetherSystemReportsIconName();
             // The migration's own icon change already redraws the icon.
             if (LGMigrateLegacyClassicsSelectionIfNeeded()) {
                 LGMarkIconCheckedForThisInstall();
