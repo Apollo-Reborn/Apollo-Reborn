@@ -2,6 +2,7 @@
 // (tests/run_offline_library_tests.sh). All Reddit JSON here is synthetic,
 // shaped like real listing/comments responses with made-up ids and URLs.
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import "ApolloOfflineLibrary.h"
 
 static int sFailures = 0;
@@ -67,6 +68,14 @@ static void TestURLKeys(void) {
     CHECK([Key(@"https://preview.redd.it/xyz98.jpg?width=640&format=pjpg&s=1") isEqualToString:@"reddimg:xyz98"], "preview");
     CHECK([Key(@"https://i.redd.it/xyz98.jpeg") isEqualToString:@"reddimg:xyz98"], "same image direct");
     CHECK([Key(@"https://external-preview.redd.it/Ab-Cd.png?auto=webp&s=2") isEqualToString:@"extimg:Ab-Cd"], "external preview");
+    // A GIF's still, the GIF itself and its mp4 share one stem but are different files.
+    CHECK([Key(@"https://preview.redd.it/ani1.gif?width=320&format=png8&s=1") isEqualToString:@"reddimg:ani1"], "GIF still");
+    CHECK([Key(@"https://i.redd.it/ani1.gif") isEqualToString:@"redditgif:ani1"], "GIF direct");
+    CHECK([Key(@"https://preview.redd.it/ani1.GIF?width=320&s=2") isEqualToString:@"redditgif:ani1"], "GIF variant, any resolution");
+    CHECK([Key(@"https://preview.redd.it/ani1.gif?format=mp4&s=3") isEqualToString:@"redditmp4:ani1"], "GIF as mp4");
+    CHECK([Key(@"https://external-preview.redd.it/Ab-Cd.gif?format=png8&s=1") isEqualToString:@"extimg:Ab-Cd"], "external GIF still");
+    CHECK([Key(@"https://external-preview.redd.it/Ab-Cd.gif?s=2") isEqualToString:@"extgif:Ab-Cd"], "external GIF");
+    CHECK([Key(@"https://external-preview.redd.it/Ab-Cd.gif?format=mp4&s=3") isEqualToString:@"extmp4:Ab-Cd"], "external GIF as mp4");
     CHECK([Key(@"https://i.imgur.com/qwe.jpg?1") isEqualToString:@"url:i.imgur.com/qwe.jpg"], "imgur");
     CHECK(Key(@"video-player://v.redd.it/x") == nil, "custom scheme");
 }
@@ -124,6 +133,62 @@ static void TestImageURLs(void) {
 
     NSDictionary *crosspost = @{ @"id": @"x1", @"crosspost_parent_list": @[ PostData(@"p9") ] };
     CHECK(ApolloOfflineImageURLsForPost(crosspost, 1080).count == 2, "crosspost parent images");
+}
+
+static NSArray<NSString *> *ImageKeys(NSDictionary *post, NSInteger maxWidth) {
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (NSURL *url in ApolloOfflineImageURLsForPost(post, maxWidth)) [keys addObject:ApolloOfflineKeyForURL(url)];
+    return keys;
+}
+
+// An i.redd.it GIF post: every URL has the same stem and a .gif path, and only
+// the query tells the still, the GIF and the mp4 apart.
+static NSDictionary *GIFPostData(void) {
+    return @{
+        @"id": @"gif1",
+        @"url": @"https://i.redd.it/ani1.gif",
+        @"preview": @{ @"images": @[ @{
+            @"source": @{ @"url": @"https://preview.redd.it/ani1.gif?format=png8&s=src", @"width": @1200 },
+            @"resolutions": @[ @{ @"url": @"https://preview.redd.it/ani1.gif?width=640&format=png8&s=a", @"width": @640 } ],
+            @"variants": @{
+                @"gif": @{ @"source": @{ @"url": @"https://preview.redd.it/ani1.gif?s=b", @"width": @1200 }, @"resolutions": @[] },
+                @"mp4": @{ @"source": @{ @"url": @"https://preview.redd.it/ani1.gif?format=mp4&amp;s=c", @"width": @1200 },
+                           @"resolutions": @[ @{ @"url": @"https://preview.redd.it/ani1.gif?width=640&format=mp4&s=d", @"width": @640 } ] },
+            },
+        } ] },
+    };
+}
+
+// The still must not stand in for the GIF or its mp4.
+static void TestAnimatedImageURLs(void) {
+    NSArray<NSString *> *expected = @[ @"reddimg:ani1", @"redditmp4:ani1", @"redditgif:ani1" ];
+    NSArray<NSString *> *keys = ImageKeys(GIFPostData(), 1080);
+    CHECK([keys isEqualToArray:expected], "GIF post saves still, mp4 and GIF: %s", keys.description.UTF8String);
+    NSArray<NSURL *> *urls = ApolloOfflineImageURLsForPost(GIFPostData(), 1080);
+    CHECK(urls.count == 3 && [urls[1].absoluteString isEqualToString:@"https://preview.redd.it/ani1.gif?width=640&format=mp4&s=d"],
+          "mp4 follows the width limit");
+    CHECK([urls.lastObject.absoluteString isEqualToString:@"https://i.redd.it/ani1.gif"], "the original GIF");
+    urls = ApolloOfflineImageURLsForPost(GIFPostData(), 320);
+    CHECK(urls.count == 3 && [urls[1].absoluteString isEqualToString:@"https://preview.redd.it/ani1.gif?format=mp4&s=c"],
+          "mp4 falls back to its unescaped source");
+
+    // Gallery GIFs: the stills are in `p`, and `s` has only `gif` and `mp4`.
+    NSDictionary *gallery = @{
+        @"id": @"g2",
+        @"gallery_data": @{ @"items": @[ @{ @"media_id": @"ani2" }, @{ @"media_id": @"pic1" } ] },
+        @"media_metadata": @{
+            @"ani2": @{ @"status": @"valid", @"e": @"AnimatedImage", @"m": @"image/gif",
+                        @"s": @{ @"x": @500, @"gif": @"https://i.redd.it/ani2.gif", @"mp4": @"https://preview.redd.it/ani2.gif?format=mp4&s=e" },
+                        @"p": @[ @{ @"u": @"https://preview.redd.it/ani2.gif?width=320&format=png8&s=f", @"x": @320 } ] },
+            @"pic1": @{ @"status": @"valid", @"e": @"Image", @"s": @{ @"u": @"https://preview.redd.it/pic1.jpg?width=900" } },
+        },
+    };
+    expected = @[ @"reddimg:ani2", @"redditmp4:ani2", @"redditgif:ani2", @"reddimg:pic1" ];
+    keys = ImageKeys(gallery, 1080);
+    CHECK([keys isEqualToArray:expected], "gallery GIF saves still, mp4 and GIF: %s", keys.description.UTF8String);
+
+    keys = ImageKeys(@{ @"id": @"x2", @"crosspost_parent_list": @[ GIFPostData() ] }, 1080);
+    CHECK(keys.count == 3, "a crossposted GIF too: %s", keys.description.UTF8String);
 }
 
 static NSData *JSON(id object) {
@@ -626,6 +691,49 @@ static void TestAliasFollowsOverwrittenKey(void) {
     [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
 }
 
+// Runs `block` once, just before the next +[NSData dataWithContentsOfURL:]:
+// the point where another thread can switch accounts during a build.
+static void BeforeNextFileRead(void (^block)(void)) {
+    Method method = class_getClassMethod([NSData class], @selector(dataWithContentsOfURL:));
+    __block IMP original = NULL;
+    IMP hook = imp_implementationWithBlock(^NSData *(id cls, NSURL *url) {
+        method_setImplementation(method, original);
+        block();
+        return ((NSData *(*)(id, SEL, NSURL *))original)(cls, @selector(dataWithContentsOfURL:), url);
+    });
+    original = method_setImplementation(method, hook);
+}
+
+// Switching accounts while the profile records are being read must not answer
+// the new account, or leave the old one with an empty or partial cache.
+static void TestAccountSwitchWhileReadingUserRecords(void) {
+    NSURL *dir = TempDirectory();
+    ApolloOfflineLibraryWriter *writer = OwnedWriter(dir);
+    [writer storeData:JSON(@{ @"t2_aa": @{ @"name": @"Alice" } }) contentType:@"application/json" forKey:@"users:1"];
+    [writer storeData:JSON(@{ @"t2_bb": @{ @"name": @"Bob" } }) contentType:@"application/json" forKey:@"users:2"];
+    [writer noteFeedTitle:@"Home" posts:1];
+    CHECK([writer commit:nil], "commit");
+
+    NSURL *lookup = [NSURL URLWithString:@"https://oauth.reddit.com/api/user_data_by_account_ids?ids=t2_aa,t2_bb"];
+    NSURL *alice = [NSURL URLWithString:@"https://oauth.reddit.com/user/alice/about"];
+    NSURL *bob = [NSURL URLWithString:@"https://oauth.reddit.com/user/bob/about"];
+    for (NSString *other in @[ ApolloOfflineOwnerForUsername(@"TestAccountB"), ApolloOfflineSignedOutOwner ]) {
+        ApolloOfflineLibrary *library = OpenLibrary(dir);
+        __block BOOL switched = NO;
+        BeforeNextFileRead(^{ switched = YES; library.activeOwner = other; });
+        CHECK([library userDataResponseForURL:lookup] == nil && switched, "a switch mid-build answers nothing");
+        CHECK(![library hasUserDataForURL:lookup] && ![library hasProfileForURL:alice], "nor does the other account later");
+
+        // No reload: the records must be complete as soon as A is back.
+        library.activeOwner = TestOwner();
+        NSData *answer = [library userDataResponseForURL:lookup];
+        NSDictionary *records = answer ? [NSJSONSerialization JSONObjectWithData:answer options:0 error:nil] : nil;
+        CHECK(records.count == 2, "switching back finds every record: %lu", (unsigned long)records.count);
+        CHECK([library hasProfileForURL:alice] && [library hasProfileForURL:bob], "and every profile");
+    }
+    [NSFileManager.defaultManager removeItemAtURL:dir.URLByDeletingLastPathComponent error:nil];
+}
+
 static void TestUnownedBatches(void) {
     NSURL *dir = TempDirectory();
     // A writer with no account can't replace anything.
@@ -736,6 +844,22 @@ static void TestRemoveUnownedBatch(void) {
     [writer commit:nil];
     [library reload];
     CHECK(![library removeUnownedBatch] && library.hasContent, "an owned batch stays");
+
+    // An index that's there but can't be read (a launch before first unlock)
+    // says nothing about the batch. A folder in its place fails the same read,
+    // for root too, where file permissions wouldn't.
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *index = [dir URLByAppendingPathComponent:@"index.json"], *aside = [dir URLByAppendingPathComponent:@"index.aside"];
+    CHECK([fm moveItemAtURL:index toURL:aside error:nil] &&
+          [fm createDirectoryAtURL:index withIntermediateDirectories:NO attributes:nil error:nil], "make the index unreadable");
+    CHECK(![library removeUnownedBatch], "an unreadable index isn't a reason to delete");
+    CHECK([fm fileExistsAtPath:aside.path], "the batch is still on disk");
+    [fm removeItemAtURL:index error:nil];
+    [fm moveItemAtURL:aside toURL:index error:nil];
+    [library reload];
+    CHECK([library dataForKey:@"k" contentType:NULL].length == 5, "and is served once the index can be read");
+    CHECK(![library removeUnownedBatch], "still owned");
+
     [JSON(@{ @"version": @1, @"posts": @1, @"entries": @{ @"k": @{ @"file": @"e1" } } })
         writeToURL:[dir URLByAppendingPathComponent:@"index.json"] atomically:YES];
     CHECK([library removeUnownedBatch], "a pre-isolation batch is removed");
@@ -760,6 +884,7 @@ int main(void) {
         TestURLKeys();
         TestPolicy();
         TestImageURLs();
+        TestAnimatedImageURLs();
         TestTruncate();
         TestWriterAndLibrary();
         TestAPISpacing();
@@ -781,6 +906,7 @@ int main(void) {
         TestStaleIndexAfterAnotherCommit();
         TestMetadataOnlyForItsAccount();
         TestAliasFollowsOverwrittenKey();
+        TestAccountSwitchWhileReadingUserRecords();
     }
     if (sFailures) {
         fprintf(stderr, "%d failure(s)\n", sFailures);

@@ -101,6 +101,20 @@ static NSString *ApolloOfflineFileStem(NSURL *url) {
     return stem.length > 0 ? stem : nil;
 }
 
+// "<source>img:", "<source>gif:" or "<source>mp4:" plus the stem. Reddit serves
+// a GIF's still, the GIF and its mp4 from one path (abc.gif) and picks by
+// `format`: png8 and friends are stills, mp4 is the video, none is the GIF.
+static NSString *ApolloOfflinePreviewKey(NSURL *url, NSString *imageSource, NSString *animatedSource) {
+    NSString *stem = ApolloOfflineFileStem(url);
+    if (!stem) return nil;
+    NSString *format = ApolloOfflineQueryValue(url, @"format").lowercaseString;
+    if ([format isEqualToString:@"mp4"]) return [NSString stringWithFormat:@"%@mp4:%@", animatedSource, stem];
+    if (format.length == 0 && [url.pathExtension.lowercaseString isEqualToString:@"gif"]) {
+        return [NSString stringWithFormat:@"%@gif:%@", animatedSource, stem];
+    }
+    return [NSString stringWithFormat:@"%@img:%@", imageSource, stem];
+}
+
 NSString *ApolloOfflineKeyForURL(NSURL *url) {
     if (!url) return nil;
     NSString *scheme = url.scheme.lowercaseString;
@@ -140,12 +154,10 @@ NSString *ApolloOfflineKeyForURL(NSURL *url) {
     }
 
     if ([host isEqualToString:@"i.redd.it"] || [host isEqualToString:@"preview.redd.it"]) {
-        NSString *stem = ApolloOfflineFileStem(url);
-        return stem ? [@"reddimg:" stringByAppendingString:stem] : nil;
+        return ApolloOfflinePreviewKey(url, @"redd", @"reddit");
     }
     if ([host isEqualToString:@"external-preview.redd.it"]) {
-        NSString *stem = ApolloOfflineFileStem(url);
-        return stem ? [@"extimg:" stringByAppendingString:stem] : nil;
+        return ApolloOfflinePreviewKey(url, @"ext", @"ext");
     }
     NSString *path = url.path.length > 0 ? url.path : @"/";
     return [NSString stringWithFormat:@"url:%@%@", host, path];
@@ -326,8 +338,11 @@ static void ApolloOfflineCollectImages(NSDictionary *post, NSInteger maxWidth, N
         for (NSString *mediaID in order) {
             NSDictionary *media = ApolloOfflineDict(metadata[mediaID]);
             if (![ApolloOfflineString(media[@"status"]) isEqualToString:@"valid"]) continue;
-            NSString *source = ApolloOfflineString(ApolloOfflineDict(media[@"s"])[@"u"]);
-            add(ApolloOfflinePickResolution(ApolloOfflineArray(media[@"p"]), @"u", @"x", maxWidth, source));
+            NSDictionary *full = ApolloOfflineDict(media[@"s"]);
+            add(ApolloOfflinePickResolution(ApolloOfflineArray(media[@"p"]), @"u", @"x", maxWidth, ApolloOfflineString(full[@"u"])));
+            // A gallery GIF has these instead of `u` (`p` is its stills).
+            add(ApolloOfflineString(full[@"mp4"]));
+            add(ApolloOfflineString(full[@"gif"]));
         }
     }
 
@@ -336,9 +351,14 @@ static void ApolloOfflineCollectImages(NSDictionary *post, NSInteger maxWidth, N
     if (image) {
         NSString *source = ApolloOfflineString(ApolloOfflineDict(image[@"source"])[@"url"]);
         add(ApolloOfflinePickResolution(ApolloOfflineArray(image[@"resolutions"]), @"url", @"width", maxWidth, source));
+        // A GIF's preview is a still; its mp4 is a variant.
+        NSDictionary *mp4 = ApolloOfflineDict(ApolloOfflineDict(image[@"variants"])[@"mp4"]);
+        source = ApolloOfflineString(ApolloOfflineDict(mp4[@"source"])[@"url"]);
+        add(ApolloOfflinePickResolution(ApolloOfflineArray(mp4[@"resolutions"]), @"url", @"width", maxWidth, source));
     }
 
-    // Direct image link (dedupes against the preview for i.redd.it: same stem).
+    // Direct image link. A still on i.redd.it dedupes against its preview (same
+    // key); a GIF has its own key, so it's saved next to its still.
     NSString *link = ApolloOfflineString(post[@"url_overridden_by_dest"]) ?: ApolloOfflineString(post[@"url"]);
     NSURL *linkURL = ApolloOfflineMediaURL(link);
     if (linkURL && ApolloOfflineIsDirectImage(linkURL)) add(linkURL.absoluteString);
@@ -679,8 +699,11 @@ NSURL *ApolloOfflineFaviconURL(NSURL *pageURL) {
 
 // MARK: - Library
 
-static NSDictionary *ApolloOfflineReadIndex(NSURL *directory) {
-    NSData *data = [NSData dataWithContentsOfURL:[directory URLByAppendingPathComponent:kApolloOfflineIndexName]];
+static NSData *ApolloOfflineIndexData(NSURL *directory) {
+    return [NSData dataWithContentsOfURL:[directory URLByAppendingPathComponent:kApolloOfflineIndexName]];
+}
+
+static NSDictionary *ApolloOfflineParseIndex(NSData *data) {
     if (!data) return nil;
     NSDictionary *index = ApolloOfflineDict([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]);
     if ([index[@"version"] integerValue] != kApolloOfflineIndexVersion) return nil;
@@ -794,7 +817,7 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
 }
 
 - (void)reload {
-    NSDictionary *index = ApolloOfflineReadIndex(_directory);
+    NSDictionary *index = ApolloOfflineParseIndex(ApolloOfflineIndexData(_directory));
     NSDictionary *entries = ApolloOfflineDict(index[@"entries"]) ?: @{};
     NSNumber *downloaded = [index[@"downloadedAt"] isKindOfClass:[NSNumber class]] ? index[@"downloadedAt"] : nil;
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
@@ -829,18 +852,24 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
 
 // The profile records, read with the ownership check under one lock: empty
 // for another account's batch. Every profile lookup goes through it.
+// The records are built from one snapshot of the index, not through the
+// owner-checked reads: an account switch part-way would make those come back
+// empty and cache a batch with records missing. The owner is checked again,
+// against the snapshot's, before anything is returned.
 - (NSDictionary<NSString *, NSDictionary *> *)userRecords {
     [_lock lock];
     BOOL owned = ApolloOfflineOwnerMatches(_owner, _activeOwner);
     NSDictionary *records = _userRecords;
     NSDictionary *entries = _entries;
+    NSString *owner = _owner;
     [_lock unlock];
     if (!owned) return @{};
     if (records) return records;
     NSMutableDictionary<NSString *, NSDictionary *> *built = [NSMutableDictionary dictionary];
     for (NSString *key in entries) {
         if (![key hasPrefix:@"users:"]) continue;
-        NSData *data = [self storedDataForKey:key contentType:NULL];
+        NSURL *file = [self fileURLForEntry:ApolloOfflineDict(entries[key])];
+        NSData *data = file ? [NSData dataWithContentsOfURL:file] : nil;
         NSDictionary *root = ApolloOfflineDict(data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil);
         [root enumerateKeysAndObjectsUsingBlock:^(id fullName, id record, __unused BOOL *stop) {
             if ([fullName isKindOfClass:[NSString class]] && ApolloOfflineDict(record)) built[[fullName lowercaseString]] = record;
@@ -856,8 +885,9 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
         _userRecords = built;
         _userRecordsByName = byName;
     }
+    owned = ApolloOfflineOwnerMatches(owner, _activeOwner);
     [_lock unlock];
-    return built;
+    return owned ? built : @{};
 }
 
 - (NSDictionary *)userRecordForProfileURL:(NSURL *)url {
@@ -1088,9 +1118,11 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 }
 
 - (BOOL)removeUnownedBatch {
-    NSURL *indexURL = [_directory URLByAppendingPathComponent:kApolloOfflineIndexName];
-    if (![NSFileManager.defaultManager fileExistsAtPath:indexURL.path]) return NO;
-    NSDictionary *index = ApolloOfflineReadIndex(_directory);
+    // No index, or one that can't be read right now (a launch before the first
+    // unlock after a reboot): that says nothing about whose batch it is.
+    NSData *data = ApolloOfflineIndexData(_directory);
+    if (!data) return NO;
+    NSDictionary *index = ApolloOfflineParseIndex(data);
     if (index && ApolloOfflineString(index[@"owner"]).length > 0) return NO;
     return [self removeAll:nil];
 }

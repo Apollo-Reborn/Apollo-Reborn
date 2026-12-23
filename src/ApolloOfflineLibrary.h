@@ -36,7 +36,10 @@ NSString * _Nullable ApolloOfflineFeedKeyForPath(NSString *path);
 //   feed:<feed>|<after>   Reddit listing page (<after> empty on page one)
 //   comments:<id>         a post's comments (/comments/<id>, /r/x/comments/<id>/slug)
 //   reddimg:<stem>        i.redd.it / preview.redd.it image (any resolution)
-//   extimg:<stem>         external-preview.redd.it image (any resolution)
+//   redditgif:<stem>, redditmp4:<stem>   an animated GIF there, and its mp4
+//                         (its still is reddimg:<stem>)
+//   extimg:<stem>         external-preview.redd.it image (any resolution);
+//                         extgif: and extmp4: likewise
 //   api:<path>|<after>    account reads Apollo makes on most screens (me,
 //                         subscriptions, multis, inbox, messages, friends,
 //                         blocked) and about:<sub> for a subreddit's info
@@ -50,8 +53,10 @@ BOOL ApolloOfflineURLIsRedditAPI(NSURL *url);
 // The image URLs worth saving for one post's `data` dictionary (a t3 child):
 // the preview at the largest resolution no wider than maxWidth (or the
 // source), every gallery image, the thumbnail, a direct i.redd.it/i.imgur.com
-// image, and the same for a crosspost's parent. Duplicates by library key are
-// removed. Videos are saved separately (below); this covers their posters.
+// image, and the same for a crosspost's parent. A Reddit GIF gives its still,
+// its mp4 (video/mp4, so not every answer is an image) and the GIF. Duplicates
+// by library key are removed. Videos are saved separately (below); this covers
+// their posters.
 NSArray<NSURL *> *ApolloOfflineImageURLsForPost(NSDictionary *post, NSInteger maxWidth);
 
 // MARK: Video
@@ -314,7 +319,8 @@ BOOL ApolloOfflineReplySignedByPin(NSString * _Nullable pinnedBearer, NSString *
 - (BOOL)removeAll:(NSError **)error;
 // Deletes a batch on disk that no account can ever be served: one saved
 // before account isolation (an older index version) or without an owner
-// stamp. YES when one was deleted. Called at launch.
+// stamp. YES when one was deleted. A batch whose index can't be read is left
+// alone. Called at launch.
 - (BOOL)removeUnownedBatch;
 
 @end
