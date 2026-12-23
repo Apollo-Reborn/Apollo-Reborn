@@ -9,6 +9,32 @@ static AVPlayerItem *Item(NSString *url) {
     return [AVPlayerItem playerItemWithAsset:[AVURLAsset assetWithURL:[NSURL URLWithString:url]]];
 }
 
+// A player that says what the test tells it to. Playing = asked to play and running;
+// waiting = asked to play, still loading (rate is above 0 in both).
+@interface FakePlayer : AVPlayer
+@property (nonatomic, strong) AVPlayerItem *fakeItem;
+@property (nonatomic) float fakeRate;
+@property (nonatomic) AVPlayerTimeControlStatus fakeStatus;
+@end
+@implementation FakePlayer
+- (AVPlayerItem *)currentItem { return self.fakeItem; }
+- (float)rate { return self.fakeRate; }
+- (AVPlayerTimeControlStatus)timeControlStatus { return self.fakeStatus; }
+@end
+
+static void Set(FakePlayer *player, AVPlayerTimeControlStatus status) {
+    player.fakeStatus = status;
+    player.fakeRate = status == AVPlayerTimeControlStatusPaused ? 0 : 1;
+    if (player.fakeRate > 0) ApolloVideoStartBufferPlaybackBegan(player); // what the rate notification does
+}
+
+static FakePlayer *Player(AVPlayerItem *item, AVPlayerTimeControlStatus status) {
+    FakePlayer *player = [FakePlayer new];
+    player.fakeItem = item;
+    Set(player, status);
+    return player;
+}
+
 static void Spin(NSTimeInterval seconds) {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
@@ -33,26 +59,59 @@ int main(void) {
         CHECK(!ApolloVideoStartBufferLimit(nil), "nil item");
         ApolloVideoStartBufferPlaybackBegan(nil);
 
-        // Lifting: only after playback began, only if the value is still ours.
+        // Lifting: only after five seconds of real playback, only if the value is still ours.
+        const AVPlayerTimeControlStatus kPlaying = AVPlayerTimeControlStatusPlaying, kPaused = AVPlayerTimeControlStatusPaused,
+                                        kWaiting = AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate;
         NSString *stream = @"https://v.redd.it/abc/HLSPlaylist.m3u8";
-        AVPlayerItem *played = Item(stream), *waiting = Item(stream), *retuned = Item(stream), *preset = Item(stream), *untouched = Item(stream);
+        AVPlayerItem *preset = Item(stream), *untouched = Item(stream), *neverPlayed = Item(stream);
         preset.preferredForwardBufferDuration = 2;
         CHECK(!ApolloVideoStartBufferLimit(preset), "an existing choice must win");
-        ApolloVideoStartBufferLimit(played); ApolloVideoStartBufferLimit(waiting); ApolloVideoStartBufferLimit(retuned);
-        ApolloVideoStartBufferPlaybackBegan(played); ApolloVideoStartBufferPlaybackBegan(played);
-        ApolloVideoStartBufferPlaybackBegan(retuned); ApolloVideoStartBufferPlaybackBegan(preset); ApolloVideoStartBufferPlaybackBegan(untouched);
+        NSMutableArray<AVPlayerItem *> *limited = [NSMutableArray array];
+        for (int i = 0; i < 6; i++) { [limited addObject:Item(stream)]; ApolloVideoStartBufferLimit(limited[i]); }
+        ApolloVideoStartBufferLimit(neverPlayed);
+        AVPlayerItem *played = limited[0], *retuned = limited[1], *slowStart = limited[2], *pausedEarly = limited[3],
+                     *swappedOut = limited[4], *halted = limited[5];
+        FakePlayer *normal = Player(played, kPlaying), *slow = Player(slowStart, kWaiting), *pauser = Player(pausedEarly, kPlaying),
+                   *swapper = Player(swappedOut, kPlaying), *staller = Player(halted, kPlaying);
+        NSArray *others = @[Player(retuned, kPlaying), Player(preset, kPlaying), Player(untouched, kPlaying)];
+        Set(normal, kPlaying); // a second start notification changes nothing
         retuned.preferredForwardBufferDuration = 2;
-        __weak AVPlayerItem *weakGone = nil;
-        @autoreleasepool { AVPlayerItem *gone = Item(stream); ApolloVideoStartBufferLimit(gone); ApolloVideoStartBufferPlaybackBegan(gone); weakGone = gone; }
-        Spin(kApolloVideoStartBufferLiftDelay - 1.5);
-        CHECK(played.preferredForwardBufferDuration == kApolloVideoStartBufferSeconds, "lifted too early");
-        CHECK(weakGone == nil, "the pending lift keeps a finished item alive");
-        Spin(2.0);
-        CHECK(played.preferredForwardBufferDuration == 0, "not lifted after playback began");
-        CHECK(waiting.preferredForwardBufferDuration == kApolloVideoStartBufferSeconds, "lifted without playback");
+        __weak AVPlayerItem *weakGone = nil; __weak AVPlayer *weakGonePlayer = nil;
+        @autoreleasepool {
+            AVPlayerItem *gone = Item(stream); ApolloVideoStartBufferLimit(gone);
+            FakePlayer *gonePlayer = Player(gone, kPlaying);
+            weakGone = gone; weakGonePlayer = gonePlayer;
+        }
+        #define LIMITED(item) ((item).preferredForwardBufferDuration == kApolloVideoStartBufferSeconds)
+        Spin(1.5);
+        Set(pauser, kPaused);
+        swapper.fakeItem = Item(stream);
+        Set(staller, kWaiting); // runs dry after a second and never recovers
+        Spin(kApolloVideoStartBufferLiftDelay - 3);
+        CHECK(LIMITED(played), "lifted too early");
+        CHECK(weakGone == nil && weakGonePlayer == nil, "the pending lift keeps a finished item or its player alive");
+        Spin(2.5); // 6 s after the start
+        CHECK(played.preferredForwardBufferDuration == 0, "not lifted after five seconds of playback");
+        CHECK(LIMITED(neverPlayed), "lifted without playback");
+        CHECK(LIMITED(slowStart), "lifted while the video was still loading (the freeze is back)");
+        CHECK(LIMITED(halted), "time spent stalled counted as playback");
+        CHECK(LIMITED(pausedEarly), "time spent paused counted as playback");
+        CHECK(LIMITED(swappedOut), "lifted on another item's playback");
         CHECK(retuned.preferredForwardBufferDuration == 2, "someone else's value was overwritten");
         CHECK(preset.preferredForwardBufferDuration == 2, "a preset value was overwritten");
         CHECK(untouched.preferredForwardBufferDuration == 0, "an unlimited item changed");
+
+        // Each of them gets its read-ahead back once it does play.
+        Set(slow, kPlaying); Set(pauser, kPlaying); Set(staller, kPlaying);
+        FakePlayer *second = Player(swappedOut, kPlaying);
+        Spin(kApolloVideoStartBufferLiftDelay - 1.5);
+        CHECK(LIMITED(slowStart) && LIMITED(pausedEarly) && LIMITED(swappedOut), "lifted too early after a late start");
+        Spin(3);
+        CHECK(slowStart.preferredForwardBufferDuration == 0, "never lifted after a slow start");
+        CHECK(halted.preferredForwardBufferDuration == 0, "never lifted after a stall");
+        CHECK(pausedEarly.preferredForwardBufferDuration == 0, "never lifted after a pause");
+        CHECK(swappedOut.preferredForwardBufferDuration == 0, "never lifted in its second player");
+        (void)others; (void)second;
 
         printf(failures ? "video start buffer tests: %d FAILED\n" : "video start buffer tests: all passed\n", failures);
         return failures ? 1 : 0;
