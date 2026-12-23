@@ -32,6 +32,7 @@
 #import "ApolloState.h"
 #import "ApolloTextureDecls.h"
 #import "ApolloDevvitPosts.h"
+#import "localization/ApolloAppLanguage.h"
 #import "Tweak.h"
 #import "ApolloClasses.h"
 
@@ -163,7 +164,7 @@ NSString *ApolloAISummaryLanguage(BOOL *picked) {
     // supported language.
     BOOL choiceIsCandidate = sAISummaryLanguage.length > 0 && (cloud || writable);
     if (choiceIsCandidate) [candidates addObject:sAISummaryLanguage];
-    [candidates addObjectsFromArray:[NSLocale preferredLanguages] ?: @[]];
+    [candidates addObjectsFromArray:ApolloAppLanguageDeviceLanguages()];
     NSString *summaryLanguage = nil;
     if (picked) *picked = NO;
     for (NSUInteger i = 0; i < candidates.count; i++) {

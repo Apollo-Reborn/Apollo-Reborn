@@ -110,11 +110,15 @@ void ApolloAppLanguageSetChoice(NSString *code) {
 // choice made here is put in front of them.
 static NSArray<NSString *> *sDeviceLanguages;
 
+NSArray<NSString *> *ApolloAppLanguageDeviceLanguages(void) {
+    return sDeviceLanguages ?: NSLocale.preferredLanguages;
+}
+
 NSString *ApolloAppLanguageMatchingDevice(void) {
     // Foundation's own matching: zh-TW is Traditional, es-MX is Spanish, and a
     // second language on the list is used before falling back to English.
     NSString *match = [NSBundle preferredLocalizationsFromArray:ApolloAppLanguagesIncluded()
-                                                 forPreferences:sDeviceLanguages ?: NSLocale.preferredLanguages].firstObject;
+                                                 forPreferences:ApolloAppLanguageDeviceLanguages()].firstObject;
     return match ?: kEnglish;
 }
 

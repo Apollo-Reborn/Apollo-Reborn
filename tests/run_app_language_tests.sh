@@ -65,4 +65,29 @@ uk-UA,ru-UA ru
 sv-SE,de-DE de
 ar-SA en
 CASES
+
+# phone's language, the one picked in Apollo, then what iOS gives the app and what
+# posts are translated into: picking a language must not change the last one
+while read -r phone picked wanted; do
+    [ "$picked" = - ] && picked=
+    got=$("$download_binary" device -AppleLanguages "($phone)" -ApolloAppLanguage "$picked")
+    if [ "$got" != "$wanted" ]; then
+        echo "a phone in $phone with '$picked' picked gives '$got', not '$wanted'" >&2
+        exit 1
+    fi
+done <<'CASES'
+de-DE en en de-DE
+en-US zh-Hans zh-Hans en-US
+de-DE - de-DE de-DE
+CASES
+
+# Google Search asks for the page's own text in the app's language. Everything else
+# that follows the iPhone has to leave out the language picked for the app.
+readers=$(cd "$test_repo_root" && grep -rnE 'Locale(\.| )preferredLanguages' src |
+    grep -vE '^src/(localization/ApolloAppLanguage\.[hm]|ApolloGoogleSearch(ViewController)?\.m):' || true)
+if [ -n "$readers" ]; then
+    echo "use ApolloAppLanguageDeviceLanguages() here, or the language picked for the app counts as the iPhone's:" >&2
+    echo "$readers" >&2
+    exit 1
+fi
 echo "language choice tests passed"

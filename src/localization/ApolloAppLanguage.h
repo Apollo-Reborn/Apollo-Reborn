@@ -34,6 +34,11 @@ NSString *ApolloLocalizedUIText(NSString *english);
 NSString *_Nullable ApolloAppLanguageChoice(void);
 void ApolloAppLanguageSetChoice(NSString *_Nullable code);
 
+// The iPhone's own languages, without the one picked for the app. For anything that
+// follows the iPhone rather than the menus, such as the language posts are translated
+// into: NSLocale.preferredLanguages starts with the picked language.
+NSArray<NSString *> *ApolloAppLanguageDeviceLanguages(void);
+
 // What following the iPhone gives: @"en" when none of its languages has a catalog.
 NSString *ApolloAppLanguageMatchingDevice(void);
 

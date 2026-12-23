@@ -1,7 +1,8 @@
 // Runs the language choice and the on-demand download as shipped
 // (ApolloAppLanguage.m, ApolloAppLanguageDownload.m) against a made-up Google:
 // every request is answered in this process. "resolve" prints the language Apollo
-// starts in, for a phone set with -AppleLanguages.
+// starts in, for a phone set with -AppleLanguages. "device" prints the first language
+// iOS gives the app, then the phone's own.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -202,6 +203,10 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc > 1 && strcmp(argv[1], "resolve") == 0) {
             printf("%s\n", ApolloAppLanguageMatchingDevice().UTF8String);
+            return 0;
+        }
+        if (argc > 1 && strcmp(argv[1], "device") == 0) {
+            printf("%s %s\n", NSLocale.preferredLanguages.firstObject.UTF8String, ApolloAppLanguageDeviceLanguages().firstObject.UTF8String);
             return 0;
         }
         sSupport = NSProcessInfo.processInfo.environment[@"APOLLO_TEST_SUPPORT"];

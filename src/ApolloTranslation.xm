@@ -22,6 +22,7 @@
 #import "ApolloTranslation.h"
 #import "ApolloFindInCommentsGlass.h"
 #import "Tweak.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloSettingsGeneralTable.h"
 #import "ApolloClasses.h"
 
@@ -755,7 +756,7 @@ static NSString *ApolloResolvedTargetLanguageCode(void) {
     NSString *override = ApolloNormalizeLanguageCode(sTranslationTargetLanguage);
     if (override.length > 0) return override;
 
-    NSString *preferred = [NSLocale preferredLanguages].firstObject;
+    NSString *preferred = ApolloAppLanguageDeviceLanguages().firstObject;
     NSString *normalized = ApolloNormalizeLanguageCode(preferred);
     return normalized ?: @"en";
 }
