@@ -3,10 +3,84 @@
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
 #import "settings/ApolloNewSettings.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/runtime.h>
 
 static char kApolloAccentActionCellKey;
 static char kApolloPrimaryTextCellKey;
+
+// A touch that lands in an editable text input: the field being edited (to
+// move the cursor or hit its clear button) or another one (UIKit moves the
+// focus there itself). A read-only text view, such as a footer link, doesn't
+// count.
+static BOOL ApolloSettingsTouchIsInTextInput(UITouch *touch) {
+    for (UIView *view = touch.view; view; view = view.superview) {
+        if ([view isKindOfClass:UITextField.class]) return YES;
+        if ([view isKindOfClass:UITextView.class] && ((UITextView *)view).editable) return YES;
+    }
+    return NO;
+}
+
+// Closes the keyboard when you tap anywhere on the table outside the text
+// inputs, the way a scroll already closes it on the screens that set
+// keyboardDismissMode OnDrag. It only watches: it never recognizes, so it
+// can't cancel or delay what the tap does (select a row, flip a switch, press
+// a button). A drag fails it, and so does a second finger. A plain
+// UITapGestureRecognizer on the table would not do: UIKit hands a tap on a
+// switch or button to the control instead of a tap recognizer on a superview,
+// so those taps would leave the keyboard up.
+@interface ApolloSettingsEndEditingTapObserver : UIGestureRecognizer
+@end
+
+@implementation ApolloSettingsEndEditingTapObserver {
+    CGPoint _start;
+}
+
+- (instancetype)init {
+    if ((self = [super initWithTarget:nil action:NULL])) {
+        self.cancelsTouchesInView = NO;
+        self.delaysTouchesBegan = NO;
+        self.delaysTouchesEnded = NO;
+    }
+    return self;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    UITouch *touch = touches.anyObject;
+    if (touches.count != 1 || [event touchesForGestureRecognizer:self].count > 1 ||
+        ApolloSettingsTouchIsInTextInput(touch)) {
+        self.state = UIGestureRecognizerStateFailed;
+        return;
+    }
+    _start = [touch locationInView:nil];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesMoved:touches withEvent:event];
+    CGPoint point = [touches.anyObject locationInView:nil];
+    // A drag is a scroll: OnDrag handles those.
+    if (hypot(point.x - _start.x, point.y - _start.y) > 10.0) self.state = UIGestureRecognizerStateFailed;
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+    if (self.state != UIGestureRecognizerStatePossible) return;
+    self.state = UIGestureRecognizerStateFailed;
+    // After the tap has done its own thing: ending the edit saves the field,
+    // and a save that reloads rows mustn't swap out a switch mid-tap.
+    __weak UIView *view = self.view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [view endEditing:YES];
+    });
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    self.state = UIGestureRecognizerStateFailed;
+}
+
+@end
 
 UIColor *ApolloSettingsPrimaryTextColor(void) {
     // Native settings and subreddit rows share Apollo's primary text palette:
@@ -264,6 +338,7 @@ void ApolloSettingsApplyCellTypography(UITableViewCell *cell) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [self.tableView addGestureRecognizer:[ApolloSettingsEndEditingTapObserver new]];
     [self apollo_applyTheme];
 }
 

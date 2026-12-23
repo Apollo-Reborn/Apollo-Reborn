@@ -768,7 +768,6 @@ BOOL ApolloBackupRestoreRestoreFromZipURL(NSURL *zipURL, NSString **outErrorTitl
     sRandNsfwSubredditsSource = [defaults stringForKey:UDKeyRandNsfwSubredditsSource];
     sTrendingSubredditsLimit = [defaults stringForKey:UDKeyTrendingSubredditsLimit];
     sReadPostMaxCount = [defaults integerForKey:UDKeyReadPostMaxCount];
-    sShowDeletedComments = [defaults boolForKey:UDKeyShowDeletedComments];
     sTapToRevealDeletedComments = [defaults boolForKey:UDKeyTapToRevealDeletedComments];
     sPassiveDeletedComments = [defaults boolForKey:UDKeyPassiveDeletedComments];
     sPerPostCommentSort = [defaults boolForKey:UDKeyPerPostCommentSort];

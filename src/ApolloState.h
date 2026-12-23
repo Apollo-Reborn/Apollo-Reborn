@@ -54,9 +54,8 @@ extern BOOL sHolidayHollyFlairsEnabled;
 extern BOOL sHolidayLightsEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
-extern BOOL sShowDeletedComments;
 extern BOOL sTapToRevealDeletedComments;
-extern BOOL sPassiveDeletedComments;
+extern BOOL sPassiveDeletedComments; // Settings > Show Deleted Comments
 extern BOOL sFeedTextPostThumbnails;
 extern BOOL sRestoreReadingSession;
 // Default-on large-feed carousel for Reddit-native multi-image galleries.
@@ -783,6 +782,11 @@ extern BOOL sPiPStartHidden;
 extern BOOL sPiPSkipButtons;
 extern NSInteger sPiPSkipSeconds;
 extern BOOL sPiPProgressBar;
+// In-app PiP sound behaviour. Raw values of ApolloPiPSoundConflict /
+// ApolloPiPUnmuteOnOpen (ApolloPiPPolicy.h); both default to 2 (close PiP / never).
+extern NSInteger sPiPSoundConflict;
+extern NSInteger sPiPUnmuteOnOpen;
+extern BOOL sPiPReturnToPost; // return the card's video to its post on scroll-back (default YES)
 
 // Native NSFW media blur override: 0 follow Reddit setting, 1 always, 2 never.
 extern NSInteger sNSFWBlurOverride;

@@ -29,7 +29,6 @@ BOOL sHolidayHollyFlairsEnabled = NO;
 BOOL sHolidayLightsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
-BOOL sShowDeletedComments = NO;
 BOOL sTapToRevealDeletedComments = NO;
 BOOL sPassiveDeletedComments = NO;
 BOOL sFeedTextPostThumbnails = YES;
@@ -226,6 +225,9 @@ BOOL sPiPStartHidden = NO;
 BOOL sPiPSkipButtons = NO;
 NSInteger sPiPSkipSeconds = 10;
 BOOL sPiPProgressBar = NO;
+NSInteger sPiPSoundConflict = 2; // ApolloPiPSoundConflictClosePiP
+NSInteger sPiPUnmuteOnOpen = 2;  // ApolloPiPUnmuteOnOpenNever
+BOOL sPiPReturnToPost = YES;
 
 NSInteger sNSFWBlurOverride = 0;
 BOOL sTagFilterEnabled = NO;

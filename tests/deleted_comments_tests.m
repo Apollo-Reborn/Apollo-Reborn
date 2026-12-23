@@ -236,7 +236,11 @@ static void TestImmediatePatchReturnsPlaceholderWithoutArchive(void) {
     NSMutableDictionary *root = VisibleRemovedRoot();
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://oauth.reddit.com/comments/thread.json?raw_json=1"]];
+    // Not turned on for this post: Reddit's answer goes through untouched.
+    Require([ApolloDeletedCommentsTestPatchResponseImmediate(data, request) isEqualToData:data], @"a post nobody asked about is left alone");
+    ApolloDeletedCommentsSetThreadOverride(@"t3_thread", YES);
     NSData *patchedData = ApolloDeletedCommentsTestPatchResponseImmediate(data, request);
+    ApolloDeletedCommentsClearThreadOverrides();
     NSDictionary *patched = [NSJSONSerialization JSONObjectWithData:patchedData options:0 error:nil];
     NSDictionary *commentData = patched[@"data"][@"children"][0][@"data"];
     Require([commentData[@"body"] isEqualToString:@"[removed]"], @"immediate patch leaves body as placeholder");

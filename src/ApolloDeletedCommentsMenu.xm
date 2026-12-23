@@ -1,4 +1,4 @@
-// Deleted-comments shortcut in the comments "..." menu + passive per-thread mode.
+// Show Deleted Comments in the comments "..." menu, turned on one thread at a time.
 //
 // Adds a "Show Deleted Comments" / "Hide Deleted Comments" item to the comments
 // view's overflow menu. Row rendering on both the Liquid Glass UIMenu and the
@@ -7,15 +7,14 @@
 // feature-specific parts: WHICH sheet is "the comments' ... menu" (arming
 // below), the title/icon toggling between Show and Hide, and what a tap does.
 //
-// Two behaviors, decided by the "Passive Deleted Comments" setting:
-//   - Passive OFF: the item is a plain shortcut for the global Show Deleted
-//     Comments toggle (with the same slowdown warning the settings switch shows).
-//   - Passive ON (and global toggle off): the item turns recovery on for THIS
-//     post's thread only, via a thread override in ApolloDeletedCommentsData.
-//     The override dies when the last comments view showing that post is popped
-//     or dismissed, so the next thread starts with recovery off again.
+// The item is there only while Settings > Deleted Comments is on, and it is the
+// only way to turn recovery on: for THIS post's thread, via a thread override in
+// ApolloDeletedCommentsData. There is no "always" mode on purpose: it asked
+// Arctic Shift, a free archive run by one person, about every post opened. The
+// override dies when the last comments view showing that post is popped or
+// dismissed, so the next thread starts with recovery off again.
 //
-// After either toggle the thread is re-fetched through Apollo's own
+// After a tap the thread is re-fetched through Apollo's own
 // pull-to-refresh action so the recovered (or re-hidden) comments appear
 // without leaving the screen.
 
@@ -28,7 +27,7 @@
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloDeletedCommentsData.h"
-#import "UserDefaultConstants.h"
+#import "ApolloDuoRail.h"
 
 static NSString *const kApolloDCMenuShowTitle = @"Show Deleted Comments";
 static NSString *const kApolloDCMenuHideTitle = @"Hide Deleted Comments";
@@ -152,13 +151,19 @@ static void ApolloDCMenuRefreshComments(id vc) {
     });
 }
 
-static void ApolloDCMenuPresentSlowdownWarning(id vc) {
+// Once per tap, when the archive doesn't answer: the comments stay as Reddit
+// shows them, and without this that looks like Apollo ignored the tap (#1951).
+static void ApolloDCMenuPresentArchiveUnavailable(id vc, NSString *linkKey) {
     // Give the context menu's / sheet's dismissal animation a beat before presenting.
+    __weak UIViewController *weakHost = (UIViewController *)vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UIViewController *host = (UIViewController *)vc;
+        UIViewController *host = weakHost;
         if (![host isKindOfClass:[UIViewController class]] || !host.viewLoaded || !host.view.window) return;
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"⚠️ WARNING"
-                                                                       message:@"This feature can slow down comment loading. If you notice comments loading slowly, turn this feature off."
+        // Hidden again, or left, while the archive was being asked.
+        if (!ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
+        if ([host.presentedViewController isKindOfClass:[UIAlertController class]]) return;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't Load Deleted Comments"
+                                                                       message:ApolloArcticShiftUnavailableMessage
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         UIViewController *presenter = host.presentedViewController ?: host;
@@ -168,16 +173,9 @@ static void ApolloDCMenuPresentSlowdownWarning(id vc) {
 
 static void ApolloDCMenuHandleToggle(id vc, NSString *linkKey, BOOL wasEffective) {
     if (wasEffective) {
-        if (linkKey.length > 0 && ApolloDeletedCommentsHasThreadOverride(linkKey)) {
-            [sApolloDCOverrideVCsByLink removeObjectForKey:linkKey];
-            ApolloDeletedCommentsSetThreadOverride(linkKey, NO);
-        }
-        if (sShowDeletedComments) {
-            sShowDeletedComments = NO;
-            [[NSUserDefaults standardUserDefaults] setBool:NO forKey:UDKeyShowDeletedComments];
-            ApolloLog(@"[DeletedCommentsMenu] Global Show Deleted Comments turned OFF from comments menu");
-        }
-    } else if (sPassiveDeletedComments) {
+        [sApolloDCOverrideVCsByLink removeObjectForKey:linkKey];
+        ApolloDeletedCommentsSetThreadOverride(linkKey, NO);
+    } else {
         // Never set an override without a live VC to hang it on — it could
         // never be cleared (nothing would ever untrack it).
         if (!vc) {
@@ -194,37 +192,48 @@ static void ApolloDCMenuHandleToggle(id vc, NSString *linkKey, BOOL wasEffective
                 ApolloDCMenuTrackVC(linkKey, other);
             }
         }
-        ApolloLog(@"[DeletedCommentsMenu] Passive per-thread override ON for %@", linkKey);
-    } else {
-        sShowDeletedComments = YES;
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:UDKeyShowDeletedComments];
-        ApolloLog(@"[DeletedCommentsMenu] Global Show Deleted Comments turned ON from comments menu");
-        ApolloDCMenuPresentSlowdownWarning(vc);
+        ApolloLog(@"[DeletedCommentsMenu] Per-thread override ON for %@", linkKey);
+        // Before the refresh below, whose own lookup then joins this one.
+        __weak id weakVC = vc;
+        ApolloDeletedCommentsCheckArchive(linkKey, ^(BOOL unavailable) {
+            if (!unavailable) return;
+            ApolloLog(@"[DeletedCommentsMenu] Archive didn't answer for %@", linkKey);
+            ApolloDCMenuPresentArchiveUnavailable(weakVC, linkKey);
+        });
     }
     ApolloDCMenuRefreshComments(vc);
+}
+
+void ApolloDeletedCommentsTurnOffOpenThreads(void) {
+    NSArray<NSHashTable *> *tracked = sApolloDCOverrideVCsByLink.allValues;
+    [sApolloDCOverrideVCsByLink removeAllObjects];
+    ApolloDeletedCommentsClearThreadOverrides();
+    // A thread open in another tab would otherwise keep the recovered text,
+    // with nothing left to say it came from the archive.
+    for (NSHashTable *vcs in tracked) {
+        for (id vc in vcs.allObjects) ApolloDCMenuRefreshComments(vc);
+    }
 }
 
 #pragma mark - Resolving whether/how the row applies
 
 // Resolves the owning comments VC, its per-thread link key, and whether
-// deleted-comment recovery is CURRENTLY effective for it. Returns NO when this
-// isn't the comments "..." menu, or (passive mode) when there's no post to key
-// a per-thread override on. Called fresh from `matches`, `title`, and `perform`
-// — never memoized beyond ApolloActionMenu's own once-per-controller `matches`
-// call, so a change in global/per-thread state between build and tap is always
-// picked up.
+// deleted-comment recovery is CURRENTLY effective for it. Returns NO when the
+// setting is off, when this isn't the comments "..." menu, or when there's no
+// post to key a per-thread override on. Called fresh from `matches`, `title`,
+// and `perform` — never memoized beyond ApolloActionMenu's own
+// once-per-controller `matches` call, so a change in the setting or the thread's
+// state between build and tap is always picked up.
 static BOOL ApolloDCMenuResolveState(id actionController, id *outVC,
                                      NSString **outLinkKey, BOOL *outEffective) {
+    if (!sPassiveDeletedComments) return NO;
     id vc = ApolloDCMenuOwnerForController(actionController);
     if (!vc) return NO;
     NSString *linkKey = ApolloDCMenuLinkKeyForVC(vc);
-    BOOL passive = sPassiveDeletedComments && !sShowDeletedComments;
-    if (passive && linkKey.length == 0) return NO;
-    BOOL effective = sShowDeletedComments ||
-        (linkKey.length > 0 && ApolloDeletedCommentsHasThreadOverride(linkKey));
+    if (linkKey.length == 0) return NO;
     if (outVC) *outVC = vc;
     if (outLinkKey) *outLinkKey = linkKey;
-    if (outEffective) *outEffective = effective;
+    if (outEffective) *outEffective = ApolloDeletedCommentsHasThreadOverride(linkKey);
     return YES;
 }
 
@@ -253,18 +262,30 @@ static BOOL ApolloDCMenuResolveState(id actionController, id *outVC,
     }
 }
 
-- (void)viewWillDisappear:(BOOL)animated {
+- (void)viewDidDisappear:(BOOL)animated {
     %orig;
     // Only a pop/dismissal means the user left the thread; presentations
     // (media viewer, share sheet) and pushes deeper must not clear anything.
+    // DidDisappear, not Will: a cancelled swipe back never gets here.
     UIViewController *vc = (UIViewController *)self;
-    BOOL leaving = [vc isMovingFromParentViewController] ||
-                   [vc isBeingDismissed] ||
-                   [vc.navigationController isBeingDismissed];
-    if (!leaving) return;
+    BOOL dismissed = [vc isBeingDismissed] || [vc.navigationController isBeingDismissed];
+    if (!dismissed && ![vc isMovingFromParentViewController]) return;
     NSString *linkKey = ApolloDCMenuLinkKeyForVC(self);
     if (linkKey.length == 0 || !ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
-    ApolloDCMenuUntrackVCAndMaybeClear(linkKey, self);
+    if (animated || !ApolloDuoDeviceDetected()) {
+        ApolloDCMenuUntrackVCAndMaybeClear(linkKey, vc);
+        return;
+    }
+    // Folding or unfolding an iPhone Duo also removes the thread from its
+    // navigation stack, then puts it in the other layout's, never animated: look
+    // again once that has settled, and keep the override if the thread is open.
+    __weak UIViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *later = weakVC;
+        if (later.viewIfLoaded.window || (!dismissed && later.parentViewController)) return;
+        if (!ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
+        ApolloDCMenuUntrackVCAndMaybeClear(linkKey, later);
+    });
 }
 
 %end

@@ -12,6 +12,12 @@ static void Require(BOOL condition, NSString *message) {
 
 int main(void) {
     @autoreleasepool {
+        // Nothing is looked up for a post until it's turned on for that post.
+        Require(!ApolloDeletedCommentsFeatureActive(), @"off until a post asks for it");
+        ApolloDeletedCommentsSetThreadOverride(@"t3_thread-race", YES);
+        Require(ApolloDeletedCommentsHasThreadOverride(@"thread-race"), @"on for the post that asked");
+        Require(!ApolloDeletedCommentsHasThreadOverride(@"t3_other"), @"still off for every other post");
+
         dispatch_group_t group = dispatch_group_create();
         dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
         const NSUInteger iterations = 5000;
@@ -46,6 +52,8 @@ int main(void) {
 
         Require(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) == 0,
                 @"concurrent observed-link stress test completed");
+        ApolloDeletedCommentsClearThreadOverrides();
+        Require(!ApolloDeletedCommentsFeatureActive(), @"turning the setting off turns every post off");
         NSLog(@"deleted_comments_observed_link_race_tests passed");
     }
     return 0;

@@ -15,17 +15,6 @@
 #import <objc/message.h>
 #import "ApolloClasses.h"
 
-NSRegularExpression *ApolloNativeGiphyMarkdownTokenRegex(void) {
-    static NSRegularExpression *regex;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        regex = [NSRegularExpression regularExpressionWithPattern:@"!\\[gif\\]\\(giphy\\|([A-Za-z0-9_\\-]+)\\)"
-                                                          options:NSRegularExpressionCaseInsensitive
-                                                            error:nil];
-    });
-    return regex;
-}
-
 static char kApolloMarkdownGifLoggedDiscoveryKey;
 static char kApolloMarkdownGifLoggedFailureKey;
 // Weak ref so it auto-nils when the compose controller deallocates. Previously

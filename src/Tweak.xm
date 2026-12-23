@@ -27,6 +27,7 @@
 #import "ApolloBarkNotifications.h"
 #import "ApolloLiquidGlassIconSelectionState.h"
 #import "ApolloState.h"
+#import "ApolloPiPPolicy.h"
 #import "ApolloDuoRail.h"
 #import "ApolloDuoCompatibility.h"
 #import "ApolloTranslation.h"
@@ -3646,6 +3647,19 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
 @interface __NSCFLocalSessionTask : NSObject <NSCopying, NSProgressReporting>
 @end
 
+// Mixpanel's uploads are blocked (blockedUrls), so skip the one it starts each
+// time you leave Apollo. All this method does is open a background task and end
+// it once that upload is done. The upload runs on a low-priority queue, so on a
+// busy device the task could stay open until iOS's ~30 s limit, where iOS can
+// close Apollo.
+%hook _TtC8Mixpanel16MixpanelInstance
+
+- (void)applicationDidEnterBackground:(id)notification {
+    ApolloLog(@"[BlockedURLs] skipped Mixpanel's upload on leaving");
+}
+
+%end
+
 %hook __NSCFLocalSessionTask
 
 - (void)_onqueue_resume {
@@ -3690,9 +3704,19 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
     NSURL *requestURL = request.URL;
     NSString *requestString = requestURL.absoluteString;
 
-    // Drop blocked URLs
+    // Drop blocked URLs. Nothing is sent, and the task never answers.
+    //
+    // Mixpanel is the exception: it waits for each upload with no timeout, so
+    // its first one, at launch, held up its queue for the rest of the session,
+    // and every later upload (one a minute) stayed in memory behind it.
+    // Cancelling still sends nothing, but the upload fails at once and Mixpanel
+    // spaces out its own retries, up to 10 minutes apart.
     for (NSString *blockedUrl in blockedUrls) {
         if ([requestString containsString:blockedUrl]) {
+            if ([blockedUrl isEqualToString:@"api.mixpanel.com"]) {
+                ApolloLog(@"[BlockedURLs] cancelled a Mixpanel upload");
+                [(NSURLSessionTask *)self cancel];
+            }
             return;
         }
     }
@@ -4334,7 +4358,6 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyPerAccountFavoritesEnabled: @NO,
                                     UDKeySortFavoritesAlphabetically: @NO,
                                     UDKeyModernSubredditDividers: @YES,
-                                    UDKeyShowDeletedComments: @NO,
                                     UDKeyTapToRevealDeletedComments: @NO,
                                     UDKeyPassiveDeletedComments: @NO,
                                     UDKeyEnableFlairColors: @NO,
@@ -4474,6 +4497,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyPictureInPictureSkipButtons: @NO,
                                     UDKeyPictureInPictureSkipSeconds: @10,
                                     UDKeyPictureInPictureProgressBar: @NO,
+                                    UDKeyPictureInPictureSoundConflict: @(ApolloPiPSoundConflictClosePiP),
+                                    UDKeyPictureInPictureUnmuteOnOpen: @(ApolloPiPUnmuteOnOpenNever),
+                                    UDKeyPictureInPictureReturnToPost: @YES,
                                     UDKeyTagFilterEnabled: @NO,
                                     UDKeyNSFWBlurOverride: @0,
                                     UDKeyTagFilterMode: @"blur",
@@ -4541,16 +4567,16 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     // Off the main thread; see the header.
     ApolloRedditTrackingForgetStoredCookies();
     sBlockAnnouncements = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyBlockAnnouncements];
-    sShowDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments];
     sTapToRevealDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyTapToRevealDeletedComments];
-    sPassiveDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPassiveDeletedComments];
-    // Always Show and Passive are one-or-the-other (the settings screen
-    // enforces it on toggle); normalize any stale both-on state — Always
-    // Show wins, matching the comments-menu logic.
-    if (sShowDeletedComments && sPassiveDeletedComments) {
-        sPassiveDeletedComments = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:UDKeyPassiveDeletedComments];
+    // "Always Show" is gone: it asked the archive about every post opened.
+    // Whoever had it on keeps the feature, now turned on per post. Checked at
+    // every launch because a restored backup can bring the old value back.
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments]) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:UDKeyShowDeletedComments];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:UDKeyPassiveDeletedComments];
+        ApolloLog(@"[DeletedComments] Moved Always Show to the per-post setting");
     }
+    sPassiveDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPassiveDeletedComments];
     sFeedTextPostThumbnails = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyFeedTextPostThumbnails];
     sRestoreReadingSession = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyRestoreReadingSession];
     sFeedGalleryCarousel = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyFeedGalleryCarousel];
@@ -5040,6 +5066,20 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
         [standardDefaults setInteger:sPiPSkipSeconds forKey:UDKeyPictureInPictureSkipSeconds];
     }
     sPiPProgressBar = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPictureInPictureProgressBar];
+    // Sound settings: clamp through the policy's mappers (out-of-range -> the
+    // registered default) and write the clamped value back when it changed.
+    NSInteger storedSoundConflict = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPictureInPictureSoundConflict];
+    sPiPSoundConflict = ApolloPiPSoundConflictFromStored(storedSoundConflict);
+    if (sPiPSoundConflict != storedSoundConflict) {
+        [standardDefaults setInteger:sPiPSoundConflict forKey:UDKeyPictureInPictureSoundConflict];
+    }
+    NSInteger storedUnmuteOnOpen = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPictureInPictureUnmuteOnOpen];
+    sPiPUnmuteOnOpen = ApolloPiPUnmuteOnOpenFromStored(storedUnmuteOnOpen);
+    if (sPiPUnmuteOnOpen != storedUnmuteOnOpen) {
+        [standardDefaults setInteger:sPiPUnmuteOnOpen forKey:UDKeyPictureInPictureUnmuteOnOpen];
+    }
+    // PiP return-to-post toggle (registered default YES).
+    sPiPReturnToPost = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPictureInPictureReturnToPost];
 
     // Tag filter feature hydration.
     sNSFWBlurOverride = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyNSFWBlurOverride];
