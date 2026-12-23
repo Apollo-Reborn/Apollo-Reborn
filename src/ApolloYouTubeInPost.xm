@@ -48,6 +48,7 @@ extern BOOL ApolloVideoUnmute_MediaViewerIsOpen(void);
 extern void ApolloVideoUnmute_YouTubePiPTookSound(void);
 extern void ApolloVideoUnmute_PiPReleasedSound(void);
 extern BOOL ApolloPiP_CardHoldsSound(void);
+extern BOOL ApolloPiP_HoldsBackAutomaticUnmute(void);
 extern void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequest request, BOOL cardHeldSound);
 extern BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player);
 extern void ApolloPiP_ReturnYouTubeToPost(void);
@@ -104,24 +105,33 @@ static const NSTimeInterval kYTPostMoveCover = 0.35;
 // Runs in YouTube's player frame and reports on its <video>. The end of the
 // video comes from YouTube's API instead: an ad ends in the same element.
 //
+// The page can hold more than one <video> (a preview, or the old one while YouTube
+// swaps it). Only the one -runOnVideo: acts on may speak: another one stopping, or
+// a removed one, says nothing about ours. When a different one takes over, it
+// reports where it stands.
+//
 // It also leaves only the video on show there, plus captions and ad notices.
 // YouTube puts its title, share button and suggestions over a paused video, and
 // they can't be tapped here: the post's own controls are on top. Told by
 // visibility, which a child can take back from its parent, so it doesn't depend
 // on how YouTube names the rest.
+#define YTPOST_MAIN_VIDEO "(document.querySelector('video.html5-main-video') || document.querySelector('video'))"
 static NSString *const kYTPostFrameScript = @""
 "(function () {"
 "  if (!/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname) || window.__apolloYTPost) { return; }"
 "  window.__apolloYTPost = true;"
-"  function say(k, v) { try { window.webkit.messageHandlers.apolloYouTubeInPost.postMessage({ k: k, v: v }); } catch (e) {} }"
+"  function post(k, v) { try { window.webkit.messageHandlers.apolloYouTubeInPost.postMessage({ k: k, v: v }); } catch (e) {} }"
 "  var css = document.createElement('style');"
 "  css.textContent = 'body * { visibility: hidden !important }'"
 "    + ' video, [class*=\"caption\"], [class*=\"caption\"] *, [class*=\"ytp-ad\"], [class*=\"ytp-ad\"] * { visibility: visible !important }';"
 "  (document.head || document.documentElement).appendChild(css);"
+"  function main() { return " YTPOST_MAIN_VIDEO "; }"
+"  var current = null;"
 "  function wire(v) {"
 "    if (v.__apolloYTPost) { return; }"
 "    v.__apolloYTPost = true;"
 "    var last = 0;"
+"    function say(k, value) { if (v === main()) { post(k, value); } }"
 "    function time(now) { var t = Date.now(); if (!now && t - last < 240) { return; } last = t; say('time', [v.currentTime || 0, isFinite(v.duration) ? v.duration : 0]); }"
 "    function size() { if (v.videoWidth > 0 && v.videoHeight > 0) { say('size', [v.videoWidth, v.videoHeight]); } }"
 "    function sound() { say('muted', (v.muted || v.volume === 0) ? 1 : 0); }"
@@ -133,11 +143,13 @@ static NSString *const kYTPostFrameScript = @""
 "    v.addEventListener('resize', size);"
 "    v.addEventListener('volumechange', sound);"
 "    v.addEventListener('webkitpresentationmodechanged', function () { say('mode', v.webkitPresentationMode); });"
-"    size();"
-"    say('frame', 1);"
-"    if (!v.paused) { sound(); say('play', 1); }"
+"    v.__apolloYTPostTell = function (first) { size(); say('frame', 1); if (!v.paused) { sound(); say('play', 1); } else if (!first) { say('wait', 1); } };" // a new one is paused until YouTube starts it
 "  }"
-"  function scan() { var vs = document.getElementsByTagName('video'); for (var i = 0; i < vs.length; i++) { wire(vs[i]); } }"
+"  function scan() {"
+"    var vs = document.getElementsByTagName('video'), v = main();"
+"    for (var i = 0; i < vs.length; i++) { wire(vs[i]); }"
+"    if (v && v !== current) { var first = !current; current = v; v.__apolloYTPostTell(first); }"
+"  }"
 "  new MutationObserver(scan).observe(document, { childList: true, subtree: true });"
 "  scan();"
 "})();";
@@ -724,6 +736,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     } else if ([kind isEqualToString:@"muted"]) {
         BOOL muted = ApolloYTPostNumber(value).boolValue;
         if (CACurrentMediaTime() - _commandAt > kYTPostCommandSettle) [self setMutedValue:muted];
+        else if (muted != _muted) [self pushStateSoon]; // as for a play or a pause: make sure ours holds
     } else if ([kind isEqualToString:@"mode"] && [value isKindOfClass:NSString.class]) {
         [self modeChanged:value];
     }
@@ -875,7 +888,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 - (void)runOnVideo:(NSString *)script what:(NSString *)what {
     WKFrameInfo *frame = _playerFrame;
     if (!frame || _stopped) return;
-    NSString *body = [NSString stringWithFormat:@"var v = document.querySelector('video'); if (!v) { return 'no video'; } try { %@ } catch (e) { return String(e); } return 'ok';", script];
+    NSString *body = [NSString stringWithFormat:@"var v = " YTPOST_MAIN_VIDEO "; if (!v) { return 'no video'; } try { %@ } catch (e) { return String(e); } return 'ok';", script];
     if (@available(iOS 14.0, *)) {
         [self.webView callAsyncJavaScript:body arguments:nil inFrame:frame inContentWorld:WKContentWorld.pageWorld
                         completionHandler:^(id result, NSError *error) {
@@ -895,7 +908,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         if (!player || player->_stopped || player->_started || player->_rate == 0 || !player->_playerFrame) return;
         if (player->_reloads >= kYTPostMaxReloads) return; // the start limit takes it from here
         if (@available(iOS 14.0, *)) {
-            [player.webView callAsyncJavaScript:@"var v = document.querySelector('video'); return !!v && !v.paused && v.readyState < 2 && v.buffered.length > 0 && v.buffered.end(0) - v.currentTime > 2;"
+            [player.webView callAsyncJavaScript:@"var v = " YTPOST_MAIN_VIDEO "; return !!v && !v.paused && v.readyState < 2 && v.buffered.length > 0 && v.buffered.end(0) - v.currentTime > 2;"
                                       arguments:nil inFrame:player->_playerFrame inContentWorld:WKContentWorld.pageWorld
                               completionHandler:^(id result, __unused NSError *error) {
                 ApolloYouTubePostPlayer *player = weakSelf;
@@ -1100,7 +1113,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     _reportedSound = holds;
     if (holds) {
         ApolloLog(@"[YTPost] has the sound");
-        // Never automatic: the user started this video, or turned it up.
+        // The user started this video, or turned it up. Playing on by itself asks
+        // first (-mayPlayOnByItself).
         if (ApolloPiP_CardHoldsSound()) ApolloPiP_YieldAudioToPlayer(nil, ApolloPiPSoundRequestManualTap, YES);
         else ApolloVideoUnmute_YouTubePiPTookSound();
         ApolloYTPiP_YieldSessionToYouTube(@"YouTube playing in its post");
@@ -1516,6 +1530,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 }
 
 - (BOOL)mayPlayOnByItself {
+    // The PiP card has the sound, and the user has it keep it.
+    if (!_muted && !self.inCard && ApolloPiP_HoldsBackAutomaticUnmute()) return NO;
     // A video paused a moment ago may itself still count as other audio: WebKit
     // plays it in a process of its own.
     if (CACurrentMediaTime() - _quietSince < kYTPostOwnAudioFade) return YES;
@@ -1527,7 +1543,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         [self play];
         return;
     }
-    ApolloLog(@"[YTPost] another app is playing audio; stays paused until it is tapped");
+    ApolloLog(@"[YTPost] another app or the PiP card has the sound; stays paused until it is tapped");
 }
 
 - (void)memoryWarning {

@@ -28,7 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)openInYouTube;
 
 // Whether it may play on without a tap (back on screen, back in the app). Not over
-// audio the user started in another app while it was paused.
+// audio the user started in another app while it was paused, nor over a PiP card
+// that keeps the sound (PiP Keeps Sound).
 - (BOOL)mayPlayOnByItself;
 
 // The post is on screen, where the video can go back to.
