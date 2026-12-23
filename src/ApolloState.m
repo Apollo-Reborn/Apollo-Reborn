@@ -29,7 +29,6 @@ BOOL sHolidayHollyFlairsEnabled = NO;
 BOOL sHolidayLightsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
-BOOL sShowDeletedComments = NO;
 BOOL sTapToRevealDeletedComments = NO;
 BOOL sPassiveDeletedComments = NO;
 BOOL sFeedTextPostThumbnails = YES;

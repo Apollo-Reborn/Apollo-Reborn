@@ -1,5 +1,11 @@
 # Deleted Comments Manual Validation
 
+Settings > Deleted Comments has to be on, and each thread is turned on from its `...` menu (Show Deleted Comments). Nothing is looked up before that.
+
+- With the setting on, open a thread without tapping Show Deleted Comments and confirm the log shows no request to Arctic Shift.
+- With the setting off, confirm the `...` menu has no Show Deleted Comments item.
+- Tap Show Deleted Comments while Arctic Shift is down and confirm one alert says its servers are down or busy and it isn't a problem with Apollo.
+- Update with the old "Always Show" mode on and confirm the setting is on afterwards.
 - Open a comments thread with visible `[deleted]` or `[removed]` comments and confirm the normal comments render immediately.
 - On a thread where Arctic responds quickly, confirm recovered deleted comments appear on the first render without leaving and reopening the thread.
 - Confirm Arctic recovery starts in parallel with the Reddit comments request and first render waits no more than about 2 seconds for matching recovery data.
@@ -17,5 +23,5 @@
 - Confirm background Arctic completion does not automatically expand or shift visible deleted placeholders.
 - Confirm revealing recovered comments does not duplicate comments after scrolling, collapsing, or opening more replies.
 - Confirm quote-block recovered comments hide and reveal correctly.
-- Toggle "Show Deleted Comments" off, reload the same thread, and confirm Apollo returns to its native deleted/removed output.
+- Tap Hide Deleted Comments in the same thread and confirm Apollo returns to its native deleted/removed output.
 - Confirm normal user flair and moderator flair remain unchanged.
