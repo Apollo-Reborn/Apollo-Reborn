@@ -27,6 +27,7 @@
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloDeletedCommentsData.h"
+#import "ApolloDuoRail.h"
 
 static NSString *const kApolloDCMenuShowTitle = @"Show Deleted Comments";
 static NSString *const kApolloDCMenuHideTitle = @"Hide Deleted Comments";
@@ -271,9 +272,13 @@ static BOOL ApolloDCMenuResolveState(id actionController, id *outVC,
     if (!dismissed && ![vc isMovingFromParentViewController]) return;
     NSString *linkKey = ApolloDCMenuLinkKeyForVC(self);
     if (linkKey.length == 0 || !ApolloDeletedCommentsHasThreadOverride(linkKey)) return;
+    if (animated || !ApolloDuoDeviceDetected()) {
+        ApolloDCMenuUntrackVCAndMaybeClear(linkKey, vc);
+        return;
+    }
     // Folding or unfolding an iPhone Duo also removes the thread from its
-    // navigation stack, then puts it in the other layout's: look again once
-    // that has settled, and keep the override if the thread is still open.
+    // navigation stack, then puts it in the other layout's, never animated: look
+    // again once that has settled, and keep the override if the thread is open.
     __weak UIViewController *weakVC = vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIViewController *later = weakVC;
