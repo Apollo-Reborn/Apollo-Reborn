@@ -1162,6 +1162,44 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // so an untouched feature costs one nil check.
 static ApolloPiPController *sPiPSharedController = nil;
 
+// A card that stopped another app's audio gave the sound to a fullscreen video
+// without handing the session back. Apollo hands it back when the viewer closes,
+// but only if the viewer's video had sound (its mute dance); after a muted one
+// the user's music stayed off with nothing playing.
+static BOOL sPiPSessionOwedAfterViewer = NO;
+
+// The card gives the sound up to a fullscreen viewer: the session is the
+// viewer's now, so this card's close must not take it down to Ambient.
+static void PiPLeaveSessionToViewer(ApolloPiPController *controller) {
+    if (controller.sessionClaimedAudibly) sPiPSessionOwedAfterViewer = YES;
+    controller.sessionClaimedAudibly = NO;
+}
+
+// The fullscreen viewer closed (MediaPageViewController viewDidDisappear:).
+// Waits for Apollo's mute dance (T+100ms) and the fullscreen button's hand-off
+// (T+250ms), then hands the session back unless something has the sound.
+static void PiPHandBackSessionAfterViewer(void) {
+    if (!sPiPSessionOwedAfterViewer) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!sPiPSessionOwedAfterViewer) return;
+        sPiPSessionOwedAfterViewer = NO;
+        ApolloPiPController *controller = sPiPSharedController;
+        // Sound again: whoever has it hands the session back when it ends.
+        if ((controller.active && [controller cardIsDeliberatelyAudible])
+            || ApolloVideoUnmute_ProtectsAudioSession()) return;
+        ApolloLog(@"[PiP] Fullscreen closed and nothing has the sound — handing the audio session back (Ambient, inactive)");
+        BOOL cardPlaying = controller.active && controller.player.rate != 0;
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+        [session setActive:NO
+               withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                     error:nil];
+        // Deactivating can pause what still plays, as for the card's mute button.
+        if (cardPlaying) [controller resumeIfPausedShortlyAfterMute];
+    });
+}
+
 // Set while PiP itself hands the audio session back (Ambient + deactivate):
 // ApolloPiP_ShouldBlockAudioSessionDowngrade consults this, and without the
 // bypass the ApolloVideoUnmute blocking hooks would swallow our own downgrade
@@ -4855,6 +4893,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // back to Ambient from here, and don't let a later close of this
             // (muted) card do it either — that would silence the other video.
             // The card's mute button re-claims it if the user unmutes.
+            if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
             [controller recordSoundDecision:NO]; // another video has the sound
@@ -4876,6 +4915,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // The other video owns the Playback session now; a later close of
             // this card must not hand it back to Ambient. Play on the card
             // re-claims it (-unmuteCardClaimingSession).
+            if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
             [controller recordSoundDecision:NO]; // another video has the sound
@@ -4902,6 +4942,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
     // fade and blocks the arm, so a home-swipe right after unmuting would not
     // enter system PiP. teardownKeepPlaying:NO also pauses + mutes our player,
     // clears its protection, and syncs the mute-button icon.
+    if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
     controller.sessionClaimedAudibly = NO;
     // The other video has the sound: a comments-origin card's header stays
     // muted (one audible video at a time).
@@ -6067,9 +6108,8 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
             // protection, so the teardown's Ambient + setActive:NO handback
             // would land on top of it, interrupting the fresh player (opens
             // stopped) and leaving it muted==NO-but-silent (#560 signature).
-            // The music resume cue is merely deferred to the fullscreen's own
-            // dismissal mute dance.
-            controller.sessionClaimedAudibly = NO;
+            // The music resume cue is deferred to the viewer's close.
+            PiPLeaveSessionToViewer(controller);
             // Fullscreen took over the post: its dismissal decides the
             // header's and the feed's sound, not this card's close.
             controller.handingToOtherOwner = YES;
@@ -6083,7 +6123,7 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
         NSURL *cardURL = PiPAssetURLForNode(nil, controller.player);
         if (cardURL && [cardURL isEqual:PiPAssetURLForNode(nil, fullscreenPlayer)]) {
             ApolloLog(@"[PiP] Fullscreen re-opened our video (asset URL match) — closing card");
-            controller.sessionClaimedAudibly = NO;
+            PiPLeaveSessionToViewer(controller);
             controller.handingToOtherOwner = YES;
             [controller teardownKeepPlaying:NO];
         }
@@ -6214,6 +6254,7 @@ static char kPiPPagerAppearedKey;
     UIViewController *pager = (UIViewController *)self;
     if (pager.isBeingDismissed || pager.isMovingFromParentViewController) {
         objc_setAssociatedObject(pager, &kPiPPagerSoundStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PiPHandBackSessionAfterViewer();
     }
     PiPResolveFullscreenPiPRequest();
 }
