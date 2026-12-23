@@ -544,6 +544,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     BOOL _inHeader;                // that place is a comments page
     CGSize _sceneSize;
     CFTimeInterval _settlingUntil; // the scene changed size a moment ago
+    CFTimeInterval _commentsMovedUntil; // the comments were moved to another column a moment ago
+    BOOL _commentsMoving;
     NSTimer *_timer;
     BOOL _reportedSound;
 
@@ -1250,6 +1252,25 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     return now < _settlingUntil;
 }
 
+// Hiding the feed column of an unfolded Duo moves the comments with no change of
+// size: for a moment their list has no window, though their page is still on top. A
+// tab switch looks the same, so this only keeps the video from going to the feed's
+// post; it never puts off a pause.
+- (BOOL)commentsAreMoving {
+    BOOL moving = NO;
+    for (id home in _homes.keyEnumerator.allObjects) {
+        UIScrollView *list = [_homes objectForKey:home];
+        if (!list || list.window || ![self homeIsHeader:home]) continue;
+        UIResponder *page = list;
+        while (page && ![page isKindOfClass:UIViewController.class]) page = page.nextResponder;
+        if (page && ((UIViewController *)page).navigationController.topViewController == (id)page) moving = YES;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (moving && !_commentsMoving) _commentsMovedUntil = now + kYTPostLayoutSettle;
+    _commentsMoving = moving;
+    return now < _commentsMovedUntil;
+}
+
 - (void)followPostUnderPlayer {
     if (self.inCard) return;
     id home = [self visibleHome];
@@ -1322,10 +1343,11 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     }
 
     BOOL settling = [self layoutIsSettling];
+    BOOL commentsMoving = [self commentsAreMoving];
     id home = [self visibleHome];
     // While the layout is rebuilt the comments can be gone for a moment: the
     // feed's post, next to them or under them, is not where the video goes.
-    if (settling && home && ![self homeIsHeader:home] && (_inHeader || self.inCard)) return;
+    if ((settling || commentsMoving) && home && ![self homeIsHeader:home] && (_inHeader || self.inCard)) return;
     if (self.inCard) {
         if (home && sPiPReturnToPost) ApolloPiP_ReturnYouTubeToPost();
         return;

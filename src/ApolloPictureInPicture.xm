@@ -7,6 +7,7 @@
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloDeviceGeometry.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloMediaAutoplay.h"
 #import "ApolloPiPPolicy.h"
@@ -5312,8 +5313,13 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
     // navigation controller found) keeps the old behaviour. The restore walk
     // still runs either way: handing back to a visible home is always right.
     NSNumber *coveredByPush = objc_getAssociatedObject(feedVC, kPiPFeedCoveredByPushKey);
-    BOOL backPop = coveredByPush ? coveredByPush.boolValue : YES;
-    NSString *appearReason = !coveredByPush ? @"unknown (treated as back-pop)"
+    // Folding or turning a Duo can put the comments that covered the feed beside it.
+    // The feed can appear a moment before they are in place, so the fold or turn
+    // itself counts too.
+    BOOL duoLayout = ApolloDuoSplitIsResizing(), beside = ApolloDuoSplitThreadBesideFeed(feedVC) != nil;
+    BOOL backPop = ApolloPiPFeedAppearanceIsGoingBack(coveredByPush, duoLayout, beside);
+    NSString *appearReason = duoLayout || beside ? @"a Duo fold, turn or layout change"
+        : !coveredByPush ? @"unknown (treated as back-pop)"
         : backPop ? @"back-pop" : @"modal dismissal or tab switch";
 
     // A YouTube video finds its own post again (-[ApolloYouTubePostPlayer reconcile]).

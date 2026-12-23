@@ -154,6 +154,15 @@ static void TestYouTubeGoesOnWhenLeaving(void) {
 }
 
 // deactivationReasons as seen on iOS 27.
+static void TestFeedAppearanceIsGoingBack(void) {
+    CHECK(ApolloPiPFeedAppearanceIsGoingBack(@YES, NO, NO), "Back from the comments");
+    CHECK(ApolloPiPFeedAppearanceIsGoingBack(nil, NO, NO), "unknown counts as going back");
+    CHECK(!ApolloPiPFeedAppearanceIsGoingBack(@NO, NO, NO), "a viewer over the feed closed, or a tab switch");
+    CHECK(!ApolloPiPFeedAppearanceIsGoingBack(@YES, YES, NO), "Duo turned, the comments not beside the feed yet");
+    CHECK(!ApolloPiPFeedAppearanceIsGoingBack(@YES, NO, YES), "the comments are beside the feed");
+    CHECK(!ApolloPiPFeedAppearanceIsGoingBack(nil, YES, NO) && !ApolloPiPFeedAppearanceIsGoingBack(nil, NO, YES), "the same, unknown before");
+}
+
 static void TestIsLeavingApp(void) {
     CHECK(ApolloPiPIsLeavingApp(1, NO), "swipe up from the bottom edge");
     CHECK(ApolloPiPIsLeavingApp(1 | 32, NO), "the same swipe, further along");
@@ -212,6 +221,7 @@ int main(void) {
         TestHandoffShouldBeAudible();
         TestYouTubeMovesToCard();
         TestYouTubeGoesOnWhenLeaving();
+        TestFeedAppearanceIsGoingBack();
         TestIsLeavingApp();
         TestYouTubePiPOwnership();
         TestYouTubeHoldsSound();

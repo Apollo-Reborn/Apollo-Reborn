@@ -112,6 +112,11 @@ BOOL ApolloPiPIsLeavingApp(NSUInteger deactivationReasons, BOOL hasHomeButton) {
 }
 
 // Stored 0/1 map to their case, anything else (including negatives) falls back to the default, Close PiP.
+BOOL ApolloPiPFeedAppearanceIsGoingBack(NSNumber *coveredByPush, BOOL duoResizing, BOOL pageBeside) {
+    if (duoResizing || pageBeside) return NO;
+    return coveredByPush ? coveredByPush.boolValue : YES;
+}
+
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
     return (stored == 0 || stored == 1) ? (ApolloPiPSoundConflict)stored : ApolloPiPSoundConflictClosePiP;
 }

@@ -119,6 +119,13 @@ FOUNDATION_EXPORT BOOL ApolloPiPYouTubeGoesOnWhenLeaving(BOOL systemPiPEnabled, 
 // its way. So 32 counts only on a phone with a Home button.
 FOUNDATION_EXPORT BOOL ApolloPiPIsLeavingApp(NSUInteger deactivationReasons, BOOL hasHomeButton);
 
+// A feed page appeared while a card is up: whether the user went back to it, which
+// is when a card without a place in it closes. coveredByPush: a page had been pushed
+// over the feed when it left the screen (nil: unknown, counts as yes). Folding or
+// turning a Duo (duoResizing), or its layout buttons, can put that page beside the
+// feed instead (pageBeside): then nobody went back.
+FOUNDATION_EXPORT BOOL ApolloPiPFeedAppearanceIsGoingBack(NSNumber *_Nullable coveredByPush, BOOL duoResizing, BOOL pageBeside);
+
 // Stored value -> enum, out of range -> default (2).
 FOUNDATION_EXPORT ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored);
 FOUNDATION_EXPORT ApolloPiPUnmuteOnOpen ApolloPiPUnmuteOnOpenFromStored(NSInteger stored);
