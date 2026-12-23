@@ -164,9 +164,25 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
 
 #pragma mark - Views
 
+@interface WKWebView (ApolloYTPostPrivate)
+- (BOOL)_mayAutomaticallyShowVideoPictureInPicture;
+@end
+
 @interface ApolloYouTubePostWebView : WKWebView
 @end
+
+static BOOL ApolloYTPostIsLeavingInPiP(WKWebView *webView);
+
 @implementation ApolloYouTubePostWebView
+// YouTube stops its video in a page that is hidden, as a page is with its app in
+// the background. WebKit keeps it visible while its video is in system PiP, and
+// already before that if iOS may start PiP for its fullscreen player. The PiP this
+// page asked for (-appWillResignActive) is started by iOS in the same way, so it
+// gets the same answer.
+- (BOOL)_mayAutomaticallyShowVideoPictureInPicture {
+    if (ApolloYTPostIsLeavingInPiP(self)) return YES;
+    return [WKWebView instancesRespondToSelector:_cmd] && [super _mayAutomaticallyShowVideoPictureInPicture];
+}
 @end
 
 // The picture: the web view, with the post's thumbnail and a spinner over it
@@ -418,6 +434,7 @@ static const CGFloat kYTPostTouchOutset = 6.0; // a badge is a little small to t
 - (BOOL)isHeard;
 - (BOOL)inSystemPiP;
 - (BOOL)holdBackSystemPiP:(AVPictureInPictureController *)controller;
+- (BOOL)isLeavingInPiPWith:(WKWebView *)webView;
 - (instancetype)initWithVideoID:(NSString *)videoID start:(NSInteger)start richMediaNode:(id)richMediaNode;
 @end
 
@@ -1399,6 +1416,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     return YES;
 }
 
+- (BOOL)isLeavingInPiPWith:(WKWebView *)webView { return _leavingInPiP && !_stopped && webView == self.picture.webView; }
+
 - (void)closeSystemPiP {
     AVPictureInPictureController *controller = _heldPiP;
     _leavingInPiP = NO;
@@ -1587,6 +1606,8 @@ void ApolloYouTubeInPostYieldSound(NSString *why) {
     ApolloLog(@"[YTPost] %@; muting the video in the post", why);
     [sYTPostCurrent setMuted:YES];
 }
+
+static BOOL ApolloYTPostIsLeavingInPiP(WKWebView *webView) { return [sYTPostCurrent isLeavingInPiPWith:webView]; }
 
 BOOL ApolloYouTubeInPostOwnsWebView(id webView) {
     return [webView isKindOfClass:ApolloYouTubePostWebView.class];
