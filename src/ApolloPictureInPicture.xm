@@ -1331,8 +1331,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 return NO;
             }
             if (sameLink && player) {
-                ApolloLog(@"[PiP] Same post re-entered with a new player — closing stale PiP");
-                [self teardownKeepPlaying:NO];
+                [self moveIntoHeaderPlayer:player cell:cellNode richMediaNode:richMediaNode videoNode:videoNode];
             } else if (sameLink && !self.cardFromFullscreen) {
                 [self awaitHeaderPlayerForCell:cellNode richMediaNode:richMediaNode];
             } else if (sameLink) {
@@ -1564,6 +1563,29 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     });
 }
 
+// The card's own post was opened and its header plays the video with a player
+// of its own (always so in compact mode): the video would show twice, so the
+// card closes. The new player goes on from the card's spot, with the card's
+// sound, as when the card's own player moves into the header. A muted card
+// leaves the sound to Unmute Videos in Comments.
+- (void)moveIntoHeaderPlayer:(AVPlayer *)fresh cell:(id)cellNode
+               richMediaNode:(id)richMediaNode videoNode:(id)videoNode {
+    AVPlayer *cardPlayer = self.player;
+    CMTime spot = cardPlayer.currentTime;
+    BOOL keepsSpot = !self.cardIsGifContent && CMTIME_IS_NUMERIC(spot)
+        && !PiPPlayerPlayedToEndAndParked(cardPlayer);
+    BOOL audible = [self prepareHandBackSound];
+    ApolloLog(@"[PiP] The card's own post opened with a player of its own — closing the card (at %.1fs, audible=%d)",
+              keepsSpot ? CMTimeGetSeconds(spot) : 0.0, (int)audible);
+    if (audible) self.handingBack = YES; // the header takes the sound just below
+    [self teardownKeepPlaying:NO];
+    if (keepsSpot) {
+        CMTime slack = CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC);
+        [fresh seekToTime:spot toleranceBefore:slack toleranceAfter:slack];
+    }
+    if (audible) ApolloVideoUnmute_HeaderAdoptedPiPVideo(cellNode, richMediaNode, videoNode, YES);
+}
+
 // Deferred arm of the same-link stale-card guard above: the cell's fresh
 // player attaches asynchronously (no visibility event fires for it), so poll
 // a few times and close the card if a DIFFERENT live player starts rendering
@@ -1572,7 +1594,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)sameLinkRecheckWithRichMediaNode:(__weak id)weakRich attempts:(NSUInteger)attempts
                               generation:(NSUInteger)generation cell:(__weak id)weakCell {
     __weak __typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __typeof(self) strongSelf = weakSelf;
         BOOL done = YES;
@@ -1588,8 +1610,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 // not close a card a cancelled gesture would keep) — retry.
                 if (fresh && fresh != strongSelf.player && fresh.rate != 0
                     && !ApolloVideoUnmute_IsNavigatingBack()) {
-                    ApolloLog(@"[PiP] Same post's fresh player materialized — closing stale PiP");
-                    [strongSelf teardownKeepPlaying:NO];
+                    [strongSelf moveIntoHeaderPlayer:fresh cell:weakCell
+                                       richMediaNode:weakRich videoNode:videoNode];
                 } else if (attempts > 1) {
                     done = NO;
                     [strongSelf sameLinkRecheckWithRichMediaNode:weakRich attempts:attempts - 1
@@ -1624,7 +1646,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     }
     objc_setAssociatedObject(cellNode, kPiPSameLinkRecheckKey, @(self.generation),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self sameLinkRecheckWithRichMediaNode:richMediaNode attempts:3
+    [self sameLinkRecheckWithRichMediaNode:richMediaNode attempts:12
                                 generation:self.generation cell:cellNode];
 }
 
@@ -2152,8 +2174,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 // reappearing): -cardIsDeliberatelyAudible. When it is, the inline home that
 // adopts it keeps the Playback session, so the card must not hand the session
 // back to Ambient on the way out: sessionClaimedAudibly is cleared here.
+// A card left paused while another app plays (-handleWillEnterForeground) goes
+// back muted: scrolling to its post must not stop that app's audio.
 - (BOOL)prepareHandBackSound {
     BOOL audible = [self cardIsDeliberatelyAudible];
+    if (audible && self.player.rate == 0 && PiPOtherAppIsPlayingAudio()) {
+        ApolloLog(@"[PiP] Hand-back of a paused card while another app plays audio — muted");
+        return NO;
+    }
     if (audible) self.sessionClaimedAudibly = NO;
     return audible;
 }
@@ -3282,6 +3310,12 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     }
 }
 
+- (void)showControlsOverlay {
+    self.controlsOverlay.hidden = NO;
+    [self syncControlIcons];
+    [self restartControlsTimer];
+}
+
 // Every hide goes through here: the progress fill's animation runs for the
 // clip's entire remaining length, so leaving it active behind a hidden
 // overlay would burn render-server work for minutes — and a stale previous-
@@ -3298,9 +3332,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         return;
     }
     if (self.controlsOverlay.hidden) {
-        self.controlsOverlay.hidden = NO;
-        [self syncControlIcons];
-        [self restartControlsTimer];
+        [self showControlsOverlay];
     } else {
         [self hideControlsOverlay];
     }
@@ -4539,6 +4571,7 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         // The card's play button takes the sound back (-playPauseTapped).
         ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the card stays paused");
         self.resumeOnForeground = NO;
+        if (self.stashedSide == 0) [self showControlsOverlay]; // with its play button
     } else if (cardResumes) {
         ApolloLog(@"[PiP] App foregrounded — resuming");
         self.resumeOnForeground = NO;
@@ -5511,12 +5544,22 @@ static BOOL PiPPagerIsURLOpened(id pageVC) {
     return pageVC && ApolloObjectIvar(pageVC, "link") == nil;
 }
 
+// Opened from a compact row (Post Size: Compact). Those only show a thumbnail
+// and never play inline, whatever the autoplay setting says, so the viewer
+// always makes its own player and nothing in the feed shows the video twice.
+// The pager keeps the cell it came from in a Swift weak ivar.
+static BOOL PiPPagerOpenedFromCompactRow(id pageVC) {
+    return ApolloClassCompactPostCellNode && pageVC
+        && [ApolloReadSwiftWeakObjectIvar(pageVC, "originCellNode")
+            isKindOfClass:ApolloClassCompactPostCellNode];
+}
+
 // The original (owned-player) entry gate: no inline autoplay can be running,
 // and the page owns its player.
 static BOOL PiPFullscreenOwnedPathAllowed(id pageVC) {
     return PiPOwnedPlayerFromMediaPageVC(pageVC) != nil
         && (ApolloNativeAutoplayEffectivelyOff() || PiPPagerIsURLOpened(pageVC)
-            || PiPPagerLinkNeverAutoplays(pageVC));
+            || PiPPagerLinkNeverAutoplays(pageVC) || PiPPagerOpenedFromCompactRow(pageVC));
 }
 
 // The current page's ADOPTED shared player (autoplay on: the viewer borrowed
@@ -5818,8 +5861,9 @@ static void PiPRefreshFullscreenPiPButton(id pageVC) {
                                  closeFrame.size.width, closeFrame.size.height);
     pipButton.alpha = closeButton.alpha;
     // Two paths. Owned: the video can't be autoplaying inline (setting off, a
-    // spoiler/NSFW post — those never autoplay — or a URL-opened viewer, which
-    // has no inline home at all) AND the page has a fullscreen-OWNED player.
+    // spoiler/NSFW post — those never autoplay — a compact row, or a URL-opened
+    // viewer, which has no inline home at all) AND the page has a
+    // fullscreen-OWNED player.
     // Shared: the page adopted the inline player (autoplay on) — resolved as a
     // pinned takeover that hides the inline layer. Image pages keep the X
     // alone. Live checks — every layout/page-swipe pass re-evaluates.
