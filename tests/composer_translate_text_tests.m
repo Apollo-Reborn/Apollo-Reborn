@@ -438,6 +438,27 @@ static void TestThreadLanguage(void) {
              "one sure sentence is enough on its own");
 }
 
+static void TestSourceLanguage(void) {
+    CHECK_EQ(ApolloComposerTranslationSourceLanguage(@"en", @"fr", @"de", @"pt"), @"en", "the text's own language first");
+    CHECK_EQ(ApolloComposerTranslationSourceLanguage(nil, @"fr", @"de", @"pt"), @"fr", "then the keyboard's");
+    CHECK_EQ(ApolloComposerTranslationSourceLanguage(nil, nil, @"de", @"pt"), @"de", "then the device's (emoji keyboard)");
+    CHECK_EQ(ApolloComposerTranslationSourceLanguage(@"pt", @"en", @"de", @"pt"), @"en", "a guess that is the target is skipped");
+    CHECK_EQ(ApolloComposerTranslationSourceLanguage(@"pt", @"pt", @"en", @"pt"), @"en", "and so is a keyboard that is the target");
+    CHECK(ApolloComposerTranslationSourceLanguage(@"pt", @"pt", @"pt", @"pt") == nil, "never the target itself");
+    CHECK(ApolloComposerTranslationSourceLanguage(nil, nil, nil, @"pt") == nil, "nothing to go on");
+
+    // English that the recognizer takes for the target, too weakly for
+    // "Already in ...": it used to go out as Portuguese to Portuguese.
+    NSDictionary<NSString *, NSString *> *misread = @{ @"Vamos Benfica, what a game": @"pt", @"die hard fan": @"de" };
+    for (NSString *text in misread) {
+        double confidence = 0.0;
+        NSString *guess = ApolloComposerTranslationDetectLanguage(text, 0.3, &confidence);
+        CHECK_EQ(guess, misread[text], "misread as the target");
+        CHECK(confidence < 0.8, "and not surely enough to say it's already in it");
+        CHECK_EQ(ApolloComposerTranslationSourceLanguage(guess, @"en", @"en", misread[text]), @"en", "goes out as English");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         TestProtectedSpans();
@@ -451,6 +472,7 @@ int main(void) {
         TestModelAnswerEndToEnd();
         TestLanguages();
         TestThreadLanguage();
+        TestSourceLanguage();
         if (failures) {
             NSLog(@"%d composer translate text check(s) failed", failures);
             return 1;

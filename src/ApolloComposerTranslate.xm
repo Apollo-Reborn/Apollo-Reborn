@@ -59,6 +59,9 @@ static char kApolloComposerTranslatePillKey;         // on the pill's host view
 
 static NSUInteger const kApolloComposerTranslateRecentCount = 4;
 static NSUInteger const kApolloComposerTranslateSuggestionCount = 4;
+// How sure a guess at the text's language has to be to act on it: to say it's
+// already in the language picked, or to leave the thread's language off the menu.
+static double const kApolloComposerTranslateSureConfidence = 0.8;
 
 // A zeroing weak reference to keep in an associated object.
 @interface ApolloComposerTranslateWeakBox : NSObject
@@ -766,9 +769,16 @@ static void ApolloComposerTranslateStart(UIView *bar, UIButton *button, UIView<U
 
     double confidence = 0.0;
     NSString *detected = ApolloComposerTranslationDetectLanguage(part, 0.3, &confidence);
-    if (detected && confidence >= 0.8 && [detected isEqualToString:targetCode]) {
+    if (detected && confidence >= kApolloComposerTranslateSureConfidence && [detected isEqualToString:targetCode]) {
         ApolloComposerTranslateShowNote(input, bar, [NSString stringWithFormat:@"Already in %@", targetName], nil, NO, NO);
         return;
+    }
+    if ([detected isEqualToString:targetCode]) {
+        // A short or mixed text can read as the language it's going into.
+        // That guess is no use as a source, so look further.
+        ApolloLog(@"[ComposerTranslate] weak guess %@(%.2f) is the target, not using it", detected, confidence);
+        detected = nil;
+        confidence = 0.0;
     }
     if (selectionOnly) detected = ApolloComposerTranslateSelectionLanguage(detected, &confidence, fullText, targetCode);
 
@@ -780,8 +790,8 @@ static void ApolloComposerTranslateStart(UIView *bar, UIButton *button, UIView<U
     request.range = range;
     request.payload = payload;
     request.targetCode = targetCode;
-    request.sourceCode = detected ?: ApolloComposerTranslateKeyboardLanguage(input) ?: ApolloComposerTranslateDeviceLanguage();
-    if ([request.sourceCode isEqualToString:targetCode] && !detected) request.sourceCode = nil;
+    request.sourceCode = ApolloComposerTranslationSourceLanguage(detected, ApolloComposerTranslateKeyboardLanguage(input),
+                                                                 ApolloComposerTranslateDeviceLanguage(), targetCode);
     request.engines = ApolloComposerTranslateEngineOrder(targetCode);
     NSNumber *previous = objc_getAssociatedObject(input, &kApolloComposerTranslateGenerationKey);
     request.generation = previous.unsignedIntegerValue + 1;
@@ -877,6 +887,9 @@ static NSArray<UIMenuElement *> *ApolloComposerTranslateMenuElementsForInput(UIV
     NSString *source = ApolloComposerTranslationDetectLanguage(part, 0.5, &sourceConfidence);
     if (selectionOnly) source = ApolloComposerTranslateSelectionLanguage(source, &sourceConfidence, text, nil);
     NSString *thread = ApolloComposerTranslateThreadLanguageForInput(input);
+    // A shaky guess must not hide the likeliest pick: "Vamos Benfica, what a
+    // game" reads as Portuguese, and in a Portuguese thread that's the target.
+    if (sourceConfidence < kApolloComposerTranslateSureConfidence && [source isEqualToString:thread]) source = nil;
     UIAction *(^languageAction)(NSString *) = ^UIAction *(NSString *code) {
         return [UIAction actionWithTitle:ApolloComposerTranslateLanguageName(code) image:nil identifier:nil
                                  handler:^(__unused __kindof UIAction *action) {

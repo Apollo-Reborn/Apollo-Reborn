@@ -75,6 +75,16 @@ NSString *_Nullable ApolloComposerTranslationDetectLanguage(NSString *text,
                                                             double minimumConfidence,
                                                             double *_Nullable confidence);
 
+// The language to translate from: the text's own guess, else the keyboard's,
+// else the device's, and never `target`. A short or mixed text can read as the
+// language it is going into ("Vamos Benfica, what a game" reads as Portuguese
+// at 0.62), and an engine given the same language twice refuses. nil when all
+// that's left is the target.
+NSString *_Nullable ApolloComposerTranslationSourceLanguage(NSString *_Nullable detected,
+                                                            NSString *_Nullable keyboard,
+                                                            NSString *_Nullable device,
+                                                            NSString *target);
+
 // The language a thread is written in, from its pieces (the post's title, its
 // body, its comments), each read on its own: a name-heavy title read with its
 // body can come out as a language nobody in the thread writes. Each sure piece

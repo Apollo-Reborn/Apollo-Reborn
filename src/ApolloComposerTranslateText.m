@@ -719,6 +719,14 @@ NSString *ApolloComposerTranslationDetectLanguage(NSString *text, double minimum
     return ApolloComposerDetectLanguage(text, minimumConfidence, confidence, 3, NULL, nil);
 }
 
+NSString *ApolloComposerTranslationSourceLanguage(NSString *detected, NSString *keyboard, NSString *device,
+                                                  NSString *target) {
+    if (detected.length > 0 && ![detected isEqualToString:target]) return detected;
+    if (keyboard.length > 0 && ![keyboard isEqualToString:target]) return keyboard;
+    if (device.length > 0 && ![device isEqualToString:target]) return device;
+    return nil;
+}
+
 NSString *ApolloComposerTranslationThreadLanguage(NSString *title, NSArray<NSString *> *pieces, NSUInteger *outCounted,
                                                  double *outShare) {
     if (outCounted) *outCounted = 0;
