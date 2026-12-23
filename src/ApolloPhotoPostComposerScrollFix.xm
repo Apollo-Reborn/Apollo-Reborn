@@ -9,6 +9,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloImageUploadHost.h"
+#import "ApolloSpelling.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloTableSnapshot.h"
@@ -2153,7 +2154,9 @@ static void ApolloMediaComposerConfigureTitleBodyControl(UITableViewCell *cell, 
     UILabel *label = (UILabel *)[control viewWithTag:ApolloMediaComposerTitleBodyLabelTag()];
     UILabel *chevron = (UILabel *)[control viewWithTag:ApolloMediaComposerTitleBodyChevronTag()];
     BOOL hasBody = NO;
-    label.text = ApolloMediaComposerBodyDisplayText(controller, &hasBody);
+    NSString *bodyText = ApolloMediaComposerBodyDisplayText(controller, &hasBody);
+    ApolloSpellingSetExcluded(label, hasBody && ![bodyText isEqualToString:@"Media attached"]); // what the user wrote
+    label.text = bodyText;
     label.textColor = hasBody ? UIColor.labelColor : UIColor.secondaryLabelColor;
     label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCallout];
     label.frame = CGRectMake(32.0, 1.0, MAX(0.0, width - 78.0), height - 1.0);

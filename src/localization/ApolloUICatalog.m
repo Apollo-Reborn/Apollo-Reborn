@@ -57,7 +57,7 @@ static BOOL ApolloLooksLikeNumber(NSString *text) {
     static NSRegularExpression *regex;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        regex = [NSRegularExpression regularExpressionWithPattern:@"^[-+−–]?\\d[\\d.,\\s\\u00A0\\u202F]*[KkMmBb]?$" options:0 error:NULL];
+        regex = [NSRegularExpression regularExpressionWithPattern:@"^[-+−–]?\\d[\\d.,'\\u2019\\s\\u00A0\\u202F]*[KkMmBb]?$" options:0 error:NULL];
     });
     return [regex numberOfMatchesInString:text options:0 range:NSMakeRange(0, text.length)] == 1;
 }

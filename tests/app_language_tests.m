@@ -98,6 +98,7 @@ static void TestGluedText(void) {
     ApolloUICatalog *catalog = Sample();
     CHECK_TEXT(@"General → Posts → Hot", @"Allgemein → Beiträge → Angesagt");
     CHECK_TEXT(@"12 Comments · 3h", @"12 Kommentare · 3h");
+    CHECK_TEXT(@"1’234 Comments", @"1’234 Kommentare"); // Swiss
     CHECK_TEXT(@"foo · bar", nil);
     CHECK_TEXT(@"General  ·  Tap to summarize", @"Allgemein  ·  Zum Zusammenfassen tippen");
     CHECK_TEXT(@"  ·  Tap to summarize", @"  ·  Zum Zusammenfassen tippen");

@@ -206,16 +206,18 @@ static NSString *ApolloSourceOfTitle(id owner, NSString *title) {
 
 static NSString *ApolloTranslationFor(id owner, NSString *text) {
     if (![text isKindOfClass:NSString.class]) return nil;
+    if (ApolloShowsUserContent(owner, text)) return nil;
     NSString *translated = [sUICatalog translationForText:text];
-    if (!translated) { ApolloNoteMiss(owner, text); return nil; }
-    return ApolloShowsUserContent(owner, text) ? nil : translated;
+    if (!translated) ApolloNoteMiss(owner, text);
+    return translated;
 }
 
 static NSAttributedString *ApolloAttributedTranslationFor(id owner, NSAttributedString *text) {
     if (![text isKindOfClass:NSAttributedString.class] || text.length == 0) return nil;
+    if (ApolloShowsUserContent(owner, text.string)) return nil;
     NSAttributedString *translated = [sUICatalog translationForAttributedText:text];
-    if (!translated) { ApolloNoteMiss(owner, text.string); return nil; }
-    return ApolloShowsUserContent(owner, text.string) ? nil : translated;
+    if (!translated) ApolloNoteMiss(owner, text.string);
+    return translated;
 }
 
 // `owner` is the view or the element that carries the text; a Texture view answers for its node.
@@ -765,6 +767,31 @@ static Class sMarkdownTextNode;
     %orig;
     ApolloMarkUserContent(ApolloObjectIvar(self, "nameLabel"), YES);
     ApolloMarkUserContent(ApolloObjectIvar(self, "suggestionLabel"), YES);
+}
+%end
+
+// Select Text on a post or a comment, which Quote and Copy take their text from.
+// Its text is in place before this, and making it read-only here is when a text
+// view is translated.
+%hook _TtC6Apollo24SelectModeViewController
+- (void)viewDidLoad {
+    ApolloMarkUserContent(ApolloObjectIvar(self, "textView"), NO);
+    %orig;
+}
+%end
+
+// The title and caption over an album's picture are made, filled and measured in here.
+%hook _TtC6Apollo21MediaViewerController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    BOOL translated = NO;
+    for (NSString *name in @[ @"titleLabel", @"captionTextNode" ]) {
+        id text = ApolloObjectIvar(self, name.UTF8String);
+        if (!text) continue;
+        translated = translated || objc_getAssociatedObject(text, &kTranslatedTextKey);
+        ApolloMarkUserContent(text, NO);
+    }
+    if (translated) [((UIViewController *)self).view setNeedsLayout];
 }
 %end
 %end

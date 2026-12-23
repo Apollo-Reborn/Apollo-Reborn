@@ -7,6 +7,7 @@
 #import "ApolloGalleryImageViewer.h"
 #import "ApolloGallerySource.h"
 #import "ApolloHolidayEffects.h"
+#import "ApolloSpelling.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
@@ -1045,6 +1046,7 @@ static NSAttributedString *ApolloDuoPostLinkBarText(NSURL *url, UIFont *font) {
     UIColor *accent = ApolloThemeAccentColor() ?: self.view.tintColor ?: UIColor.systemBlueColor;
 
     UILabel *headline = [UILabel new];
+    ApolloSpellingSetExcluded(headline, YES); // the post's own title
     NSString *title = ApolloDuoPostObject(link, @selector(title));
     headline.text = [title isKindOfClass:NSString.class] ? title : nil;
     UIFontDescriptor *titleDescriptor = [[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleTitle2]

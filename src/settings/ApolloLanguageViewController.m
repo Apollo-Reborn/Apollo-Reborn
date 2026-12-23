@@ -6,11 +6,13 @@
 #import "localization/ApolloAppLanguage.h"
 #import "localization/ApolloAppLanguageDownload.h"
 
-@interface ApolloLanguageViewController ()
-@property (nonatomic, strong) ApolloAppLanguageDownload *download;
-@property (nonatomic, copy) NSString *downloadingCode;
-@property (nonatomic) double downloadFraction;
-@end
+// One at a time. It goes on when this page is left, and the page says how it
+// ended the next time it's open.
+static ApolloAppLanguageDownload *sDownload;
+static NSString *sDownloadingCode;
+static double sDownloadFraction;
+static BOOL sDownloadEnded, sDownloadFailed;
+static __weak ApolloLanguageViewController *sLanguagePage;
 
 @implementation ApolloLanguageViewController
 
@@ -19,8 +21,15 @@
     self.title = @"Language";
 }
 
-- (void)dealloc {
-    [_download cancel];
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    sLanguagePage = self;
+    [self refreshRows];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self showHowDownloadEnded];
 }
 
 - (NSArray<ApolloSettingsSection *> *)buildForm {
@@ -70,7 +79,7 @@
 
 - (void)configureCell:(UITableViewCell *)cell forLanguage:(NSString *)code {
     NSString *name = ApolloAppLanguageName(code);
-    BOOL downloading = [self.downloadingCode isEqualToString:code];
+    BOOL downloading = [sDownloadingCode isEqualToString:code];
     cell.detailTextLabel.text = downloading ? [self progressText] : ([name isEqualToString:cell.textLabel.text] ? nil : name);
     [self mark:cell selected:[ApolloAppLanguageChoice() isEqualToString:code]];
     if (downloading) {
@@ -81,7 +90,7 @@
 }
 
 - (NSString *)progressText {
-    return ApolloLocalizedUIText([NSString stringWithFormat:@"Translating… %d%%", (int)(self.downloadFraction * 100)]);
+    return ApolloLocalizedUIText([NSString stringWithFormat:@"Translating… %d%%", (int)(sDownloadFraction * 100)]);
 }
 
 - (void)mark:(UITableViewCell *)cell selected:(BOOL)selected {
@@ -102,12 +111,12 @@
 
 - (void)choose:(NSString *)code {
     NSString *current = ApolloAppLanguageChoice();
-    if (self.download) {
-        if ([code isEqualToString:self.downloadingCode]) return;
+    if (sDownload) {
+        if ([code isEqualToString:sDownloadingCode]) return;
         // What was translated so far is kept for the next time it's picked.
-        [self.download cancel];
-        self.download = nil;
-        self.downloadingCode = nil;
+        [sDownload cancel];
+        sDownload = nil;
+        sDownloadingCode = nil;
         [self refreshRows];
     }
     // A restored backup can name a language whose translation isn't on this device:
@@ -118,32 +127,49 @@
         [self apply:code];
         return;
     }
-    self.downloadingCode = code;
-    self.downloadFraction = 0;
-    __weak typeof(self) weakSelf = self;
-    self.download = [ApolloAppLanguageDownload startWithLanguage:code progress:^(double fraction) {
-        weakSelf.downloadFraction = fraction;
-        UITableViewCell *cell = [weakSelf cellForRowID:[@"language." stringByAppendingString:code]];
-        cell.detailTextLabel.text = [weakSelf progressText];
+    sDownloadingCode = [code copy];
+    sDownloadFraction = 0;
+    sDownload = [ApolloAppLanguageDownload startWithLanguage:code progress:^(double fraction) {
+        sDownloadFraction = fraction;
+        ApolloLanguageViewController *page = sLanguagePage;
+        UITableViewCell *cell = [page cellForRowID:[@"language." stringByAppendingString:code]];
+        cell.detailTextLabel.text = [page progressText];
     } completion:^(NSError *error) {
-        typeof(self) self = weakSelf;
-        self.download = nil;
-        self.downloadingCode = nil;
-        [self refreshRows];
-        if (!error) { [self apply:code]; return; }
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't Translate Apollo"
-                                                                       message:@"Google didn't answer. Check your connection and pick the language again to continue."
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
+        sDownload = nil;
+        sDownloadingCode = nil;
+        sDownloadEnded = YES;
+        sDownloadFailed = error != nil;
+        if (!error) [ApolloLanguageViewController save:code];
+        ApolloLanguageViewController *page = sLanguagePage;
+        [page refreshRows];
+        if (page.viewIfLoaded.window) [page showHowDownloadEnded];
     }];
     [self refreshRows];
 }
 
+- (void)showHowDownloadEnded {
+    if (!sDownloadEnded) return;
+    sDownloadEnded = NO;
+    if (!sDownloadFailed) { [self offerRestart]; return; }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't Translate Apollo"
+                                                                   message:@"Google didn't answer. Check your connection and pick the language again to continue."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)apply:(NSString *)code {
-    ApolloAppLanguageSetChoice(code);
+    [ApolloLanguageViewController save:code];
     [self refreshRows];
+    [self offerRestart];
+}
+
++ (void)save:(NSString *)code {
+    ApolloAppLanguageSetChoice(code);
     ApolloLog(@"[Language] chose %@, now %@, next launch %@", code ?: @"(iPhone)", ApolloAppLanguage(), ApolloAppLanguageAfterRestart());
+}
+
+- (void)offerRestart {
     if ([ApolloAppLanguageAfterRestart() isEqualToString:ApolloAppLanguage()]) return;
 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Restart Required"

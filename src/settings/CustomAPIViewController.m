@@ -2629,6 +2629,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     // Feed title tap and Posts tab long press open the tweak's Modern search
     // sheet or Apollo's Classic inline popup. Read live, so no relaunch is needed.
@@ -2695,7 +2696,10 @@ typedef NS_ENUM(NSInteger, Tag) {
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
-    NSString *footer = @"Spelling applies to screens as they open; reopen Apollo to update everything. Return Button restores your scroll position after a status bar tap.";
+    NSString *footer = @"Return Button restores your scroll position after a status bar tap.";
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        footer = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:footer];
+    }
     if (IsLiquidGlass()) {
         footer = [footer stringByAppendingString:@" Group navigation buttons under •••. Tap to expand."];
     }

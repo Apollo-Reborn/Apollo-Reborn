@@ -272,6 +272,7 @@ ApolloSpellingStyle ApolloSpellingCurrentStyle(void) {
 }
 
 void ApolloSpellingSetStyle(ApolloSpellingStyle style) {
+    if (!ApolloAppLanguageIsEnglish()) return; // see %ctor; the setting is hidden there too
     sSpellingStyle = style == ApolloSpellingStyleBritish ? ApolloSpellingStyleBritish : ApolloSpellingStyleAmerican;
     [NSUserDefaults.standardUserDefaults setInteger:sSpellingStyle forKey:UDKeySpellingStyle];
     ApolloLog(@"[Spelling] style -> %@", sSpellingStyle == ApolloSpellingStyleBritish ? @"British" : @"American");
@@ -355,6 +356,10 @@ static void SpellingExcludeLabels(UIView *view, int depth) {
             SpellingExcludeLabels(sub, depth + 1);
         }
     }
+}
+
+void ApolloSpellingExcludeLabels(UIView *view) {
+    SpellingExcludeLabels(view, 0);
 }
 
 %group SpellingFeedTitle
