@@ -370,6 +370,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloFloatingTabsCrests.m \
     $(SRC_DIR)/ApolloFloatingTabsCrestFace.m \
     $(SRC_DIR)/ApolloFloatingTabsActivity.swift \
+    $(SRC_DIR)/ApolloFloatingTabsFaceStrip.swift \
     widgets/Sources/FloatingTabsActivity.swift \
     $(SRC_DIR)/ApolloMediaPreviewErrorFix.xm \
     $(SRC_DIR)/ApolloRedgifsMissingDuration.m \

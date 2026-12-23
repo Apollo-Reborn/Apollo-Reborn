@@ -42,7 +42,12 @@ NSArray<NSString *> *ApolloFTCrestCatalogueSubreddits(NSString *subreddit, NSStr
 // png } ] (ApolloUserFlairCachedEmojisForSubreddit). The normalised index is
 // cached per `subreddit` (bounded), so repeated lookups don't re-tokenise ~2k
 // names. `outName` receives the matched catalogue token (for logs).
-NSString *_Nullable ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
+//
+// `postSubreddit` is where the post is. A subreddit named after one of the sides
+// may be about another sport (r/torontoraptors, r/rangers), so r/soccer's list is
+// read more strictly for those: an entry that is only part of the side's name
+// ("FC_Dallas" for the Dallas Mavericks) shares its city, not its club.
+NSString *_Nullable ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit, NSString *postSubreddit,
                                             NSArray<NSDictionary<NSString *, NSString *> *> *catalogue,
                                             NSString *_Nullable *_Nullable outName);
 

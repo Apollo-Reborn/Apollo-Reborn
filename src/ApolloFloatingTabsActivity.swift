@@ -1,5 +1,4 @@
 import Foundation
-import ImageIO
 import UIKit
 
 #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
@@ -68,9 +67,15 @@ private final class FloatingTabsActivityPresenter {
     /// one, so leaving Apollo replaces any this old: seven hours are always left.
     private static let renewalAge: TimeInterval = 3600
 
+    private struct Contents: Equatable {
+        let keys: [String]
+        let titles: [String]
+        let faces: Data
+    }
+
     private var activity: TabsActivity?
     private var startedAt = Date.distantPast
-    private var shown: FloatingTabsActivityAttributes.ContentState?
+    private var shown: Contents?
     private var lastWork: Task<Void, Never>?
 
     func show(keys: [String], titles: [String], faces: [UIImage]) {
@@ -78,23 +83,26 @@ private final class FloatingTabsActivityPresenter {
             endAll()
             return
         }
-        let state = Self.state(keys: keys, titles: titles, faces: faces)
         // One left by an earlier run of the app is out of reach of `activity`: start over.
         let usable = activity?.activityState == .active && Date().timeIntervalSince(startedAt) < Self.renewalAge
+        // Every glance at Control Center comes through here, mostly with nothing
+        // new to show: find that out before drawing the pictures again.
+        let contents = Contents(keys: keys, titles: titles, faces: FloatingTabsFaceStrip.fingerprint(of: faces))
+        if usable, contents == shown { return }
+        guard usable || UIApplication.shared.applicationState != .background else { return }
+        let state = Self.state(keys: keys, titles: titles, faces: faces)
         if usable, let activity {
-            guard state != shown else { return }
-            shown = state
+            shown = contents
             ApolloFloatingTabsActivity.log?("Activity updated to \(keys.count) tab(s)")
             enqueue { await activity.update(ActivityContent(state: state, staleDate: nil)) }
             return
         }
-        guard UIApplication.shared.applicationState != .background else { return }
         endAll()
         do {
             activity = try TabsActivity.request(attributes: FloatingTabsActivityAttributes(),
                                                 content: ActivityContent(state: state, staleDate: nil))
             startedAt = Date()
-            shown = state
+            shown = contents
             ApolloFloatingTabsActivity.log?("Activity started with \(keys.count) tab(s), \(state.faces?.count ?? 0) bytes of pictures")
         } catch {
             ApolloFloatingTabsActivity.log?("Activity not started: \(error)")
@@ -118,40 +126,16 @@ private final class FloatingTabsActivityPresenter {
         }
     }
 
-    /// The sharpest strip of faces that fits: eight tabs get about 48 pixels each,
-    /// one or two all there is.
+    /// The tabs with the sharpest picture of their faces that still fits.
     private static func state(keys: [String], titles: [String], faces: [UIImage]) -> FloatingTabsActivityAttributes.ContentState {
         let titleLength = keys.count > 3 ? 24 : 60 // more than their cells show
         let tabs = zip(keys, titles).map { FloatingTabsActivityAttributes.Tab(key: $0, title: String($1.prefix(titleLength))) }
-        for side in [96, 72, 60, 48, 40, 32] {
-            for quality in [0.6, 0.3, 0.15] {
-                guard let strip = strip(of: faces, side: side, quality: quality) else { continue }
-                let state = FloatingTabsActivityAttributes.ContentState(tabs: tabs, faces: strip)
-                if let size = try? JSONEncoder().encode(state).count, size <= payloadLimit { return state }
-            }
+        let strip = FloatingTabsFaceStrip.sharpest(of: faces) { strip in
+            let state = FloatingTabsActivityAttributes.ContentState(tabs: tabs, faces: strip)
+            guard let size = try? JSONEncoder().encode(state).count else { return false }
+            return size <= payloadLimit
         }
-        return FloatingTabsActivityAttributes.ContentState(tabs: tabs, faces: nil)
-    }
-
-    /// HEIC: at these sizes a JPEG twice as big looks worse.
-    private static func strip(of faces: [UIImage], side: Int, quality: Double) -> Data? {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let edge = CGFloat(side)
-        let size = CGSize(width: edge * CGFloat(faces.count), height: edge)
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            for (index, face) in faces.enumerated() {
-                face.draw(in: CGRect(x: edge * CGFloat(index), y: 0, width: edge, height: edge))
-            }
-        }
-        let data = NSMutableData()
-        guard let cgImage = image.cgImage,
-              let destination = CGImageDestinationCreateWithData(data, "public.heic" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, cgImage, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        return FloatingTabsActivityAttributes.ContentState(tabs: tabs, faces: strip)
     }
 }
 #endif

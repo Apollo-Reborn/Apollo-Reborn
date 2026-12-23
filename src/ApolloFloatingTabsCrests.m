@@ -116,7 +116,7 @@ static NSSet<NSString *> *ApolloFTCrestFillerTokens(void) {
             @"sd", @"ad", @"fk", @"sk", @"bk", @"if", @"fsv", @"vfb", @"vfl", @"tsg", @"tsv", @"sv",
             @"spvgg", @"club", @"de", @"del", @"di", @"da", @"do", @"la", @"le", @"los", @"las", @"the",
             @"of", @"and", @"y", @"e", @"cp", @"cs", @"ca", @"kv", @"rsc", @"nk", @"hnk", @"gnk", @"ks",
-            @"pfc", @"jk", @"sf", @"cfc", @"sfc", @"cb", @"rb",
+            @"pfc", @"jk", @"sf", @"cfc", @"sfc", @"cb", @"rb", @"sl", @"cr", @"se",
         ]];
     });
     return set;
@@ -329,7 +329,7 @@ static ApolloFTCrestMatch ApolloFTCrestScore(NSArray<NSString *> *side, NSArray<
     return ApolloFTCrestMatchNone;
 }
 
-NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
+NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit, NSString *postSubreddit,
                                   NSArray<NSDictionary<NSString *, NSString *> *> *catalogue,
                                   NSString **outName) {
     if (outName) *outName = nil;
@@ -347,6 +347,10 @@ NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
     // catalogue is partial, so a club's real entry can be missing and a
     // namesake must not be picked in its place.
     BOOL specific = side.count >= 2 || side.firstObject.length >= 9;
+    // Someone else's list, for a post that needn't be about football at all.
+    NSString *postKey = [ApolloFTCrestRawTokens(postSubreddit ?: @"") componentsJoinedByString:@""];
+    BOOL namesakeSport = ![postKey isEqualToString:[ApolloFTCrestRawTokens(subreddit ?: @"") componentsJoinedByString:@""]]
+        && !ApolloFTCrestIsFootballSubreddit(postKey) && !ApolloFTCrestNicknamedSubreddits()[postKey];
     NSArray<NSString *> *rawSide = ApolloFTCrestRawTokens(team);
 
     // Rank: score, then fewer extra identity tokens, then the raw name with
@@ -366,7 +370,7 @@ NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
             if (score == ApolloFTCrestMatchReverse) {
                 BOOL entryHasWord = NO;
                 for (NSString *token in entry.tokens) if (token.length >= 4) { entryHasWord = YES; break; }
-                if (!entryHasWord || extra > 2) continue;
+                if (!entryHasWord || extra > 2 || namesakeSport) continue;
             } else if (!specific || extra > 1) {
                 continue;
             }

@@ -1429,8 +1429,8 @@ static NSArray<NSString *> *ApolloFTBadgeLettersForTitles(NSArray<NSString *> *t
             if (!strongSelf || !tab) return;
             NSArray<NSDictionary<NSString *, NSString *> *> *catalogue = ApolloUserFlairCachedEmojisForSubreddit(subreddit);
             NSString *homeName = nil, *awayName = nil;
-            NSString *homeURL = ApolloFTCrestURLForTeam(home, subreddit, catalogue, &homeName);
-            NSString *awayURL = ApolloFTCrestURLForTeam(away, subreddit, catalogue, &awayName);
+            NSString *homeURL = ApolloFTCrestURLForTeam(home, subreddit, tab.subreddit, catalogue, &homeName);
+            NSString *awayURL = ApolloFTCrestURLForTeam(away, subreddit, tab.subreddit, catalogue, &awayName);
             if (homeURL.length == 0 || awayURL.length == 0) {
                 // An empty list is one that couldn't be read (offline, or the fetch failed).
                 if (catalogue.count == 0) {

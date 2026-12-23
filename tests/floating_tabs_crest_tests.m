@@ -29,11 +29,15 @@ static NSArray *Catalogue(NSArray<NSString *> *names) {
     return list;
 }
 
-static void Team(NSArray *catalogue, NSString *team, NSString *want) {
+// r/soccer's list, for a post in `subreddit`.
+static void TeamIn(NSString *subreddit, NSArray *catalogue, NSString *team, NSString *want) {
     NSString *name = nil;
-    NSString *url = ApolloFTCrestURLForTeam(team, @"soccer", catalogue, &name);
-    Check(want ? [name isEqualToString:want] : url == nil, [NSString stringWithFormat:@"%@ -> %@", team, name ?: @"none"]);
+    NSString *url = ApolloFTCrestURLForTeam(team, @"soccer", subreddit, catalogue, &name);
+    Check(want ? [name isEqualToString:want] : url == nil,
+          [NSString stringWithFormat:@"r/%@: %@ -> %@", subreddit, team, name ?: @"none"]);
 }
+
+static void Team(NSArray *catalogue, NSString *team, NSString *want) { TeamIn(@"soccer", catalogue, team, want); }
 
 // `runs` is @[ @[ @0xRRGGBB, @pixels ], … ]; the answer must be within 0.12 of `want`.
 static void Colour(const char *label, NSArray<NSArray<NSNumber *> *> *runs, unsigned want) {
@@ -100,6 +104,27 @@ int main(void) { @autoreleasepool {
     Team(soccer, @"Barcelona SC", @"Barcelona_SC");
     Team(soccer, @"Wolves", nil);
     Team(soccer, @"Alverca", nil);
+
+    // A team's own subreddit in another sport is also "named after a side", so
+    // r/soccer's list is read for it too. Sharing a city isn't being the club.
+    NSArray *cities = Catalogue(@[ @"Toronto_FC", @"FC_Dallas", @"Rangers_FC", @"CF_Montreal", @"FC_Cincinnati",
+                                   @"Brighton", @"Benfica", @"FC_Porto", @"Real_Madrid", @"Olympique_de_Marseille" ]);
+    TeamIn(@"torontoraptors", cities, @"Toronto Raptors", nil);
+    TeamIn(@"torontoraptors", cities, @"Dallas Mavericks", nil);
+    TeamIn(@"rangers", cities, @"New York Rangers", nil);
+    TeamIn(@"rangers", cities, @"Montreal Canadiens", nil);
+    TeamIn(@"bengals", cities, @"Cincinnati Bengals", nil);
+    TeamIn(@"leafs", cities, @"Toronto Maple Leafs", nil);
+    // Football subreddits lose nothing they were sure of...
+    TeamIn(@"benfica", cities, @"Benfica", @"Benfica");
+    TeamIn(@"benfica", cities, @"SL Benfica", @"Benfica");
+    TeamIn(@"benfica", cities, @"FC Porto", @"FC_Porto");
+    TeamIn(@"realmadrid", cities, @"Real Madrid", @"Real_Madrid");
+    TeamIn(@"OlympiqueDeMarseille", cities, @"Marseille", @"Olympique_de_Marseille");
+    // ...and one that can only be about football keeps the looser match.
+    TeamIn(@"PremierLeague", cities, @"Brighton & Hove Albion", @"Brighton");
+    TeamIn(@"soccer", cities, @"Brighton & Hove Albion", @"Brighton");
+    TeamIn(@"Gunners", cities, @"Brighton & Hove Albion", @"Brighton");
 
     Colour("red under a gold eagle", @[ @[ @0xE01B22, @200 ], @[ @0xF0C020, @350 ], @[ @0xFFFFFF, @300 ] ], 0xE01B22);
     Colour("yellow and black", @[ @[ @0xFDE100, @500 ], @[ @0x000000, @300 ] ], 0xFDE100);
