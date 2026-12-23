@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
 - Put the **Holiday** extras on one page under Settings → Appearance → Theme Manager → **Reborn Themes** → Holiday, with a **Holiday Theme** switch for all of them and a **Snowfall** slider for how much snow falls (#1936: @icpryde)
   - The slider's middle is today's amount and the right end is four times that; dragging it all the way left turns Snowfall off
   - **Subreddit List Icons** replaces the Holiday choice in Feed Shortcuts → Icon Style, and your holiday settings carry over
+- Add six more options to the **Holiday** page, all off by default: holiday art on the **Post Action Buttons**, a **Crystal Loader** snowflake for loading spinners, **Candy Cane Threads**, a **Peppermint Jump Button**, **Holly Flairs**, and **Lights & Ornaments** on the Subreddits list (#1941: @IllIIllIllIllII)
+- Open the **Picture in Picture** card from any feed video with **In-App PiP** on: hold the video and pick Picture in Picture, or tap the PiP button in the fullscreen player, which now also shows with autoplay on and in compact feeds (#1927: @cachrisman, @icpryde)
+  - The card keeps playing while you scroll and open other posts, and goes back into its own post when you scroll to it
+  - Settings → General → Picture-in-Picture gets **Return Video to Post**, **When Another Video Gets Sound** and **Unmute When Opened**
+  - With **Enable PiP When Leaving App** on, **YouTube** videos can play in the system's PiP window too
 - Cap the **iPhone Duo** side rail's Back button and its trophy and ••• pill with **Snow on Tab Bar** too; the caps follow the buttons through presses, menus and folds (#1905: @IllIIllIllIllII)
 - Press and hold **•••**, **Sort** and the other menu buttons in the navigation bar, or the **feed title**, and slide to an option before letting go, the way iOS menus work, instead of the menu opening only once you lift your finger (#1921: @icpryde)
   - Works on Liquid Glass, with both subreddit switcher styles. With Collapse Navigation Actions on, a tap on ••• still expands the buttons and a hold opens its menu
@@ -32,7 +37,8 @@ All notable changes to this project will be documented in this file.
 - Keep the **favorite star** on the right in the Subreddits list when Hide Bars on Scroll hides the bars with Liquid Glass off, instead of one landing on top of a subreddit's name (#1909: @icpryde)
 - Dim read post titles in every **Theme Gallery** theme, so you can tell read posts from unread ones; in 65 of the 100 theme modes they looked almost the same (#1900: @icpryde)
 - Forget a post's comment count when you remove it from **Recently Read** or clear the list, instead of the post still showing a "+N" new comments bubble in feeds and "N New" in its thread (#1945: @IllIIllIllIllII)
-- Pause **Snowfall** while the photo picker, the Files picker or the share sheet is open, so taps work in them again on a device, such as picking a photo, saving a backup or sending from Messages (#1902, #1915: @IllIIllIllIllII, @EricKirschenmann)
+- Pause **Snowfall** while the photo picker, the Files picker or the share sheet is open, so taps work in them again on a device, such as picking a photo, saving a backup or sending from Messages (#1902, #1915, #1944: @IllIIllIllIllII, @EricKirschenmann)
+  - It pauses over Gallery View too, and over a photo opened full screen from the iPhone Duo's Post & Comments
 - With **Use GraphQL (Beta)** on, show a subreddit's banner and its sharp icon, draw pictures and videos in post text and comments instead of "[Unknown Image]", and stop a subreddit you left or joined snapping back when you reopen it (#1929, #1937: @DeltAndy123)
   - A "more replies" row that fails to load tries once more instead of staying put until a pull to refresh
 - Hide the tab bar on the first scroll down from the top with **Hide Bars on Scroll** set to Left or Right, instead of it staying up after you go Back (#1920: @IllIIllIllIllII)
