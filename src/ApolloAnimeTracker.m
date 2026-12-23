@@ -403,10 +403,12 @@ static NSError *ApolloAnimeError(ApolloAnimeTrackerError code, NSString *detail)
                            userInfo:detail ? @{NSLocalizedFailureReasonErrorKey: detail} : nil];
 }
 
-// A step that could not be reached (as against one that answered "nothing"):
-// what a lookup found without it is shown, but not kept as the whole answer.
-static BOOL ApolloAnimeErrorIsTransient(NSError *error) {
-    return error && (error.code == ApolloAnimeTrackerErrorNetwork || error.code == ApolloAnimeTrackerErrorRateLimited);
+// A step that gave no answer (not reached, busy, broken, blocked), as against
+// one that answered "nothing" (404, or an empty body): what a lookup found
+// without it is shown, but not kept as the whole answer.
+static BOOL ApolloAnimeStepFailed(NSInteger status, NSError *error) {
+    if (error && (error.code == ApolloAnimeTrackerErrorNetwork || error.code == ApolloAnimeTrackerErrorBusy)) return YES;
+    return status == 401 || status == 403 || status == 408;
 }
 
 // One lookup's bookkeeping, shared by its steps (they run one after another).
@@ -428,8 +430,8 @@ static void ApolloAnimeSendJSON(NSURLRequest *request,
             completion(nil, status, ApolloAnimeError(ApolloAnimeTrackerErrorNetwork, error.localizedDescription));
             return;
         }
-        if (status == 429) {
-            completion(nil, status, ApolloAnimeError(ApolloAnimeTrackerErrorRateLimited, nil));
+        if (status == 429 || status >= 500) {
+            completion(nil, status, ApolloAnimeError(ApolloAnimeTrackerErrorBusy, [NSString stringWithFormat:@"HTTP %ld", (long)status]));
             return;
         }
         id json = nil;
@@ -662,7 +664,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
         }
         ApolloLog(@"[AnimeTracker] Kitsu link: Kitsu %ld -> AniList %ld, MyAnimeList %ld (HTTP %ld)", (long)kitsuID,
                   (long)anilistID, (long)malID, (long)status);
-        completion(anilistID, malID, kitsuID, ApolloAnimeString(attributes[@"slug"]), ApolloAnimeErrorIsTransient(error));
+        completion(anilistID, malID, kitsuID, ApolloAnimeString(attributes[@"slug"]), ApolloAnimeStepFailed(status, error));
     });
 }
 
@@ -721,14 +723,18 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     ApolloAnimeSendJSON(ApolloAnimeAniListRequest(query, variables, token), ^(NSDictionary *json, NSInteger status, NSError *error) {
         if (!error && token.length && ApolloAnimeAniListTokenWasRefused(json, status)) {
             // An expired or revoked sign-in must not break looking things up,
-            // and nothing renews it: drop it so the sheet offers to sign in.
-            ApolloLog(@"[AnimeTracker] AniList refused the saved sign-in; signing out and looking up without it");
-            [ApolloAnimeTrackerAuth signOutOfService:ApolloAnimeTrackerServiceAniList];
+            // and nothing renews it: it is dropped, so the sheet offers to sign
+            // in, and the lookup goes on without it.
+            [ApolloAnimeTrackerAuth noteRefusedToken:token forService:ApolloAnimeTrackerServiceAniList];
             [self fetchAniListExactID:anilistID malID:malID candidates:candidates kind:kind allowsToken:NO completion:completion];
             return;
         }
         NSDictionary *data = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
-        if (error || !data) {
+        // 404 is AniList's answer for an id it doesn't have; the names asked in
+        // the same request are answered beside it. Any other refusal is not the
+        // answer "no such series".
+        BOOL answered = (status >= 200 && status < 300) || status == 404;
+        if (error || !data || !answered) {
             completion(@[], error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse,
                                                       [NSString stringWithFormat:@"HTTP %ld", (long)status]));
             return;
@@ -825,7 +831,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
         NSInteger anilistID = ApolloAnimeInteger(json[@"anilist"]);
         ApolloLog(@"[AnimeTracker] id map: %@ id -> AniList %ld (HTTP %ld%@)", source, (long)anilistID, (long)status,
                   error ? [NSString stringWithFormat:@", %@", error.localizedDescription] : @"");
-        completion(anilistID, ApolloAnimeErrorIsTransient(error));
+        completion(anilistID, ApolloAnimeStepFailed(status, error));
     });
 }
 
@@ -869,6 +875,8 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     pass.prefersMovie = kind == ApolloAnimeMediaKindAnime && detection.prefersMovie;
     ApolloAnimeLookupCompletion finish = ^(NSArray<ApolloAnimeMedia *> *results, NSError *error) {
         if (!error && results.count && !pass.partial) [[self cache] setObject:results forKey:cacheKey];
+        // A link whose id could not be looked up is not "no such series".
+        if (!error && results.count == 0 && pass.partial) error = ApolloAnimeError(ApolloAnimeTrackerErrorBusy, nil);
         completion(results, error);
     };
     void (^run)(NSInteger, NSInteger) = ^(NSInteger anilistID, NSInteger malID) {
@@ -949,6 +957,45 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
 
 #pragma mark - Lists
 
+// One request with the user's token, which `build` gets. A token the tracker
+// refuses is renewed and the request sent once more. The error is NotSignedIn
+// only when there is no sign-in left to use. `completion` on an arbitrary queue.
++ (void)sendToService:(ApolloAnimeTrackerService)service
+              request:(NSURLRequest *(^)(NSString *token))build
+           completion:(void (^)(NSDictionary *_Nullable json, NSInteger status, NSError *_Nullable error))completion {
+    [self sendToService:service retrying:NO request:build completion:completion];
+}
+
++ (void)sendToService:(ApolloAnimeTrackerService)service
+             retrying:(BOOL)retrying
+              request:(NSURLRequest *(^)(NSString *token))build
+           completion:(void (^)(NSDictionary *_Nullable json, NSInteger status, NSError *_Nullable error))completion {
+    [ApolloAnimeTrackerAuth validTokenForService:service completion:^(NSString *token, BOOL unreachable) {
+        if (token.length == 0) {
+            completion(nil, 0, ApolloAnimeError(unreachable ? ApolloAnimeTrackerErrorNetwork : ApolloAnimeTrackerErrorNotSignedIn, nil));
+            return;
+        }
+        ApolloAnimeSendJSON(build(token), ^(NSDictionary *json, NSInteger status, NSError *error) {
+            BOOL refused = status == 401 ||
+                (service == ApolloAnimeTrackerServiceAniList && ApolloAnimeAniListTokenWasRefused(json, status));
+            if (!refused) {
+                completion(json, status, error);
+                return;
+            }
+            ApolloLog(@"[AnimeTracker] %@ refused the token (HTTP %ld)%@", ApolloAnimeTrackerServiceName(service), (long)status,
+                      retrying ? @" again" : @"");
+            if (retrying) {
+                // Refused fresh from a renewal: only a new sign-in helps.
+                [ApolloAnimeTrackerAuth signOutOfService:service];
+                completion(nil, status, ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
+                return;
+            }
+            [ApolloAnimeTrackerAuth noteRefusedToken:token forService:service];
+            [self sendToService:service retrying:YES request:build completion:completion];
+        });
+    }];
+}
+
 + (void)setListStatus:(ApolloAnimeListStatus)status
              forMedia:(ApolloAnimeMedia *)media
               service:(ApolloAnimeTrackerService)service
@@ -974,54 +1021,48 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
                 finish(resolveError ?: ApolloAnimeError(ApolloAnimeTrackerErrorNotOnTracker, nil));
                 return;
             }
-            [ApolloAnimeTrackerAuth validKitsuTokenWithCompletion:^(NSString *token) {
-                NSString *userID = [ApolloAnimeTrackerAuth kitsuUserID];
-                if (token.length == 0 || userID.length == 0) {
-                    finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                    return;
-                }
-                // Kitsu's list is a set of library entries: a series already
-                // on one has its entry changed, a new one gets an entry made.
-                NSString *section = ApolloAnimeKitsuSection(media.kind);
-                NSString *entryID = media.kitsuEntryID;
-                NSMutableDictionary *data = [NSMutableDictionary dictionary];
-                data[@"type"] = @"libraryEntries";
-                data[@"attributes"] = @{@"status": ApolloAnimeKitsuStatusName(status)};
-                NSMutableURLRequest *request;
-                if (entryID.length) {
-                    data[@"id"] = entryID;
-                    request = ApolloAnimeKitsuRequest([@"/library-entries/" stringByAppendingString:entryID], @[], token);
-                    request.HTTPMethod = @"PATCH";
-                } else {
-                    data[@"relationships"] = @{
-                        @"user": @{@"data": @{@"type": @"users", @"id": userID}},
-                        section: @{@"data": @{@"type": section, @"id": [NSString stringWithFormat:@"%ld", (long)media.kitsuID]}},
-                    };
-                    request = ApolloAnimeKitsuRequest(@"/library-entries", @[], token);
-                    request.HTTPMethod = @"POST";
-                }
+            NSString *userID = [ApolloAnimeTrackerAuth kitsuUserID];
+            if (userID.length == 0) {
+                finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
+                return;
+            }
+            // Kitsu's list is a set of library entries: a series already
+            // on one has its entry changed, a new one gets an entry made.
+            NSString *section = ApolloAnimeKitsuSection(media.kind);
+            NSString *entryID = media.kitsuEntryID;
+            NSMutableDictionary *data = [NSMutableDictionary dictionary];
+            data[@"type"] = @"libraryEntries";
+            data[@"attributes"] = @{@"status": ApolloAnimeKitsuStatusName(status)};
+            if (entryID.length) {
+                data[@"id"] = entryID;
+            } else {
+                data[@"relationships"] = @{
+                    @"user": @{@"data": @{@"type": @"users", @"id": userID}},
+                    section: @{@"data": @{@"type": section, @"id": [NSString stringWithFormat:@"%ld", (long)media.kitsuID]}},
+                };
+            }
+            [self sendToService:service request:^NSURLRequest *(NSString *token) {
+                NSString *path = entryID.length ? [@"/library-entries/" stringByAppendingString:entryID] : @"/library-entries";
+                NSMutableURLRequest *request = ApolloAnimeKitsuRequest(path, @[], token);
+                request.HTTPMethod = entryID.length ? @"PATCH" : @"POST";
                 [request setValue:kKitsuMediaType forHTTPHeaderField:@"Content-Type"];
                 request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"data": data} options:0 error:nil];
-                ApolloAnimeSendJSON(request, ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
-                    if (httpStatus == 401) {
-                        finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                        return;
-                    }
-                    if (error) {
-                        finish(error);
-                        return;
-                    }
-                    NSDictionary *saved = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
-                    NSInteger savedID = ApolloAnimeKitsuInteger(saved[@"id"]);
-                    if (httpStatus < 200 || httpStatus >= 300 || savedID <= 0) {
-                        finish(ApolloAnimeError(ApolloAnimeTrackerErrorRejected, ApolloAnimeKitsuErrorDetail(json)));
-                        return;
-                    }
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        media.kitsuEntryID = [NSString stringWithFormat:@"%ld", (long)savedID];
-                    });
-                    finish(nil);
+                return request;
+            } completion:^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+                if (error) {
+                    finish(error);
+                    return;
+                }
+                NSDictionary *saved = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+                NSInteger savedID = ApolloAnimeKitsuInteger(saved[@"id"]);
+                if (httpStatus < 200 || httpStatus >= 300 || savedID <= 0) {
+                    finish(ApolloAnimeError(ApolloAnimeTrackerErrorRejected, ApolloAnimeKitsuErrorDetail(json)));
+                    return;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    media.kitsuEntryID = [NSString stringWithFormat:@"%ld", (long)savedID];
                 });
+                finish(nil);
             }];
         }];
         return;
@@ -1031,51 +1072,39 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
             finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotOnTracker, nil));
             return;
         }
-        [ApolloAnimeTrackerAuth validMyAnimeListTokenWithCompletion:^(NSString *token) {
-            if (token.length == 0) {
-                finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                return;
-            }
-            NSString *section = media.kind == ApolloAnimeMediaKindManga ? @"manga" : @"anime";
-            NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/%@/%ld/my_list_status", kMALAPIBase,
-                                               section, (long)media.malID]];
+        NSString *section = media.kind == ApolloAnimeMediaKindManga ? @"manga" : @"anime";
+        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/%@/%ld/my_list_status", kMALAPIBase,
+                                           section, (long)media.malID]];
+        NSData *body = [[@"status=" stringByAppendingString:ApolloAnimeMALStatusName(status, media.kind)]
+                        dataUsingEncoding:NSUTF8StringEncoding];
+        [self sendToService:service request:^NSURLRequest *(NSString *token) {
             NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
             // MyAnimeList's own examples and the other clients send PUT.
             request.HTTPMethod = @"PUT";
             [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
             [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
-            request.HTTPBody = [[@"status=" stringByAppendingString:ApolloAnimeMALStatusName(status, media.kind)]
-                                dataUsingEncoding:NSUTF8StringEncoding];
-            ApolloAnimeSendJSON(request, ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
-                if (httpStatus == 401) {
-                    finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                } else if (error) {
-                    finish(error);
-                } else if (httpStatus < 200 || httpStatus >= 300 || !ApolloAnimeString(json[@"status"])) {
-                    finish(ApolloAnimeError(ApolloAnimeTrackerErrorRejected,
-                                            ApolloAnimeString(json[@"message"]) ?: ApolloAnimeString(json[@"error"])));
-                } else {
-                    finish(nil);
-                }
-            });
+            request.HTTPBody = body;
+            return request;
+        } completion:^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+            if (error) {
+                finish(error);
+            } else if (httpStatus < 200 || httpStatus >= 300 || !ApolloAnimeString(json[@"status"])) {
+                finish(ApolloAnimeError(ApolloAnimeTrackerErrorRejected,
+                                        ApolloAnimeString(json[@"message"]) ?: ApolloAnimeString(json[@"error"])));
+            } else {
+                finish(nil);
+            }
         }];
         return;
     }
 
-    NSString *token = [ApolloAnimeTrackerAuth accessTokenForService:ApolloAnimeTrackerServiceAniList];
-    if (token.length == 0) {
-        finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-        return;
-    }
     NSString *mutation = @"mutation($id:Int,$status:MediaListStatus){SaveMediaListEntry(mediaId:$id,status:$status){id status}}";
     NSDictionary *variables = @{@"id": @(media.anilistID), @"status": ApolloAnimeAniListStatusName(status)};
-    ApolloAnimeSendJSON(ApolloAnimeAniListRequest(mutation, variables, token), ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+    [self sendToService:service request:^NSURLRequest *(NSString *token) {
+        return ApolloAnimeAniListRequest(mutation, variables, token);
+    } completion:^(NSDictionary *json, __unused NSInteger httpStatus, NSError *error) {
         if (error) {
             finish(error);
-            return;
-        }
-        if (ApolloAnimeAniListTokenWasRefused(json, httpStatus)) {
-            finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
             return;
         }
         NSDictionary *data = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
@@ -1087,7 +1116,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
             return;
         }
         finish(nil);
-    });
+    }];
 }
 
 + (void)loadListStatusForMedia:(ApolloAnimeMedia *)media
@@ -1115,42 +1144,37 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
                 completion(nil);
                 return;
             }
-            [ApolloAnimeTrackerAuth validKitsuTokenWithCompletion:^(NSString *token) {
-                NSString *userID = [ApolloAnimeTrackerAuth kitsuUserID];
-                if (token.length == 0 || userID.length == 0) {
-                    finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
+            NSString *userID = [ApolloAnimeTrackerAuth kitsuUserID];
+            if (userID.length == 0) {
+                finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
+                return;
+            }
+            NSArray<NSString *> *query = @[
+                @"filter[userId]", userID,
+                media.kind == ApolloAnimeMediaKindManga ? @"filter[mangaId]" : @"filter[animeId]",
+                [NSString stringWithFormat:@"%ld", (long)media.kitsuID],
+                @"fields[libraryEntries]", @"status",
+                @"page[limit]", @"1",
+            ];
+            [self sendToService:service request:^NSURLRequest *(NSString *token) {
+                return ApolloAnimeKitsuRequest(@"/library-entries", query, token);
+            } completion:^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+                if (error || httpStatus < 200 || httpStatus >= 300 || ![json[@"data"] isKindOfClass:[NSArray class]]) {
+                    finish(error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse,
+                                                     [NSString stringWithFormat:@"HTTP %ld", (long)httpStatus]));
                     return;
                 }
-                NSArray<NSString *> *query = @[
-                    @"filter[userId]", userID,
-                    media.kind == ApolloAnimeMediaKindManga ? @"filter[mangaId]" : @"filter[animeId]",
-                    [NSString stringWithFormat:@"%ld", (long)media.kitsuID],
-                    @"fields[libraryEntries]", @"status",
-                    @"page[limit]", @"1",
-                ];
-                ApolloAnimeSendJSON(ApolloAnimeKitsuRequest(@"/library-entries", query, token),
-                                    ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
-                    if (httpStatus == 401) {
-                        finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                        return;
-                    }
-                    if (error || httpStatus < 200 || httpStatus >= 300 || ![json[@"data"] isKindOfClass:[NSArray class]]) {
-                        finish(error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse,
-                                                         [NSString stringWithFormat:@"HTTP %ld", (long)httpStatus]));
-                        return;
-                    }
-                    // Empty when the series is on none of the user's lists.
-                    NSDictionary *entry = [(NSArray *)json[@"data"] firstObject];
-                    if (![entry isKindOfClass:[NSDictionary class]]) entry = nil;
-                    NSDictionary *attributes = [entry[@"attributes"] isKindOfClass:[NSDictionary class]] ? entry[@"attributes"] : nil;
-                    NSInteger entryID = ApolloAnimeKitsuInteger(entry[@"id"]);
-                    ApolloAnimeListStatus status = ApolloAnimeListStatusFromKitsu(ApolloAnimeString(attributes[@"status"]));
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        media.kitsuEntryID = entryID > 0 ? [NSString stringWithFormat:@"%ld", (long)entryID] : nil;
-                        media.listStatus = entryID > 0 ? status : ApolloAnimeListStatusNone;
-                        media.listStatusKnown = YES;
-                        completion(nil);
-                    });
+                // Empty when the series is on none of the user's lists.
+                NSDictionary *entry = [(NSArray *)json[@"data"] firstObject];
+                if (![entry isKindOfClass:[NSDictionary class]]) entry = nil;
+                NSDictionary *attributes = [entry[@"attributes"] isKindOfClass:[NSDictionary class]] ? entry[@"attributes"] : nil;
+                NSInteger entryID = ApolloAnimeKitsuInteger(entry[@"id"]);
+                ApolloAnimeListStatus status = ApolloAnimeListStatusFromKitsu(ApolloAnimeString(attributes[@"status"]));
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    media.kitsuEntryID = entryID > 0 ? [NSString stringWithFormat:@"%ld", (long)entryID] : nil;
+                    media.listStatus = entryID > 0 ? status : ApolloAnimeListStatusNone;
+                    media.listStatusKnown = YES;
+                    completion(nil);
                 });
             }];
         }];
@@ -1159,20 +1183,15 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     if (service != ApolloAnimeTrackerServiceMyAnimeList) {
         // A signed-in AniList lookup already carries it; this is for an entry
         // that was looked up before the sign-in.
-        NSString *token = [ApolloAnimeTrackerAuth accessTokenForService:ApolloAnimeTrackerServiceAniList];
-        if (token.length == 0) {
-            finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-            return;
-        }
         NSString *query = @"query($id:Int){Media(id:$id){mediaListEntry{status}}}";
-        ApolloAnimeSendJSON(ApolloAnimeAniListRequest(query, @{@"id": @(media.anilistID)}, token),
-                            ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+        NSDictionary *variables = @{@"id": @(media.anilistID)};
+        [self sendToService:service request:^NSURLRequest *(NSString *token) {
+            return ApolloAnimeAniListRequest(query, variables, token);
+        } completion:^(NSDictionary *json, __unused NSInteger httpStatus, NSError *error) {
             NSDictionary *data = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
             NSDictionary *entry = [data[@"Media"] isKindOfClass:[NSDictionary class]] ? data[@"Media"] : nil;
             if (error || !entry) {
-                BOOL refused = !error && ApolloAnimeAniListTokenWasRefused(json, httpStatus);
-                finish(refused ? ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil)
-                               : (error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse, nil)));
+                finish(error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse, nil));
                 return;
             }
             NSDictionary *listEntry = [entry[@"mediaListEntry"] isKindOfClass:[NSDictionary class]] ? entry[@"mediaListEntry"] : nil;
@@ -1182,7 +1201,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
                 media.listStatusKnown = YES;
                 completion(nil);
             });
-        });
+        }];
         return;
     }
     if (media.malID <= 0) {
@@ -1194,35 +1213,27 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
         });
         return;
     }
-    [ApolloAnimeTrackerAuth validMyAnimeListTokenWithCompletion:^(NSString *token) {
-        if (token.length == 0) {
-            finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-            return;
-        }
-        NSString *section = media.kind == ApolloAnimeMediaKindManga ? @"manga" : @"anime";
-        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/%@/%ld?fields=my_list_status", kMALAPIBase,
-                                           section, (long)media.malID]];
+    NSString *section = media.kind == ApolloAnimeMediaKindManga ? @"manga" : @"anime";
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/%@/%ld?fields=my_list_status", kMALAPIBase,
+                                       section, (long)media.malID]];
+    [self sendToService:service request:^NSURLRequest *(NSString *token) {
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
         [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
         [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-        ApolloAnimeSendJSON(request, ^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
-            if (httpStatus == 401) {
-                finish(ApolloAnimeError(ApolloAnimeTrackerErrorNotSignedIn, nil));
-                return;
-            }
-            if (error || httpStatus < 200 || httpStatus >= 300) {
-                finish(error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse,
-                                                 [NSString stringWithFormat:@"HTTP %ld", (long)httpStatus]));
-                return;
-            }
-            // Absent when the entry is on none of the user's lists.
-            NSDictionary *entry = [json[@"my_list_status"] isKindOfClass:[NSDictionary class]] ? json[@"my_list_status"] : nil;
-            ApolloAnimeListStatus status = ApolloAnimeListStatusFromMAL(ApolloAnimeString(entry[@"status"]));
-            dispatch_async(dispatch_get_main_queue(), ^{
-                media.listStatus = status;
-                media.listStatusKnown = YES;
-                completion(nil);
-            });
+        return request;
+    } completion:^(NSDictionary *json, NSInteger httpStatus, NSError *error) {
+        if (error || httpStatus < 200 || httpStatus >= 300) {
+            finish(error ?: ApolloAnimeError(ApolloAnimeTrackerErrorBadResponse,
+                                             [NSString stringWithFormat:@"HTTP %ld", (long)httpStatus]));
+            return;
+        }
+        // Absent when the entry is on none of the user's lists.
+        NSDictionary *entry = [json[@"my_list_status"] isKindOfClass:[NSDictionary class]] ? json[@"my_list_status"] : nil;
+        ApolloAnimeListStatus status = ApolloAnimeListStatusFromMAL(ApolloAnimeString(entry[@"status"]));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            media.listStatus = status;
+            media.listStatusKnown = YES;
+            completion(nil);
         });
     }];
 }
@@ -1231,7 +1242,7 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
     if (![error.domain isEqualToString:ApolloAnimeTrackerErrorDomain]) return @"Something went wrong. Try again.";
     switch ((ApolloAnimeTrackerError)error.code) {
         case ApolloAnimeTrackerErrorNetwork:      return @"Couldn’t reach the tracker. Check your connection.";
-        case ApolloAnimeTrackerErrorRateLimited:  return @"The tracker is busy. Try again in a minute.";
+        case ApolloAnimeTrackerErrorBusy:         return @"The tracker is busy. Try again in a minute.";
         case ApolloAnimeTrackerErrorBadResponse:  return @"The tracker sent an answer Apollo couldn’t read.";
         case ApolloAnimeTrackerErrorNotSignedIn:  return @"Sign in again to add to your list.";
         case ApolloAnimeTrackerErrorNotOnTracker: return @"This entry isn’t on that tracker.";

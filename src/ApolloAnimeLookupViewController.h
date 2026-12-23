@@ -14,7 +14,7 @@ __BEGIN_DECLS
 - (instancetype)initWithDetection:(ApolloAnimeDetection *)detection NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithNibName:(nullable NSString *)nibName bundle:(nullable NSBundle *)bundle NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
-// The tracker link that was tapped to get here, offered as "Open Original Link".
+// The tracker link that was tapped to get here, offered as "Original Link".
 @property (nonatomic, copy, nullable) NSURL *sourceURL;
 @end
 

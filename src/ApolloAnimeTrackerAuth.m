@@ -280,21 +280,26 @@ static id sAnimeAuthTicket;
 // completions.
 static NSMutableDictionary<NSNumber *, NSMutableArray *> *sRenewalWaiters;
 
-+ (void)validRenewableTokenForService:(ApolloAnimeTrackerService)service completion:(void (^)(NSString *_Nullable))completion {
++ (void)validTokenForService:(ApolloAnimeTrackerService)service
+                  completion:(void (^)(NSString *_Nullable, BOOL))completion {
+    if (service == ApolloAnimeTrackerServiceAniList) {
+        completion([self accessTokenForService:service], NO);
+        return;
+    }
     BOOL kitsu = service == ApolloAnimeTrackerServiceKitsu;
     NSString *name = ApolloAnimeTrackerServiceName(service);
     NSString *access = ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]);
     NSTimeInterval expiry = [Defaults() doubleForKey:kitsu ? UDKeyKitsuTokenExpiry : UDKeyMyAnimeListTokenExpiry];
     // Good for at least another minute: use it as it is.
     if (access && expiry - [NSDate date].timeIntervalSince1970 > 60) {
-        completion(access);
+        completion(access, NO);
         return;
     }
     NSString *refresh = ApolloAnimeAuthTrimmed([Defaults() stringForKey:kitsu ? UDKeyKitsuRefreshToken
                                                                               : UDKeyMyAnimeListRefreshToken]);
     NSString *clientID = [self clientIDForService:service];
     if (!refresh || (!kitsu && !clientID)) {
-        completion(nil);
+        completion(nil, NO);
         return;
     }
     // One renewal at a time per tracker. A second caller (another card's list
@@ -312,13 +317,13 @@ static NSMutableDictionary<NSNumber *, NSMutableArray *> *sRenewalWaiters;
         [waiters addObject:[completion copy]];
     }
     if (renewing) return;
-    completion = ^(NSString *token) {
+    completion = ^(NSString *token, BOOL unreachable) {
         NSArray *waiters;
         @synchronized (self) {
             waiters = [sRenewalWaiters[waitKey] copy];
             [sRenewalWaiters removeObjectForKey:waitKey];
         }
-        for (void (^waiter)(NSString *) in waiters) waiter(token);
+        for (void (^waiter)(NSString *, BOOL) in waiters) waiter(token, unreachable);
     };
 
     NSMutableDictionary<NSString *, NSString *> *fields = [NSMutableDictionary dictionary];
@@ -331,37 +336,42 @@ static NSMutableDictionary<NSNumber *, NSMutableArray *> *sRenewalWaiters;
     [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
     request.HTTPBody = ApolloAnimeAuthFormBody(fields);
     ApolloAnimeAuthSend(request, ^(NSDictionary *json, NSInteger status) {
+        // The user signed out, or in again, while this was in flight: the answer
+        // is about a sign-in that is gone.
+        NSString *stored = ApolloAnimeAuthTrimmed([Defaults() stringForKey:kitsu ? UDKeyKitsuRefreshToken
+                                                                                 : UDKeyMyAnimeListRefreshToken]);
+        if (![stored isEqualToString:refresh]) {
+            ApolloLog(@"[AnimeTracker] %@ sign-in changed during its renewal; keeping what is there now", name);
+            completion(stored ? ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]) : nil, NO);
+            return;
+        }
         if ([self storeTokens:json forService:service]) {
             ApolloLog(@"[AnimeTracker] %@ sign-in renewed", name);
-            completion(ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]));
+            completion(ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]), NO);
             return;
         }
         // 400/401: the refresh token is spent or revoked. Anything else (no
         // network, a server error) leaves the sign-in for the next try.
-        if (status == 400 || status == 401) {
-            // Unless a newer sign-in was stored while this was in flight: the
-            // refusal is of the old token, not of that one.
-            NSString *stored = ApolloAnimeAuthTrimmed([Defaults() stringForKey:kitsu ? UDKeyKitsuRefreshToken
-                                                                                     : UDKeyMyAnimeListRefreshToken]);
-            if (stored && ![stored isEqualToString:refresh]) {
-                ApolloLog(@"[AnimeTracker] %@ refused an old refresh token (HTTP %ld); keeping the newer sign-in", name,
-                          (long)status);
-                completion(ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]));
-                return;
-            }
+        BOOL refused = status == 400 || status == 401;
+        if (refused) {
             ApolloLog(@"[AnimeTracker] %@ refused the refresh (HTTP %ld); signing out", name, (long)status);
             [self signOutOfService:service];
         }
-        completion(nil);
+        completion(nil, !refused);
     });
 }
 
-+ (void)validMyAnimeListTokenWithCompletion:(void (^)(NSString *_Nullable))completion {
-    [self validRenewableTokenForService:ApolloAnimeTrackerServiceMyAnimeList completion:completion];
-}
-
-+ (void)validKitsuTokenWithCompletion:(void (^)(NSString *_Nullable))completion {
-    [self validRenewableTokenForService:ApolloAnimeTrackerServiceKitsu completion:completion];
++ (void)noteRefusedToken:(NSString *)token forService:(ApolloAnimeTrackerService)service {
+    // A newer one may have been stored since that request went out.
+    if (![ApolloAnimeAuthTrimmed([Defaults() stringForKey:ApolloAnimeAuthAccessKey(service)]) isEqualToString:token]) return;
+    NSString *refreshKey = service == ApolloAnimeTrackerServiceKitsu ? UDKeyKitsuRefreshToken
+                         : service == ApolloAnimeTrackerServiceMyAnimeList ? UDKeyMyAnimeListRefreshToken : nil;
+    if (!refreshKey || !ApolloAnimeAuthTrimmed([Defaults() stringForKey:refreshKey])) {
+        ApolloLog(@"[AnimeTracker] %@ refused the saved sign-in; signing out", ApolloAnimeTrackerServiceName(service));
+        [self signOutOfService:service];
+        return;
+    }
+    [Defaults() removeObjectForKey:service == ApolloAnimeTrackerServiceKitsu ? UDKeyKitsuTokenExpiry : UDKeyMyAnimeListTokenExpiry];
 }
 
 #pragma mark - Sign-in

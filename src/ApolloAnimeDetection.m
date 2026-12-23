@@ -768,6 +768,8 @@ static NSString *ApolloAnimeNamePieces(NSString *text, NSString *_Nullable *_Non
 static BOOL ApolloAnimeIsTag(NSString *content) {
     NSString *text = ApolloAnimeTrim(content).lowercaseString;
     if (text.length < 2) return YES;
+    // A studio, but in brackets it is far more often the series.
+    if ([text isEqualToString:@"orange"]) return NO;
     // "[English Sub]", "[Official Trailer]", "[Netflix]", "[OP]".
     if (ApolloAnimeIsLabelGroup(content)) return YES;
     static NSSet<NSString *> *tags;
@@ -964,10 +966,13 @@ static BOOL ApolloAnimeLabelFollowsName(NSString *prefix) {
     return ![ApolloAnimeStripTrailingLabel(trimmed, NO, NULL) isEqualToString:trimmed];
 }
 
-// "Title - Episode 5 discussion", "Title - Chapter 12", "Title Ch. 100 - Group".
+// "Title - Episode 5 discussion", "Title - Chapter 12", "Title Ch. 100 - Group",
+// "Title - Movie Discussion".
 static NSString *ApolloAnimeSubjectBeforeInstallment(NSString *text) {
     NSString *pattern = @"^(.{2,120}?)[\\s\\-–—:|,(]+(?:episode|episodes|ep\\.?|chapter|chapters|chap\\.?|ch\\.?|volume|vol\\.?)\\s*#?\\d+(?:\\.\\d+)?\\b.*$";
-    NSString *subject = ApolloAnimeTrim(ApolloAnimeFirstGroup(pattern, text) ?: @"");
+    // A film's thread has no number: "<Title> - Movie Discussion".
+    NSString *film = @"^(.{2,120}?)[\\s\\-–—:|,(]+(?:movie|film|ova|ona|special)s?\\s+discussion\\b.*$";
+    NSString *subject = ApolloAnimeTrim(ApolloAnimeFirstGroup(pattern, text) ?: ApolloAnimeFirstGroup(film, text) ?: @"");
     if (subject.length < 2) return nil;
     // `"To Be Hero X" Episode 1 Preview`.
     NSString *unquoted = ApolloAnimeFirstGroup(@"^[\"“「『](.{2,})[\"”」』]$", subject);

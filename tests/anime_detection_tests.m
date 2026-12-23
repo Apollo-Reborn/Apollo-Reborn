@@ -198,6 +198,20 @@ static void CheckNames(NSString *title, NSArray<NSString *> *expected) {
           [NSString stringWithFormat:@"\"%@\": candidates %@ (got %@)", title, expected, got]);
 }
 
+static void TestFilmThreads(void) {
+    CheckNames(@"Suzume no Tojimari - Movie Discussion", @[@"Suzume no Tojimari"]);
+    CheckNames(@"Suzume no Tojimari • Suzume - Movie Discussion", @[@"Suzume no Tojimari", @"Suzume"]);
+    CheckNames(@"Kimi no Na wa. - Movie Discussion", @[@"Kimi no Na wa."]);
+    CheckFirst(@"[Spoilers] Demon Slayer: Kimetsu no Yaiba Infinity Castle - Movie Discussion Thread", @"anime",
+               @"Demon Slayer: Kimetsu no Yaiba Infinity Castle");
+    Check(Detect(@"Suzume no Tojimari - Movie Discussion", @"anime").prefersMovie, @"a film's thread is about the film");
+    // A series that shares its name with a studio.
+    CheckFirst(@"[Orange] Naho writes a letter", @"anime", @"Orange");
+    CheckFirst(@"She finally reads it [Orange]", @"anime", @"Orange");
+    CheckFirst(@"Orange - Official Trailer", @"anime", @"Orange");
+    CheckFirst(@"BEASTARS Final Season | Studio Orange", @"anime", @"BEASTARS Final Season");
+}
+
 // Trailer and news posts: the name with the labels around it taken off. A
 // tracker's search finds nothing when one label word is left on.
 static void TestHeadlines(void) {
@@ -387,6 +401,7 @@ int main(void) {
     @autoreleasepool {
         TestReferences();
         TestTitles();
+    TestFilmThreads();
     TestHeadlines();
     TestSecondReading();
         TestScores();

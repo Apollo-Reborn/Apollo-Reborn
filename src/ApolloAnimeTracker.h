@@ -59,7 +59,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeListStatus) {
 extern NSErrorDomain const ApolloAnimeTrackerErrorDomain;
 typedef NS_ERROR_ENUM(ApolloAnimeTrackerErrorDomain, ApolloAnimeTrackerError) {
     ApolloAnimeTrackerErrorNetwork = 1,     // no answer
-    ApolloAnimeTrackerErrorRateLimited,     // the tracker asked us to slow down
+    ApolloAnimeTrackerErrorBusy,            // it asked us to slow down, or is having trouble itself
     ApolloAnimeTrackerErrorBadResponse,     // an answer we can't read
     ApolloAnimeTrackerErrorNotSignedIn,     // adding to a list needs a sign-in
     ApolloAnimeTrackerErrorNotOnTracker,    // the entry has no page on that tracker

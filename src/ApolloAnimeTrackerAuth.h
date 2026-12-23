@@ -55,15 +55,18 @@ BOOL ApolloAnimeTrackerOwnsAuthURL(NSURL *_Nullable url);
 + (nullable NSString *)accountNameForService:(ApolloAnimeTrackerService)service;
 // The stored token when there is one that has not expired (AniList), or the
 // last MyAnimeList / Kitsu access token, which may be stale: use
-// +validMyAnimeListTokenWithCompletion: / +validKitsuTokenWithCompletion:
-// before a request to those.
+// +validTokenForService:completion: before a request to those.
 + (nullable NSString *)accessTokenForService:(ApolloAnimeTrackerService)service;
-// A MyAnimeList access token good for a request now, refreshed first when it
-// is about to expire; nil when not signed in or the refresh was refused (which
-// signs out). Completion on an arbitrary queue.
-+ (void)validMyAnimeListTokenWithCompletion:(void (^)(NSString *_Nullable token))completion;
-// The same for Kitsu.
-+ (void)validKitsuTokenWithCompletion:(void (^)(NSString *_Nullable token))completion;
+// An access token good for a request now, on any tracker: MyAnimeList's and
+// Kitsu's is refreshed first when it is about to expire. nil when not signed in
+// or the refresh was refused (which signs out); also, with `unreachable` YES,
+// when the tracker could not be asked and the sign-in stands. Completion on an
+// arbitrary queue.
++ (void)validTokenForService:(ApolloAnimeTrackerService)service
+                  completion:(void (^)(NSString *_Nullable token, BOOL unreachable))completion;
+// The tracker answered 401 to a request with `token`. The next valid token is a
+// renewed one; a tracker that has nothing to renew with (AniList) signs out.
++ (void)noteRefusedToken:(NSString *)token forService:(ApolloAnimeTrackerService)service;
 // The signed-in Kitsu account's id: its library is addressed by it.
 + (nullable NSString *)kitsuUserID;
 
