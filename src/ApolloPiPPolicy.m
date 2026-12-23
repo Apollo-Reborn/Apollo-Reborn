@@ -98,6 +98,19 @@ BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nul
     return !owner || [owner isEqualToString:reportKey];
 }
 
+BOOL ApolloPiPYouTubeMovesToCard(BOOL cardEnabled, BOOL inComments, BOOL muted, BOOL unmutedOnly) {
+    return cardEnabled && inComments && !(muted && unmutedOnly);
+}
+
+BOOL ApolloPiPYouTubeGoesOnWhenLeaving(BOOL systemPiPEnabled, BOOL playing, BOOL muted, BOOL inFeed, BOOL unmutedOnly) {
+    return systemPiPEnabled && playing && !(muted && (inFeed || unmutedOnly));
+}
+
+BOOL ApolloPiPIsLeavingApp(NSUInteger deactivationReasons, BOOL hasHomeButton) {
+    const NSUInteger edgeSwipe = 1, systemAnimation = 32;
+    return (deactivationReasons & edgeSwipe) != 0 || (hasHomeButton && deactivationReasons == systemAnimation);
+}
+
 // Stored 0/1 map to their case, anything else (including negatives) falls back to the default, Close PiP.
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
     return (stored == 0 || stored == 1) ? (ApolloPiPSoundConflict)stored : ApolloPiPSoundConflictClosePiP;

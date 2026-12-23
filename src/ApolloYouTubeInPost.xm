@@ -6,10 +6,13 @@
 //
 //   - A tap on the thumbnail starts it in place, with sound.
 //   - A tap on the playing video opens WebKit's fullscreen player.
-//   - Scrolled away, it moves to the in-app PiP card under the card's own
-//     settings (on/off, Activate For, position, sound, Return Video to Post...),
-//     or pauses until the post is back if the card is off.
-//   - A small button on the video opens it in YouTube.
+//   - Scrolled away in the comments, it moves to the in-app PiP card under the
+//     card's own settings (on/off, Activate For, position, sound, Return Video to
+//     Post...). With the card off, and always in a feed, it pauses until the post
+//     is back, as a Reddit video does.
+//   - Leaving the app, it goes on in system PiP under that setting (Enable PiP
+//     When Leaving App), from the post or from the card.
+//   - Small buttons on the video pause it, mute it and open it in YouTube.
 //
 // One video at a time. It belongs to a post (RDKLink), not to a cell: the same
 // post can be on screen as a feed cell and as the header of its comments, and
@@ -24,6 +27,7 @@
 
 #import "ApolloYouTubeInPost.h"
 
+#import <AVKit/AVKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -45,10 +49,12 @@ extern void ApolloVideoUnmute_YouTubePiPTookSound(void);
 extern void ApolloVideoUnmute_PiPReleasedSound(void);
 extern BOOL ApolloPiP_CardHoldsSound(void);
 extern void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequest request, BOOL cardHeldSound);
-extern BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player, ApolloPiPCardOrigin origin);
+extern BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player);
 extern void ApolloPiP_ReturnYouTubeToPost(void);
 extern void ApolloPiP_YouTubeAspectChanged(void);
 extern void ApolloPiP_CloseYouTubeCard(void);
+extern void ApolloPiP_SetYouTubeCardAway(BOOL away);
+extern void ApolloPiP_PauseYouTubeCardInBackground(void);
 extern void ApolloYTPiP_YieldSessionToYouTube(NSString *reason);
 extern void ApolloYTPiP_InPostPlayerClosed(void);
 
@@ -78,9 +84,14 @@ static const NSInteger kYTPostMaxReloads = 2;
 // player, whose loading screen has Cancel and Open in Safari. When its page did
 // load and only the video is slow, the spinner stays for as long again first.
 static const NSTimeInterval kYTPostStartLimit = 30.0;
-// WebKit pauses a video as its fullscreen player closes. A pause this close to
-// the close is WebKit's, not the user's.
-static const CFTimeInterval kYTPostFullscreenPauseWindow = 0.7;
+// WebKit pauses a video around the close of its fullscreen player, which is not
+// the user's doing. The close button pauses and closes in one step, so the page
+// reports both at once: a pause any earlier than this was the user's.
+static const CFTimeInterval kYTPostPausedByClosing = 0.1;
+// Another pause can follow once the player is gone (measured: 0.35 to 0.45 s).
+static const CFTimeInterval kYTPostPauseAfterClosing = 0.7;
+// In the background: system PiP has started by now, or won't.
+static const NSTimeInterval kYTPostSystemPiPLimit = 1.5;
 // The page answers a play or a pause a little later. Until then its reports can
 // still describe the state before it.
 static const CFTimeInterval kYTPostCommandSettle = 0.5;
@@ -171,6 +182,8 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
 // Keeps the current frame over the web view until it plays again. iOS drops the
 // web view's picture while the app is away, and a paused video does not redraw it.
 - (void)holdFrame;
+// The same with the thumbnail, for when the web view has no frame of its own.
+- (void)holdThumbnail;
 - (void)releaseFrame;
 @end
 
@@ -224,8 +237,17 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
     });
 }
 
-- (void)holdFrame {
-    UIView *still = [self still];
+- (void)holdFrame { [self hold:[self still]]; }
+
+- (void)holdThumbnail {
+    UIImageView *thumbnail = [[UIImageView alloc] initWithImage:self.poster.image];
+    thumbnail.contentMode = self.poster.contentMode;
+    thumbnail.clipsToBounds = YES;
+    thumbnail.backgroundColor = self.poster.backgroundColor;
+    [self hold:thumbnail];
+}
+
+- (void)hold:(UIView *)still {
     if (!still) return;
     [_heldFrame removeFromSuperview];
     _heldFrame = still;
@@ -259,11 +281,12 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
 @end
 
 // What sits on the post while its video is there: the picture, and over it the
-// speaker, Open in YouTube and a progress bar, drawn like the ones Apollo puts on
-// a Reddit video. A control, so a tap on the video is ours and not a tap on the
+// speaker, pause, Open in YouTube and a progress bar, drawn like the ones Apollo
+// puts on a Reddit video. A control, so a tap on the video is ours and not a tap on the
 // post.
 @interface ApolloYTPostHostView : UIControl
 @property (nonatomic, strong) UIButton *muteButton;
+@property (nonatomic, strong) UIButton *pauseButton;
 @property (nonatomic, strong) UIButton *youTubeButton;
 @property (nonatomic, strong) UIImageView *playIcon;
 @property (nonatomic, strong) UIView *progressTrack;
@@ -276,6 +299,7 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
 // Measured on a Reddit video in the feed.
 static const CGFloat kYTPostBadgeSize = 35.0;
 static const CGFloat kYTPostBadgeInset = 4.0;
+static const CGFloat kYTPostBadgeGap = 12.0; // the touch areas below meet in the middle
 static const CGFloat kYTPostBadgeBottom = 11.0;
 static const CGFloat kYTPostProgressHeight = 5.0;
 static const CGFloat kYTPostTouchOutset = 6.0; // a badge is a little small to tap
@@ -333,8 +357,17 @@ static const CGFloat kYTPostTouchOutset = 6.0; // a badge is a little small to t
         _youTubeButton.accessibilityLabel = @"Open in YouTube";
         _muteButton = [self addBadge];
         [self setMuted:NO];
+        _pauseButton = [self addBadge];
+        _pauseButton.hidden = YES; // until the video plays
+        [self setPaused:NO];
     }
     return self;
+}
+
+- (void)setPaused:(BOOL)paused {
+    [self.pauseButton setImage:[UIImage systemImageNamed:paused ? @"play.fill" : @"pause.fill" withConfiguration:
+        [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightRegular]] forState:UIControlStateNormal];
+    self.pauseButton.accessibilityLabel = paused ? @"Play" : @"Pause";
 }
 
 // Apollo's own speaker images.
@@ -359,6 +392,7 @@ static const CGFloat kYTPostTouchOutset = 6.0; // a badge is a little small to t
     CGFloat y = size.height - kYTPostBadgeBottom - kYTPostBadgeSize;
     self.youTubeButton.frame = CGRectMake(kYTPostBadgeInset, y, kYTPostBadgeSize, kYTPostBadgeSize);
     self.muteButton.frame = CGRectMake(size.width - kYTPostBadgeInset - kYTPostBadgeSize, y, kYTPostBadgeSize, kYTPostBadgeSize);
+    self.pauseButton.frame = CGRectOffset(self.muteButton.frame, -(kYTPostBadgeSize + kYTPostBadgeGap), 0);
     self.progress = self.progress;
 }
 
@@ -383,6 +417,7 @@ static const CGFloat kYTPostTouchOutset = 6.0; // a badge is a little small to t
 - (BOOL)holdsSound;
 - (BOOL)isHeard;
 - (BOOL)inSystemPiP;
+- (BOOL)holdBackSystemPiP:(AVPictureInPictureController *)controller;
 - (instancetype)initWithVideoID:(NSString *)videoID start:(NSInteger)start richMediaNode:(id)richMediaNode;
 @end
 
@@ -428,6 +463,14 @@ static UIImage *ApolloYTPostNodeImage(id richMediaNode, const char *ivar) {
     return [image isKindOfClass:UIImage.class] ? image : nil;
 }
 
+// Why the app is no longer active, as iOS tells its scene (0: active, or unknown).
+static NSUInteger ApolloYTPostDeactivationReasons(UIWindowScene *scene) {
+    id settings = ApolloSendObject(ApolloSendObject(scene, NSSelectorFromString(@"_FBSScene")), NSSelectorFromString(@"settings"));
+    SEL reasons = NSSelectorFromString(@"deactivationReasons");
+    if (![settings respondsToSelector:reasons]) return 0;
+    return ((NSUInteger (*)(id, SEL))objc_msgSend)(settings, reasons);
+}
+
 static BOOL ApolloYTPostSameLink(id a, id b) {
     return a && b && (a == b || [a isEqual:b]);
 }
@@ -451,7 +494,12 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     CFTimeInterval _commandAt;
     CFTimeInterval _pausedAt;
     CFTimeInterval _quietSince;    // last went from playing to paused
-    BOOL _playedInFullscreen;
+    BOOL _playsThroughClose;       // the fullscreen player closed on a playing video
+    BOOL _askedPiP;                // system PiP was asked for as the app was left, not from fullscreen
+    BOOL _leavingInPiP;            // the same, and iOS can still start it
+    BOOL _closingPiP;              // we asked it to close
+    NSUInteger _systemPiPCheck;    // the latest -checkSystemPiPSoon
+    __weak AVPictureInPictureController *_heldPiP; // WebKit's, -holdBackSystemPiP:
 
     // Every place this post is on screen: rich media node -> the list it is in.
     // Both weak: a refreshed feed or a closed comments page drops out by itself.
@@ -505,14 +553,17 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         ?: [UIImage systemImageNamed:@"play.circle.fill"];
     [_host addTarget:self action:@selector(videoTapped) forControlEvents:UIControlEventTouchUpInside];
     [_host.muteButton addTarget:self action:@selector(muteTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_host.pauseButton addTarget:self action:@selector(pauseTapped) forControlEvents:UIControlEventTouchUpInside];
     [_host.youTubeButton addTarget:self action:@selector(openInYouTube) forControlEvents:UIControlEventTouchUpInside];
 
     __weak __typeof(self) weakSelf = self;
     _host.leftWindow = ^(UIWindow *window) { [weakSelf hostLeftWindow:window]; };
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(appWillResignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(appDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [center addObserver:self selector:@selector(appWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [center addObserver:self selector:@selector(appDidBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     // WebKit's fullscreen player is a window of its own.
     [center addObserver:self selector:@selector(windowBecameVisible:) name:UIWindowDidBecomeVisibleNotification object:nil];
     [center addObserver:self selector:@selector(memoryWarning) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
@@ -644,7 +695,9 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         [self updateTimeControlStatus];
     } else if ([kind isEqualToString:@"time"] && pair) {
         [self videoIsAt:first of:second];
-        if (_rate != 0) [self.picture releaseFrame]; // it moves again
+        // It moves again. On the way to system PiP and in it, the frame stays: the
+        // web view only has a notice there.
+        if (_rate != 0 && !_leavingInPiP && ![self inSystemPiP]) [self.picture releaseFrame];
     } else if ([kind isEqualToString:@"size"] && pair && first > 0 && second > 0) {
         _item.pixelSize = CGSizeMake(first, second);
         CGFloat aspect = first / second;
@@ -677,9 +730,14 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         [self reportSound];
         return;
     }
-    if (!playing && [_mode isEqualToString:@"inline"] && _playedInFullscreen) {
-        // WebKit's own pause, just after its fullscreen player closed.
+    if (!playing && [_mode isEqualToString:@"inline"] && _playsThroughClose) {
+        // WebKit's own pause, just after its player closed.
         [self sendPlayCommand];
+        return;
+    }
+    if (!playing && _leavingInPiP && [_mode isEqualToString:@"inline"] && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        // iOS stopped it before system PiP could start.
+        [self pauseForBackground];
         return;
     }
     if (CACurrentMediaTime() - _commandAt < kYTPostCommandSettle) {
@@ -728,24 +786,41 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 - (void)modeChanged:(NSString *)mode {
     if ([mode isEqualToString:_mode]) return;
     ApolloLog(@"[YTPost] %@ -> %@", _mode, mode);
-    BOOL closed = [mode isEqualToString:@"inline"];
+    BOOL wasInPiP = [self inSystemPiP];
+    BOOL inBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+    BOOL broughtBack = _closingPiP || _askedPiP;
+    _closingPiP = NO;
     _mode = [mode copy];
-    if (!closed) return;
-    if (_ended) {
+    if ([self inSystemPiP]) {
+        if (self.inCard && (!_askedPiP || inBackground)) ApolloPiP_SetYouTubeCardAway(YES);
+        if (!_askedPiP) [self.picture holdThumbnail]; // from the fullscreen player, which had the video
+        if (_askedPiP && !_leavingInPiP) [self closeSystemPiP]; // too late: back in the app, or given up on
+        return;
+    }
+    _askedPiP = NO;
+    _leavingInPiP = NO;
+    if (self.inCard) ApolloPiP_SetYouTubeCardAway(NO);
+    if (wasInPiP) [self releaseFrameSoon];
+    if (![mode isEqualToString:@"inline"]) return;
+
+    if (_ended && !self.inCard) { // in the card, its thumbnail stays up
         [self stop:@"finished"];
         return;
     }
-    // Playing until the player closed: it goes on playing in the post.
-    BOOL justPaused = _rate == 0 && CACurrentMediaTime() - _pausedAt < kYTPostFullscreenPauseWindow;
-    if (_rate != 0 || justPaused) {
-        _playedInFullscreen = YES;
-        if (justPaused) [self play];
+    // Playing until the player closed: it goes on playing where it was. Paused by
+    // the user before that, it stays paused. So does one whose system PiP the user
+    // closed, or that stopped outside the app.
+    BOOL pausedByClosing = _rate == 0 && CACurrentMediaTime() - _pausedAt < kYTPostPausedByClosing;
+    if (!inBackground && (!wasInPiP || broughtBack) && !_ended && (_rate != 0 || pausedByClosing)) {
+        _playsThroughClose = YES;
+        if (pausedByClosing) [self play];
         __weak __typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kYTPostFullscreenPauseWindow * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kYTPostPauseAfterClosing * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             ApolloYouTubePostPlayer *player = weakSelf;
-            if (player) player->_playedInFullscreen = NO;
+            if (player) player->_playsThroughClose = NO;
         });
     }
+    if (wasInPiP && inBackground) [self checkSystemPiPSoon];
     [self reconcile];
 }
 
@@ -879,6 +954,12 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     [self setMuted:!_muted];
 }
 
+- (void)pauseTapped {
+    _resumeWhenVisible = NO;
+    if (_rate != 0) [self pause];
+    else [self play];
+}
+
 #pragma mark AVPlayer
 
 - (AVPlayerItem *)currentItem { return _item; }
@@ -895,6 +976,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     if (status == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate) [self.picture.spinner startAnimating];
     else [self.picture.spinner stopAnimating];
     self.host.playIcon.hidden = status != AVPlayerTimeControlStatusPaused;
+    self.host.pauseButton.hidden = !_started;
+    [self.host setPaused:_rate == 0];
     if (status == _timeControlStatus) return;
     [self willChangeValueForKey:@"timeControlStatus"];
     _timeControlStatus = status;
@@ -1232,7 +1315,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     if (settling && !covered && _hiddenSince == 0) return;
 
     // Off screen. Scrolled away means its list is still there; anything else
-    // (another page, another tab) pauses it, as it does a Reddit video.
+    // (another page, another tab) pauses it, as it does a Reddit video. So does
+    // scrolling away in a feed, whatever its sound: the card is for the comments.
     BOOL scrolledAway = !covered && _hiddenSince == 0 && _list.window != nil;
     CFTimeInterval now = CACurrentMediaTime();
     if (scrolledAway && ![self viewOfHome:_home].window) {
@@ -1245,9 +1329,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     _cellGoneSince = 0;
     if (_hiddenSince == 0) _hiddenSince = now;
     if (_rate != 0) {
-        BOOL cardAllowed = sPiPEnabled && !(sPiPActivationMode == ApolloPiPActivationModeUnmutedOnly && _muted);
-        if (scrolledAway && cardAllowed
-            && ApolloPiP_TakeOverYouTube(self, _inHeader ? ApolloPiPCardOriginComments : ApolloPiPCardOriginFeed)) {
+        if (scrolledAway && ApolloPiPYouTubeMovesToCard(sPiPEnabled, _inHeader, _muted, sPiPActivationMode == ApolloPiPActivationModeUnmutedOnly)
+            && ApolloPiP_TakeOverYouTube(self)) {
             return;
         }
         ApolloLog(@"[YTPost] the post left the screen; paused until it is back");
@@ -1281,13 +1364,130 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 
 #pragma mark App state
 
+// "Enable PiP When Leaving App". iOS starts system PiP by itself for a player that
+// is ready for it as the app goes to the background. WebKit only makes one for its
+// fullscreen player, or when the page asks for PiP, so for a video in its post or in
+// the card the page asks here, at the first sign that the app is being left. Not for
+// Control Center, an alert or a locked phone, which don't leave it.
+- (void)appWillResignActive {
+    if (_stopped || !_started || ![_mode isEqualToString:@"inline"]) return;
+    if (!ApolloPiPYouTubeGoesOnWhenLeaving(sPiPNativeEnabled, _rate != 0, _muted, !self.inCard && !_inHeader,
+                                           sPiPActivationMode == ApolloPiPActivationModeUnmutedOnly)) return;
+    UIWindow *window = self.picture.window;
+    NSUInteger reasons = ApolloYTPostDeactivationReasons(window.windowScene);
+    if (!window || !ApolloPiPIsLeavingApp(reasons, window.safeAreaInsets.bottom <= 0)) return;
+    if (![AVPictureInPictureController isPictureInPictureSupported]) return;
+    ApolloLog(@"[YTPost] leaving the app (%lu); asking for system PiP", (unsigned long)reasons);
+    _askedPiP = YES;
+    _leavingInPiP = YES;
+    _heldPiP = nil;
+    [self.picture holdFrame];
+    [self runOnVideo:@"if (!v.webkitSupportsPresentationMode || !v.webkitSupportsPresentationMode('picture-in-picture')) { return 'not available'; }"
+                      "if (!v.paused && v.webkitPresentationMode === 'inline') { v.webkitSetPresentationMode('picture-in-picture'); }"
+                what:@"system PiP"];
+}
+
+// WebKit, asked for PiP, tells AVKit to start it. AVKit refuses that for an app that
+// is no longer active, and WebKit then takes its player down before iOS gets to
+// start it by itself. So it isn't told; if iOS doesn't either, -closeSystemPiP
+// passes the refusal on.
+- (BOOL)holdBackSystemPiP:(AVPictureInPictureController *)controller {
+    if (!_askedPiP || ![(id)controller.delegate isKindOfClass:AVPlayerViewController.class]) return NO;
+    ApolloLog(@"[YTPost] system PiP is ready");
+    _heldPiP = controller;
+    if (!_leavingInPiP) dispatch_async(dispatch_get_main_queue(), ^{ [self closeSystemPiP]; });
+    return YES;
+}
+
+- (void)closeSystemPiP {
+    AVPictureInPictureController *controller = _heldPiP;
+    _leavingInPiP = NO;
+    _closingPiP = YES;
+    if (controller && !controller.pictureInPictureActive) { // it never started
+        _heldPiP = nil;
+        id<AVPictureInPictureControllerDelegate> delegate = controller.delegate;
+        if ([delegate respondsToSelector:@selector(pictureInPictureController:failedToStartPictureInPictureWithError:)]) {
+            [delegate pictureInPictureController:controller failedToStartPictureInPictureWithError:
+                [NSError errorWithDomain:AVKitErrorDomain code:AVKitErrorPictureInPictureStartFailed userInfo:nil]];
+            return;
+        }
+    }
+    [self runOnVideo:@"if (v.webkitPresentationMode === 'picture-in-picture') { v.webkitSetPresentationMode('inline'); }" what:@"close system PiP"];
+}
+
+// Back in the app, the video goes on where it was, as a Reddit video does. A PiP
+// the user started from the fullscreen player stays.
+- (void)appDidBecomeActive {
+    if (!_askedPiP) return;
+    if ([self inSystemPiP]) {
+        [self closeSystemPiP];
+        return;
+    }
+    _leavingInPiP = NO; // WebKit is not that far yet, -modeChanged: closes it
+    [self.picture releaseFrame];
+}
+
+- (void)releaseFrameSoon {
+    __weak __typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kYTPostMoveCover * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloYouTubePostPlayer *player = weakSelf;
+        if (player && ![player inSystemPiP] && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [player.picture releaseFrame];
+    });
+}
+
+// In the background without a PiP window there is nothing to stop the video with.
+// WebKit plays it in a process of its own, which goes on when the app is suspended,
+// so the app stays awake for this.
+- (void)checkSystemPiPSoon {
+    UIApplication *app = UIApplication.sharedApplication;
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    void (^done)(void) = ^{
+        if (task != UIBackgroundTaskInvalid) [app endBackgroundTask:task];
+        task = UIBackgroundTaskInvalid;
+    };
+    NSUInteger check = ++_systemPiPCheck;
+    __weak __typeof(self) weakSelf = self;
+    task = [app beginBackgroundTaskWithName:@"YouTube PiP" expirationHandler:^{
+        [weakSelf checkSystemPiP:check];
+        done();
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kYTPostSystemPiPLimit * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf checkSystemPiP:check];
+        done();
+    });
+}
+
+- (void)checkSystemPiP:(NSUInteger)check {
+    if (check != _systemPiPCheck) return; // back in the app and out again since, with its own check
+    if (_stopped || UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) return;
+    BOOL asked = _leavingInPiP;
+    _leavingInPiP = NO;
+    if (asked ? _heldPiP.pictureInPictureActive : ![_mode isEqualToString:@"inline"]) return;
+    ApolloLog(@"[YTPost] in the background without system PiP");
+    if (_rate != 0) [self pauseForBackground];
+    if (asked) [self closeSystemPiP];
+}
+
+- (void)pauseForBackground {
+    if (self.inCard) { // the card plays on by its own rule
+        ApolloPiP_PauseYouTubeCardInBackground();
+        return;
+    }
+    _backgroundPaused = YES;
+    [self pause];
+}
+
 // WebKit pauses the page in the background and does not always start it again.
 // Fullscreen is left alone: it can go to system PiP.
 - (void)appDidEnterBackground {
-    if ([_mode isEqualToString:@"inline"]) [self.picture holdFrame];
-    if (self.inCard || ![_mode isEqualToString:@"inline"] || _rate == 0) return; // the card has its own rule
-    _backgroundPaused = YES;
-    [self pause];
+    if (_leavingInPiP) {
+        if (self.inCard && [self inSystemPiP]) ApolloPiP_SetYouTubeCardAway(YES);
+        [self checkSystemPiPSoon];
+        return;
+    }
+    if (![_mode isEqualToString:@"inline"]) return;
+    [self.picture holdFrame];
+    if (_rate != 0) [self pauseForBackground];
 }
 
 - (void)appWillEnterForeground {
@@ -1393,6 +1593,13 @@ BOOL ApolloYouTubeInPostOwnsWebView(id webView) {
 }
 
 #pragma mark - Hooks
+
+%hook AVPictureInPictureController
+- (void)startPictureInPicture {
+    if ([sYTPostCurrent holdBackSystemPiP:self]) return;
+    %orig;
+}
+%end
 
 %hook RichMediaHeaderCellNode
 

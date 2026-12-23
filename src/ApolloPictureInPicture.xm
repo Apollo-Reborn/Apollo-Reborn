@@ -112,6 +112,7 @@ extern BOOL ApolloVideoUnmute_ProtectsAudioSession(void);
 // PiP when the card takes the sound; HoldsBackAutomaticUnmute is YES while a
 // YouTube video plays in PiP, which gates the card's mute pass.
 extern void ApolloYTPiP_PauseForAppAudio(NSString *why);
+extern BOOL ApolloYTPiP_IsCardVideo(void);
 extern BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void);
 // Exported from ApolloSwipeUpComments.xm. A media pane leaves the fullscreen
 // pager visible, so hidden comments-header lifecycle callbacks must not pause
@@ -1113,7 +1114,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
                    inlineLayer:(AVPlayerLayer *)inlineLayer
                         origin:(ApolloPiPCardOrigin)origin;
 // The YouTube video playing in a post, scrolled away: the card shows its web view.
-- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player origin:(ApolloPiPCardOrigin)origin;
+- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player;
 - (void)notePinnedHomeOffscreen:(id)videoNode;
 // The held home (homeVisibleUnderCard) is no longer visible: clear the hold.
 - (void)noteHeldHomeOffscreenForVideoNode:(id)videoNode;
@@ -1787,13 +1788,13 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     [self noteSoundHoldingChanged];
 }
 
-- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player origin:(ApolloPiPCardOrigin)origin {
+- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player {
     if (self.active) {
         ApolloLog(@"[PiP] New takeover while active — closing previous PiP");
         [self teardownKeepPlaying:NO];
     }
     self.generation++;
-    self.cardOrigin = origin;
+    self.cardOrigin = ApolloPiPCardOriginComments;
     self.player = player;
     self.playerItem = player.currentItem;
     self.link = player.link;
@@ -1809,8 +1810,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     self.resumeOnForeground = NO;
     self.sessionClaimedAudibly = NO;
     self.aspectRatio = player.videoAspect;
-    ApolloLog(@"[PiP] Taking over the YouTube video (origin=%@, muted=%d, aspect=%.2f)",
-              PiPCardOriginName(origin), player.muted, self.aspectRatio);
+    ApolloLog(@"[PiP] Taking over the YouTube video (muted=%d, aspect=%.2f)", player.muted, self.aspectRatio);
 
     [self ensureWindowForAnchorView:player.videoView];
     [self buildCardIfNeeded];
@@ -2530,8 +2530,9 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // A YouTube video in system PiP pauses too: same process, same
         // session, and the card is deliberately audible now (every claim
         // path — the speaker button, play on an audible card, a fullscreen
-        // handoff — reports through here).
-        ApolloYTPiP_PauseForAppAudio(@"the PiP card took the sound");
+        // handoff — reports through here). Unless it is the card's own video,
+        // in system PiP since the user left the app.
+        if (!ApolloYTPiP_IsCardVideo()) ApolloYTPiP_PauseForAppAudio(@"the PiP card took the sound");
         return;
     }
 
@@ -4572,11 +4573,16 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         }
         return;
     }
-    if (self.player.rate != 0) {
-        ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
-        self.resumeOnForeground = YES;
-        [self.player pause];
-    }
+    // A YouTube video may be on its way to system PiP. It pauses the card by
+    // itself if not (ApolloPiP_PauseYouTubeCardInBackground).
+    if (!PiPYouTubePlayer(self.player)) [self pauseInBackground];
+}
+
+- (void)pauseInBackground {
+    if (self.player.rate == 0) return;
+    ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
+    self.resumeOnForeground = YES;
+    [self.player pause];
 }
 
 - (void)handleWillEnterForeground {
@@ -4745,9 +4751,9 @@ BOOL ApolloPiP_HandleCommentsVisibilityEvent(id cellNode, id richMediaNode,
 }
 
 // ApolloYouTubeInPost.xm's side of the card.
-BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player, ApolloPiPCardOrigin origin) {
+BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player) {
     ApolloPiPController *controller = [ApolloPiPController sharedController];
-    [controller takeOverYouTube:player origin:origin];
+    [controller takeOverYouTube:player];
     if (!controller.active || controller.player != player) return NO;
     // A scroll-away is automatic, as for a Reddit video.
     [controller unmuteOnOpenIfWantedForExplicitEntry:NO];
@@ -4762,6 +4768,18 @@ void ApolloPiP_ReturnYouTubeToPost(void) {
 void ApolloPiP_CloseYouTubeCard(void) {
     ApolloPiPController *controller = sPiPSharedController;
     if (controller.active && PiPYouTubePlayer(controller.player)) [controller teardownKeepPlaying:NO];
+}
+
+void ApolloPiP_PauseYouTubeCardInBackground(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && PiPYouTubePlayer(controller.player)) [controller pauseInBackground];
+}
+
+// The card's video goes to the phone's own PiP window, or comes back from it. As
+// with a Reddit video, the card is out of sight meanwhile.
+void ApolloPiP_SetYouTubeCardAway(BOOL away) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && controller.cardRevealed && PiPYouTubePlayer(controller.player)) controller.card.hidden = away;
 }
 
 void ApolloPiP_YouTubeAspectChanged(void) {
@@ -5299,11 +5317,10 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
         : backPop ? @"back-pop" : @"modal dismissal or tab switch";
 
     // A YouTube video finds its own post again (-[ApolloYouTubePostPlayer reconcile]).
-    // Left here is the rule for a card opened from the comments: back in the
-    // feed with its post not on screen, it closes.
+    // Left here is the rule for a card opened from the comments, as each of its
+    // cards is: back in the feed with its post not on screen, it closes.
     if (controller.active && PiPYouTubePlayer(controller.player)) {
         if (backPop && sPiPReturnToPost && !controller.restoring
-            && controller.cardOrigin == ApolloPiPCardOriginComments
             && ![PiPYouTubePlayer(controller.player) postIsOnScreen]) {
             ApolloLog(@"[PiP] Back-pop to feed, the YouTube video's post not on screen — closing card");
             [controller closeTapped];

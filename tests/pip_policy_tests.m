@@ -132,6 +132,39 @@ static void TestHandoffShouldBeAudible(void) {
     CHECK(ApolloPiPHandoffShouldBeAudible(NO, YES, YES), "audible decided since, was muted: audible");
 }
 
+// A YouTube video playing in its post, scrolled away. Args: cardEnabled, inComments, muted, unmutedOnly.
+static void TestYouTubeMovesToCard(void) {
+    CHECK(ApolloPiPYouTubeMovesToCard(YES, YES, NO, YES), "comments, with sound: card");
+    CHECK(ApolloPiPYouTubeMovesToCard(YES, YES, YES, NO), "comments, muted, All Videos: card");
+    CHECK(!ApolloPiPYouTubeMovesToCard(YES, YES, YES, YES), "comments, muted, Unmuted Only: no card");
+    CHECK(!ApolloPiPYouTubeMovesToCard(YES, NO, NO, NO), "feed, with sound: no card");
+    CHECK(!ApolloPiPYouTubeMovesToCard(YES, NO, YES, NO), "feed, muted: no card");
+    CHECK(!ApolloPiPYouTubeMovesToCard(NO, YES, NO, NO), "card off: no card");
+}
+
+// The same video when the app is left. Args: systemPiPEnabled, playing, muted, inFeed, unmutedOnly.
+static void TestYouTubeGoesOnWhenLeaving(void) {
+    CHECK(ApolloPiPYouTubeGoesOnWhenLeaving(YES, YES, NO, NO, YES), "comments, with sound: goes on");
+    CHECK(ApolloPiPYouTubeGoesOnWhenLeaving(YES, YES, YES, NO, NO), "comments, muted, All Videos: goes on");
+    CHECK(!ApolloPiPYouTubeGoesOnWhenLeaving(YES, YES, YES, NO, YES), "comments, muted, Unmuted Only: stops");
+    CHECK(ApolloPiPYouTubeGoesOnWhenLeaving(YES, YES, NO, YES, NO), "feed, with sound: goes on");
+    CHECK(!ApolloPiPYouTubeGoesOnWhenLeaving(YES, YES, YES, YES, NO), "feed, muted: stops, whatever Activate For says");
+    CHECK(!ApolloPiPYouTubeGoesOnWhenLeaving(YES, NO, NO, NO, NO), "paused: nothing to go on with");
+    CHECK(!ApolloPiPYouTubeGoesOnWhenLeaving(NO, YES, NO, NO, NO), "setting off: stops");
+}
+
+// deactivationReasons as seen on iOS 27.
+static void TestIsLeavingApp(void) {
+    CHECK(ApolloPiPIsLeavingApp(1, NO), "swipe up from the bottom edge");
+    CHECK(ApolloPiPIsLeavingApp(1 | 32, NO), "the same swipe, further along");
+    CHECK(ApolloPiPIsLeavingApp(32, YES), "Home button");
+    CHECK(!ApolloPiPIsLeavingApp(32, NO), "no Home button: Notification Center or the lock screen on its way");
+    CHECK(!ApolloPiPIsLeavingApp(2, NO) && !ApolloPiPIsLeavingApp(2 | 32, YES), "Notification Center");
+    CHECK(!ApolloPiPIsLeavingApp(4, NO) && !ApolloPiPIsLeavingApp(4, YES), "Control Center");
+    CHECK(!ApolloPiPIsLeavingApp(8, NO), "app switcher");
+    CHECK(!ApolloPiPIsLeavingApp(0, NO) && !ApolloPiPIsLeavingApp(0, YES), "active, or unknown");
+}
+
 // YouTube PiP ownership: the reviewer's two-<video> scenario.
 static void TestYouTubePiPOwnership(void) {
     NSString *owner = nil;
@@ -177,6 +210,9 @@ int main(void) {
         TestStoredValues();
         TestHandoffShouldPlay();
         TestHandoffShouldBeAudible();
+        TestYouTubeMovesToCard();
+        TestYouTubeGoesOnWhenLeaving();
+        TestIsLeavingApp();
         TestYouTubePiPOwnership();
         TestYouTubeHoldsSound();
     }

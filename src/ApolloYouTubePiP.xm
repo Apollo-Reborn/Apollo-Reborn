@@ -43,8 +43,9 @@
 // paused for them (ApolloPiPYouTubeHoldsSound).
 //
 // The web view of a YouTube video playing in its post (ApolloYouTubeInPost.xm)
-// goes through the same hook, so its fullscreen player has system PiP too. It has
-// no window-hidden teardown to hold: that player keeps its web view.
+// goes through the same hook, so it has system PiP too, from its fullscreen player
+// and when the app is left. It has no window-hidden teardown to hold: that player
+// keeps its web view.
 //
 // Logs: os_log subsystem "apollofix", tag [YTPiP].
 
@@ -420,6 +421,12 @@ BOOL ApolloYTPiP_YouTubeIsHeard(void) {
     return ApolloYTPiPHoldsSound() || ApolloYouTubeInPostIsHeard();
 }
 
+// The video followed here is the one in the PiP card (a YouTube video from its
+// post), and not another player's.
+BOOL ApolloYTPiP_IsCardVideo(void) {
+    return ApolloYouTubePostPlayer.current.inCard && ApolloYouTubeInPostOwnsWebView(sYTPiPCurrentWebView);
+}
+
 // Call after any change to sYTPiPPlaying, sYTPiPAudible or sYTPiPMode, with what
 // ApolloYTPiPHoldsSound() returned before it.
 //   - Starts holding: the YouTube PiP now has the sound, so an Apollo video
@@ -448,6 +455,8 @@ BOOL ApolloYTPiP_YouTubeIsHeard(void) {
 static void ApolloYTPiPNoteHoldChanged(BOOL wasHolding, NSString *why) {
     BOOL holds = ApolloYTPiPHoldsSound();
     if (holds == wasHolding) return;
+    // The card holds the sound for its own video, and must not give way to itself.
+    if (ApolloYTPiP_IsCardVideo()) return;
     if (holds) {
         ApolloLog(@"[YTPiP] YouTube PiP playing (%@) — Apollo videos stay muted until a speaker tap", why);
         if (ApolloPiP_CardHoldsSound()) {
