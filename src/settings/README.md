@@ -9,6 +9,8 @@ Everything settings-related lives here. Two distinct layers — pick the right o
 
 The ••• menus' item order/visibility (Interface → Action Menus) is modelled in `src/ApolloActionMenuLayout.{h,m}` and applied by that same action-menu owner — a new tweak row only needs a catalogue entry there (keyed by its spec identifier) to become reorderable/hideable; a native row is catalogued by its Action kind.
 
+The text editor toolbar's button order/visibility (Interface → Customize Editor Toolbar) is modelled in `src/ApolloEditorToolbarLayout.{h,m}`, applied by `src/ApolloEditorToolbar.xm` (classic) and `src/ApolloComposerGlassToolbar.xm` (Liquid Glass). A button a feature adds to that toolbar stays in its place until it gets a catalogue entry there; the entry makes it reorderable/hideable. Host test: `tests/run_editor_toolbar_layout_tests.sh`.
+
 Other native screens have their own single owners: the Settings root and About injections live in `src/settings/ApolloSettings.xm`, the Filters screen in `src/ApolloFiltersBlocksInject.xm`, the Appearance screen (the Theme Manager row plus the switches appended to native sections — Color Flairs, Bold Post Titles) in `src/ApolloThemeManagerIntegration.xm`, and Apollo's "..." action-menu sheet (`_TtC6Apollo16ActionController`, both the Liquid Glass `UIMenu` and the legacy table sheet) in `src/ApolloActionMenu.{h,xm}` — register a row spec in your `%ctor` via `ApolloActionMenuRegister()`, don't `%hook` that class's table methods yourself. One remapper per screen, always.
 
 ## Adding a new tweak setting (the 5-step recipe)

@@ -1,5 +1,6 @@
 #import "ApolloMarkdownToolbarGif.h"
 #import "ApolloComposerGlassToolbar.h"
+#import "ApolloEditorToolbar.h"
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
 #import "ApolloGiphyClient.h"
@@ -684,6 +685,9 @@ static NSUInteger ApolloMarkdownGifCompressToolbarRow(UIView *container,
     if (outSlotWidth) *outSlotWidth = 0.0;
     if (outSkipped) *outSkipped = 0;
     if (!container || !gifButton || !imageView) return 0;
+    // A saved toolbar layout spaces the row itself, in the bar's layout pass.
+    // Don't ask for a new pass here: a caller already in one would never finish.
+    if (ApolloEditorToolbarOwnsRow(container)) return 0;
 
     __block NSUInteger skipped = 0;
     UIView *imageSlot = ApolloMarkdownGifResolveToolbarSlot(imageView, container);
@@ -983,6 +987,7 @@ static ApolloMarkdownGifInsertResult ApolloMarkdownGifTryInjectInRoot(UIView *ro
     if (result == ApolloMarkdownGifInsertResultFreshInsert) {
         UIView *toolbarContainer = stack ?: rowContainer;
         ApolloMarkdownGifMarkToolbarContainer(toolbarContainer);
+        ApolloEditorToolbarSetNeedsLayout(toolbarContainer);
         if (composeController) {
             ApolloMarkdownGifMarkComposeSessionInjected(composeController);
             ApolloMarkdownGifCancelPendingInjections(composeController);
@@ -1234,6 +1239,7 @@ static void ApolloMarkdownGifApplyGatingStates(UIControl *imageControl,
         }
     }
     ApolloComposerGlassToolbarSetNeedsSync(gifButton ?: imageControl);
+    ApolloEditorToolbarSetNeedsLayout(gifButton ?: imageControl);
 }
 
 static void ApolloMarkdownGifApplyMediaGating(UIViewController *composeController) {
