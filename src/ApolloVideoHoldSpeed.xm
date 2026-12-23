@@ -85,6 +85,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloSwiftRuntime.h"
+#import "ApolloVideoScrubPolicy.h"
 #import "ApolloState.h"   // sVideoHoldSpeedEnabled, sVideoHoldSpeed, ApolloSanitizedHoldSpeed
 
 #import <UIKit/UIKit.h>
@@ -576,9 +577,8 @@ static void InstallHoldSpeed(UIViewController *mvc) {
 
 #pragma mark - Scrub verdict (#1785)
 
-// NSNumber on the media viewer while a scrub is in flight: @YES = Apollo took the
-// drag on .began, @NO = it left the drag to the control bar.
-static const void *kScrubTakenKey = &kScrubTakenKey;
+// ApolloVideoScrubOwner on the media viewer while a drag is in flight.
+static const void *kScrubOwnerKey = &kScrubOwnerKey;
 
 // Apollo's own "leave this drag alone" test, as the scrollViewScrubbed: helper
 // asks it: the bar is fully visible and the touch-down point is inside it.
@@ -628,11 +628,12 @@ static BOOL ScrubStartedOnVisibleControls(id mvc, UIPanGestureRecognizer *pan, U
     UIView *controls = nil;
     BOOL onControls = ScrubStartedOnVisibleControls(self, gestureRecognizer, &controls);
     if (state == UIGestureRecognizerStateBegan) {
-        objc_setAssociatedObject(self, kScrubTakenKey, @(!onControls), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, kScrubOwnerKey, @(ApolloVideoScrubOwnerOnBegan(onControls)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSNumber *taken = objc_getAssociatedObject(self, kScrubTakenKey);
+    ApolloVideoScrubOwner owner = (ApolloVideoScrubOwner)[objc_getAssociatedObject(self, kScrubOwnerKey) integerValue];
+    ApolloVideoScrubAction action = ApolloVideoScrubActionFor(owner, onControls);
 
-    if (taken.boolValue && onControls) {
+    if (action == ApolloVideoScrubActionKeepScrubbing) {
         // The bar appeared under a scrub already in flight. Take it just under
         // fully visible for the length of this call, so Apollo keeps following the
         // finger and resumes on .ended. Put back before anything is drawn.
@@ -641,7 +642,7 @@ static BOOL ScrubStartedOnVisibleControls(id mvc, UIPanGestureRecognizer *pan, U
         %orig;
         if (controls.layer.opacity == masked) controls.layer.opacity = 1.0f;
         if (finished) ApolloLog(@"VideoHoldSpeed: controls appeared mid-scrub, kept the scrub");
-    } else if (taken && !taken.boolValue && !onControls) {
+    } else if (action == ApolloVideoScrubActionKeepIgnoring) {
         // The bar hid under a drag it owned: still not a scrub, so no seek.
         if (finished) ApolloLog(@"VideoHoldSpeed: controls hid mid-drag, kept ignoring it");
     } else {
@@ -649,7 +650,7 @@ static BOOL ScrubStartedOnVisibleControls(id mvc, UIPanGestureRecognizer *pan, U
     }
 
     if (finished) {
-        objc_setAssociatedObject(self, kScrubTakenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, kScrubOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         handler.scrubbing = NO;
         // Diagnostic: the rate Apollo just resumed with — if this ever reads as
         // the hold speed while the hold isn't engaged, the sticky bug is back.
