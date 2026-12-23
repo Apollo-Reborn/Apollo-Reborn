@@ -5,7 +5,7 @@
 // =============================================================================
 
 static NSRegularExpression *ApolloFTCrestRegex(NSString *pattern) {
-    // Compiled once per pattern; the four patterns below are process-lifetime.
+    // Compiled once per pattern; the patterns below are process-lifetime.
     static NSMutableDictionary<NSString *, NSRegularExpression *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
@@ -30,12 +30,12 @@ static NSString *ApolloFTCrestCollapseWhitespace(NSString *text) {
 }
 
 // Trims separators/punctuation left over from the split ("Boston Celtics -",
-// "- Barcelona") and anything after a second separator on the away side.
+// "- Barcelona") and anything after a second separator or a comma.
 static NSString *ApolloFTCrestCleanSide(NSString *side) {
     NSCharacterSet *junk = [NSCharacterSet characterSetWithCharactersInString:@" \t-–—:;,.|"];
     NSString *cleaned = [side stringByTrimmingCharactersInSet:junk];
-    // "Barcelona - El Clásico": keep the team, drop the tagline.
-    NSRange tail = [cleaned rangeOfString:@"\\s+[-–—|]\\s+" options:NSRegularExpressionSearch];
+    // "Barcelona - El Clásico", "Chelsea, Premier League": keep the team, drop the tagline.
+    NSRange tail = [cleaned rangeOfString:@"\\s+[-–—|]\\s+|,\\s" options:NSRegularExpressionSearch];
     if (tail.location != NSNotFound) cleaned = [cleaned substringToIndex:tail.location];
     cleaned = [cleaned stringByTrimmingCharactersInSet:junk];
     if (cleaned.length < 2 || cleaned.length > 40) return nil;
@@ -61,27 +61,31 @@ BOOL ApolloFTCrestTeamsFromTitle(NSString *title, NSString **outHome, NSString *
     if (!match) return NO;
     prefix = [[trimmed substringWithRange:[match rangeAtIndex:1]] lowercaseString];
     body = [trimmed substringWithRange:[match rangeAtIndex:2]];
-    BOOL gated = NO;
-    for (NSString *word in @[@"thread", @"game", @"gdt", @"pgt", @"match"]) {
-        if ([prefix rangeOfString:word].location != NSNotFound) { gated = YES; break; }
+    BOOL namesMatch = NO;
+    for (NSString *word in @[@"game", @"gdt", @"pgt", @"match"]) {
+        if ([prefix rangeOfString:word].location != NSNotFound) { namesMatch = YES; break; }
     }
-    if (!gated) return NO;
+    if (!namesMatch && [prefix rangeOfString:@"thread"].location == NSNotFound) return NO;
 
-    // Body: stop at the competition/date segment, drop records and "(aet)".
+    // Body: stop at the competition/date segment, drop records, "(aet)" and
+    // "[Matchday 10]".
     NSRange pipe = [body rangeOfString:@"|"];
     if (pipe.location != NSNotFound) body = [body substringToIndex:pipe.location];
-    body = [ApolloFTCrestRegex(@"\\([^)]*\\)") stringByReplacingMatchesInString:body options:0
+    body = [ApolloFTCrestRegex(@"\\([^)]*\\)|\\[[^\\]]*\\]") stringByReplacingMatchesInString:body options:0
                                                                            range:NSMakeRange(0, body.length)
                                                                     withTemplate:@" "];
     body = ApolloFTCrestCollapseWhitespace(body);
     if (body.length < 5) return NO;
 
     // Score form first ("Spain 1 - 0 Argentina", "México 2-3 Inglaterra"),
-    // then a plain separator ("A vs B", "A vs. B", "A v B", "A @ B", "A at B").
-    NSArray<NSString *> *patterns = @[
+    // then a plain separator ("A vs B", "A vs. B", "A v B", "A x B", "A @ B",
+    // "A at B"), then a lone dash ("A - B") where the prefix names a match: a
+    // "Weekly Thread: Transfers - Rumours" is no fixture.
+    NSMutableArray<NSString *> *patterns = [@[
         @"^(.+?)\\s+\\d{1,3}\\s*[-–—]\\s*\\d{1,3}\\s+(.+)$",
-        @"^(.+?)\\s+(?:vs\\.?|v\\.?|@|at)\\s+(.+)$",
-    ];
+        @"^(.+?)\\s+(?:vs\\.?|v\\.?|x|@|at)\\s+(.+)$",
+    ] mutableCopy];
+    if (namesMatch) [patterns addObject:@"^(.+?)\\s+[-–—]\\s+(.+)$"];
     for (NSString *pattern in patterns) {
         NSTextCheckingResult *split = [ApolloFTCrestRegex(pattern) firstMatchInString:body options:0
                                                                                   range:NSMakeRange(0, body.length)];
@@ -112,7 +116,7 @@ static NSSet<NSString *> *ApolloFTCrestFillerTokens(void) {
             @"sd", @"ad", @"fk", @"sk", @"bk", @"if", @"fsv", @"vfb", @"vfl", @"tsg", @"tsv", @"sv",
             @"spvgg", @"club", @"de", @"del", @"di", @"da", @"do", @"la", @"le", @"los", @"las", @"the",
             @"of", @"and", @"y", @"e", @"cp", @"cs", @"ca", @"kv", @"rsc", @"nk", @"hnk", @"gnk", @"ks",
-            @"pfc", @"jk", @"sf", @"cfc", @"sfc", @"cb", @"rb",
+            @"pfc", @"jk", @"sf", @"cfc", @"sfc", @"cb", @"rb", @"sl", @"cr", @"se",
         ]];
     });
     return set;
@@ -168,6 +172,71 @@ static NSArray<NSString *> *ApolloFTCrestRawTokens(NSString *name) {
         if (raw.length > 0) [tokens addObject:raw.lowercaseString];
     }
     return tokens;
+}
+
+// Football subreddits that aren't named after their club, and the club's name as
+// the thread titles spell it.
+static NSDictionary<NSString *, NSString *> *ApolloFTCrestNicknamedSubreddits(void) {
+    static NSDictionary<NSString *, NSString *> *clubs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        clubs = @{
+            @"gunners": @"arsenal", @"reddevils": @"manchester", @"mcfc": @"manchester", @"coys": @"tottenham",
+            @"avfc": @"aston", @"hammers": @"west", @"nufc": @"newcastle", @"nffc": @"nottingham",
+            @"lcfc": @"leicester", @"wwfc": @"wolverhampton", @"barca": @"barcelona", @"juve": @"juventus",
+            @"psg": @"paris",
+        };
+    });
+    return clubs;
+}
+
+// Subreddits about a whole football league or cup.
+static BOOL ApolloFTCrestIsFootballSubreddit(NSString *key) {
+    static NSSet<NSString *> *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        set = [NSSet setWithArray:@[
+            @"primeiraliga", @"premierleague", @"laliga", @"bundesliga", @"seriea", @"ligue1", @"eredivisie",
+            @"mls", @"nwsl", @"championship", @"championsleague", @"worldcup", @"football", @"futebol",
+        ]];
+    });
+    return [set containsObject:key];
+}
+
+NSArray<NSString *> *ApolloFTCrestCatalogueSubreddits(NSString *subreddit, NSString *home, NSString *away) {
+    NSString *const footballSubreddit = @"soccer";
+    NSString *key = [ApolloFTCrestRawTokens(subreddit ?: @"") componentsJoinedByString:@""];
+    if (key.length == 0 || [key isEqualToString:footballSubreddit]) return @[subreddit ?: @""];
+    BOOL football = ApolloFTCrestIsFootballSubreddit(key);
+    // "realmadrid" for "Real Madrid", "fcbayern" for "Bayern München". Words half
+    // the clubs share, and other sports' teams with them, prove nothing.
+    static NSSet<NSString *> *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [NSSet setWithArray:@[ @"united", @"city", @"town", @"union", @"real", @"county", @"club", @"team" ]];
+    });
+    NSString *nickname = ApolloFTCrestNicknamedSubreddits()[key];
+    for (NSString *side in @[home ?: @"", away ?: @""]) {
+        for (NSString *token in ApolloFTCrestTokens(side, YES)) {
+            if ([token isEqualToString:nickname]) football = YES;
+            else if (token.length >= 4 && ![shared containsObject:token] && [key containsString:token]) football = YES;
+        }
+    }
+    return football ? @[subreddit, footballSubreddit] : @[subreddit];
+}
+
+// Whole side names that mean one club in a thread title but fit several entries:
+// "Sporting" is the one in Lisbon, the others are never written that short.
+static NSString *ApolloFTCrestFullName(NSString *team) {
+    static NSDictionary<NSString *, NSString *> *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @{
+            @"sporting": @"Sporting CP", @"barcelona": @"FC Barcelona", @"inter": @"Inter Milan",
+            @"tottenham": @"Tottenham Hotspur", @"estoril": @"Estoril Praia", @"vitoria sc": @"Vitoria Guimaraes",
+        };
+    });
+    return names[[ApolloFTCrestRawTokens(team) componentsJoinedByString:@" "]] ?: team;
 }
 
 @interface ApolloFTCrestEntry : NSObject
@@ -260,11 +329,12 @@ static ApolloFTCrestMatch ApolloFTCrestScore(NSArray<NSString *> *side, NSArray<
     return ApolloFTCrestMatchNone;
 }
 
-NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
+NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit, NSString *postSubreddit,
                                   NSArray<NSDictionary<NSString *, NSString *> *> *catalogue,
                                   NSString **outName) {
     if (outName) *outName = nil;
-    NSArray<NSString *> *side = ApolloFTCrestTokens(team ?: @"", YES);
+    team = ApolloFTCrestFullName(team ?: @"");
+    NSArray<NSString *> *side = ApolloFTCrestTokens(team, YES);
     if (side.count == 0 || catalogue.count == 0) return nil;
 
     // Anything short of an exact match is only trusted when it can't be a
@@ -277,6 +347,10 @@ NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
     // catalogue is partial, so a club's real entry can be missing and a
     // namesake must not be picked in its place.
     BOOL specific = side.count >= 2 || side.firstObject.length >= 9;
+    // Someone else's list, for a post that needn't be about football at all.
+    NSString *postKey = [ApolloFTCrestRawTokens(postSubreddit ?: @"") componentsJoinedByString:@""];
+    BOOL namesakeSport = ![postKey isEqualToString:[ApolloFTCrestRawTokens(subreddit ?: @"") componentsJoinedByString:@""]]
+        && !ApolloFTCrestIsFootballSubreddit(postKey) && !ApolloFTCrestNicknamedSubreddits()[postKey];
     NSArray<NSString *> *rawSide = ApolloFTCrestRawTokens(team);
 
     // Rank: score, then fewer extra identity tokens, then the raw name with
@@ -296,7 +370,7 @@ NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
             if (score == ApolloFTCrestMatchReverse) {
                 BOOL entryHasWord = NO;
                 for (NSString *token in entry.tokens) if (token.length >= 4) { entryHasWord = YES; break; }
-                if (!entryHasWord || extra > 2) continue;
+                if (!entryHasWord || extra > 2 || namesakeSport) continue;
             } else if (!specific || extra > 1) {
                 continue;
             }
@@ -313,4 +387,49 @@ NSString *ApolloFTCrestURLForTeam(NSString *team, NSString *subreddit,
     if (!best || tied) return nil;
     if (outName) *outName = best.name;
     return best.url;
+}
+
+// =============================================================================
+// MARK: - Club colour
+// =============================================================================
+
+enum { kFTHueBins = 24 };
+
+void ApolloFTCrestColour(const uint8_t *rgba, size_t pixelCount, CGFloat outRGB[3]) {
+    double weight[kFTHueBins] = {0}, sum[kFTHueBins][3] = {{0}};
+    double visible = 0, coloured = 0, lightness = 0;
+    for (size_t i = 0; i < pixelCount; i++) {
+        const uint8_t *p = rgba + i * 4;
+        if (p[3] < 128) continue;
+        double r = (double)p[0] / p[3], g = (double)p[1] / p[3], b = (double)p[2] / p[3];
+        double high = MAX(r, MAX(g, b)), low = MIN(r, MIN(g, b)), span = high - low;
+        visible++;
+        lightness += (high + low) / 2.0;
+        if (high < 0.18 || span < 0.25 * high) continue; // black, white or grey
+        coloured++;
+        double hue = high == r ? fmod((g - b) / span + 6.0, 6.0) : high == g ? (b - r) / span + 2.0 : (r - g) / span + 4.0;
+        double degrees = hue * 60.0;
+        double w = pow(span / high, 3) * high; // edges blended with white or black say little
+        if (degrees > 32.0 && degrees < 66.0) w *= 0.3; // gold
+        int bin = (int)(degrees * kFTHueBins / 360.0) % kFTHueBins;
+        weight[bin] += w;
+        sum[bin][0] += r * w; sum[bin][1] += g * w; sum[bin][2] += b * w;
+    }
+    if (visible == 0) { outRGB[0] = outRGB[1] = outRGB[2] = 0.5; return; }
+    if (coloured < visible * 0.12) {
+        outRGB[0] = outRGB[1] = outRGB[2] = lightness / visible < 0.5 ? 0.11 : 0.90;
+        return;
+    }
+    // A colour straddling two bins must not lose to one that doesn't.
+    int best = 0;
+    double bestWeight = -1;
+    for (int bin = 0; bin < kFTHueBins; bin++) {
+        double w = weight[bin] + weight[(bin + 1) % kFTHueBins];
+        if (w > bestWeight) { bestWeight = w; best = bin; }
+    }
+    int next = (best + 1) % kFTHueBins;
+    for (int c = 0; c < 3; c++) outRGB[c] = MIN(1.0, (sum[best][c] + sum[next][c]) / bestWeight);
+    // An average is duller than what it averages.
+    CGFloat high = MAX(outRGB[0], MAX(outRGB[1], outRGB[2]));
+    for (int c = 0; c < 3; c++) outRGB[c] = MAX(0.0, high - (high - outRGB[c]) * 1.15);
 }

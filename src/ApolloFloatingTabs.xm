@@ -1,4 +1,5 @@
-// Floating Post Tabs — chat-heads-style bubbles that keep up to 5 posts open.
+// Floating Tabs — chat-heads-style bubbles that keep up to 8 posts and
+// subreddits open.
 //
 // From the comments screen's "..." menu — or a feed post's ••• / long-press
 // sheet, without ever opening the post — "Keep in Floating Tab" turns that
@@ -13,6 +14,12 @@
 // CommentsViewController and pops/pushes it back rather than reloading the
 // thread. Feature master toggle (default OFF) + Magnetic Stacking and Hold
 // to Preview sub-toggles live in Settings → Posts & Feeds → Floating Tabs.
+//
+// A feed's own "..." menu has the same row: a subreddit (also Popular, All,
+// Moderator Posts or a multireddit) becomes a tab holding the live
+// PostsViewController, so it too comes back at the same scroll position. Home
+// is left out: it is one tap away and has no address of its own. "Post" below
+// means either kind unless it says otherwise.
 //
 // Interaction model (all standard iOS gestures, PiP/chat-heads conventions):
 //   - Drag: bubble follows the finger; on release it snaps to the nearest
@@ -49,6 +56,9 @@
 //     NSUserDefaults). Restored tabs have no live VC or snapshot ("cold"):
 //     tapping routes the permalink through Apollo's URL handler; snapshots
 //     rebuild the next time the post is left while tabbed.
+//   - Apollo's jump bar switches a feed screen to another subreddit in place,
+//     with no appearance callback. A feed tab therefore checks what its screen
+//     shows before using it, and lets it go when it has moved on.
 //   - A cold tab adopts the comments screen it opens (viewDidAppear of a
 //     CommentsViewController for a tabbed post whose tab has no live screen,
 //     or whose retained screen is off-screen), so from the first reopen on it
@@ -57,9 +67,10 @@
 //     a feed-kept or relaunch-restored tab re-routed the URL and the thread
 //     came back on the default sort (user report: "when I reopen a tab using
 //     the floating bubble, it resets the sorting").
-//   - Each tab remembers the comment sort its screen was last on (captured
-//     when the screen leaves view and at persist time, saved with the tab).
-//     A cold open publishes it for ApolloURLOpenCommentSort.xm, which opens
+//   - Each tab remembers the sort its screen was last on (captured when the
+//     screen leaves view and at persist time, saved with the tab). A cold feed
+//     tab writes it into the new screen before its first fetch.
+//     A cold post publishes it for ApolloURLOpenCommentSort.xm, which opens
 //     the thread on that sort — Live Update included, so a live thread comes
 //     back live after a relaunch — instead of Apollo's default-sort chain.
 //   - Retained VCs are the feature's soul, so a memory warning drops only the
@@ -80,16 +91,39 @@
 #import "ApolloPerPostCommentSort.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloUserFlair.h"
+#import "ApolloFloatingTabsCrestFace.h"
 #import "ApolloFloatingTabsCrests.h"
 #import "ApolloActionMenu.h"
+#import "ApolloClasses.h"
 #import "ApolloCommon.h"
-#import "ApolloMemoryDiagnostics.h"
 #import "ApolloDeviceDisplay.h"
 #import "ApolloDeviceGeometry.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloState.h"
 #import "ApolloSubredditInfoCache.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
+
+#if __has_include("ApolloReborn-Swift.h")
+#import "ApolloReborn-Swift.h"
+#else
+// The Swift header isn't generated yet during Theos' ObjC(++) pass; this mirrors
+// src/ApolloFloatingTabsActivity.swift.
+@interface ApolloFloatingTabsActivity : NSObject
+@property (class, nonatomic, readonly) BOOL isSupported;
+@property (class, nonatomic, readonly) BOOL isAllowed;
+@property (class, nonatomic, copy) void (^log)(NSString *line);
++ (void)showWithKeys:(NSArray<NSString *> *)keys titles:(NSArray<NSString *> *)titles faces:(NSArray<UIImage *> *)faces;
+@end
+#endif
+
+// Defined in ApolloSubredditHeaders.xm: what a PostsViewController shows. The
+// subreddit's name, the "popular"/"all"/"mod" slug or the multireddit's
+// "/user/<owner>/m/<name>" path; each is nil on every other feed.
+extern NSString *ApolloSubredditNameFromViewController(UIViewController *viewController);
+extern NSString *ApolloSpecialFeedSlugFromViewController(UIViewController *viewController);
+extern NSString *ApolloMultiredditPathFromViewController(UIViewController *viewController);
+extern NSInteger ApolloPostsTypeTagFromViewController(UIViewController *viewController);
 
 // =============================================================================
 // MARK: - Tunables
@@ -99,13 +133,15 @@ static const CGFloat kFTBubbleSize = 58.0;          // chat-head diameter
 static const CGFloat kFTEdgeMargin = 5.0;           // gap between bubble and screen edge when docked
 static const CGFloat kFTTuckVisibleWidth = 21.0;    // sliver left on screen while tucked
 static const CGFloat kFTMagnetRadius = 70.0;        // center distance that joins bubbles into a pile
-static const CGFloat kFTFanSpacing = 80.0;          // vertical spacing after fanning a pile apart (> magnet radius)
+static const CGFloat kFTFanSpacing = 80.0;          // vertical spacing after fanning a pile apart (> magnet radius); less when the edge is too short for it
 static const CGFloat kFTStackPeek = 13.0;           // vertical offset per pile depth (how much back bubbles peek)
+static const CGFloat kFTStackMaxPeek = 52.0;        // all of a pile's peeks together; a taller pile peeks less per bubble
 static const CGFloat kFTCloseTargetSize = 56.0;     // ✕ drop target diameter
 static const CGFloat kFTCloseHitRadius = 64.0;      // drop-to-close capture distance from the target center
 static const CGFloat kFTFlingVelocityThreshold = 250.0;  // below this a release stays put (same as PiP)
 static const CGFloat kFTTuckVelocityThreshold = 300.0;   // outward fling speed that tucks (same as PiP)
-static const NSInteger kFTMaxTabs = 5;
+static const NSInteger kFTMaxTabs = 8;
+static const NSInteger kFTSlotsPerEdge = 5;         // default docking slots down one screen edge
 static const NSInteger kFTCrestMaxAttempts = 3;    // catalogue + image fetch attempts per tab (per launch)
 // After a fan-out (magnet on), how long members linger spread out before
 // springing back into the pile. Long enough to tap one open or start dragging
@@ -124,6 +160,12 @@ static CGFloat ApolloFTProjectOffset(CGFloat velocity) {
     return (velocity / 1000.0) * rate / (1.0 - rate);
 }
 
+// Vertical offset per depth in a pile of `count`: a full roster in one pile
+// stays as tall as five bubbles used to be.
+static CGFloat ApolloFTStackPeek(NSUInteger count) {
+    return count > 1 ? MIN(kFTStackPeek, kFTStackMaxPeek / (CGFloat)(count - 1)) : kFTStackPeek;
+}
+
 // Persisted-tab dictionary keys (NSUserDefaults, UDKeyFloatingPostTabsSaved).
 static NSString *const kFTSaveLinkKey = @"linkKey";
 static NSString *const kFTSavePermalink = @"permalink";
@@ -135,11 +177,19 @@ static NSString *const kFTSaveYFrac = @"yFrac";
 static NSString *const kFTSaveTucked = @"tucked";
 static NSString *const kFTSaveStackID = @"stackID";
 static NSString *const kFTSaveStackOrder = @"stackOrder";
-static NSString *const kFTSaveSort = @"sort";           // RDKCommentSortingMethod raw (1-8) the screen was last on; absent = never captured
+static NSString *const kFTSaveSort = @"sort";           // sort raw the screen was last on (comment or feed sort, by tab kind); absent = never captured
+static NSString *const kFTSaveTimeSort = @"timeSort";   // feed tabs: RDKTimeSortingMethod raw for Top/Controversial; absent = none
 
 // RDKCommentSortingMethod raws (ApolloURLOpenCommentSort.xm has the full table):
 // 1 Top ... 7 Random, 8 Live Update. Anything else is "no memory".
 static BOOL ApolloFTIsRealCommentSort(int64_t raw) { return raw >= 1 && raw <= 8; }
+// RDKLinkSortingMethod (1 Hot ... 6 Top) and RDKTimeSortingMethod (1 Hour ... 7
+// All Time) raws; ApolloGalleryMenu.xm has the tables.
+static BOOL ApolloFTIsRealFeedSort(int64_t raw) { return raw >= 1 && raw <= 6; }
+static BOOL ApolloFTIsRealTimeSort(int64_t raw) { return raw >= 1 && raw <= 7; }
+
+// A feed tab's linkKey: this prefix, then the feed's lowercased address.
+static NSString *const kFTFeedKeyPrefix = @"feed:";
 
 // How long a cold reopen's remembered sort stays published for the
 // CommentsViewController the URL router is about to create. The route is
@@ -166,18 +216,20 @@ typedef NS_ENUM(NSInteger, ApolloFTCrestState) {
     ApolloFTCrestStateUnresolved = 0, // not looked at yet, or a catalogue fetch failed (worth retrying)
     ApolloFTCrestStatePending,        // catalogue lookup in flight
     ApolloFTCrestStateNone,           // final: not a match thread, or a side has no crest
-    ApolloFTCrestStateMatched,        // crestURLs/crestKey set; face cached, or fetchable again after eviction
+    ApolloFTCrestStateMatched,        // crestURLs/crestKey set; face made, or its images still to fetch
 };
 
 @interface ApolloFloatingTab : NSObject
-@property (nonatomic, copy) NSString *linkKey;        // t3_xxx, lowercased (identity)
-@property (nonatomic, copy) NSString *permalink;      // "/r/sub/comments/..." (cold-reopen fallback; may be empty)
-@property (nonatomic, copy) NSString *title;          // post title (menus, accessibility)
-@property (nonatomic, copy) NSString *subreddit;      // display name for the icon/monogram
+@property (nonatomic, copy) NSString *linkKey;        // identity: t3_xxx for a post, "feed:/r/name" for a feed; lowercased
+@property (nonatomic, readonly) BOOL isFeed;          // a subreddit (or Popular/All/multireddit) rather than a post
+@property (nonatomic, copy) NSString *permalink;      // "/r/sub/comments/..." or "/r/sub" (cold-reopen fallback; may be empty)
+@property (nonatomic, copy) NSString *title;          // post title, or "r/name" (menus, accessibility)
+@property (nonatomic, copy) NSString *subreddit;      // display name for the icon/monogram; empty for feeds that aren't one subreddit
 @property (nonatomic, copy) NSString *thumbnailURL;   // post thumbnail (bubble face when present; empty for text/NSFW/spoiler posts)
-@property (nonatomic, strong) UIViewController *commentsVC; // the LIVE screen; nil for cold tabs
+@property (nonatomic, strong) UIViewController *liveVC; // the LIVE comments or feed screen; nil for cold tabs
 @property (nonatomic, strong) UIImage *snapshot;      // last-seen preview; nil for cold tabs / after memory warning
-@property (nonatomic, assign) int64_t rememberedSort;  // comment sort the screen was last on (RDKCommentSortingMethod raw, 0 = unknown)
+@property (nonatomic, assign) int64_t rememberedSort;  // sort the screen was last on (RDKCommentSortingMethod or RDKLinkSortingMethod raw, 0 = unknown)
+@property (nonatomic, assign) int64_t rememberedTimeSort; // feed tabs: Top/Controversial window (RDKTimeSortingMethod raw, 0 = none)
 // Match-thread crest face, derived from title + subreddit (never persisted;
 // re-resolved after a relaunch). See ApolloFloatingTabsCrests.h.
 @property (nonatomic, assign) NSInteger crestState;          // ApolloFTCrestState
@@ -193,17 +245,44 @@ typedef NS_ENUM(NSInteger, ApolloFTCrestState) {
 @end
 
 @implementation ApolloFloatingTab
+- (BOOL)isFeed { return [self.linkKey hasPrefix:kFTFeedKeyPrefix]; }
 @end
+
+// The address of the feed a PostsViewController shows right now: "/r/name"
+// (also /r/popular, /r/all and /r/mod) or "/user/owner/m/name". nil for Home,
+// profile lists, search results and every other screen. `outSubreddit` gets the
+// name only when the feed is one real subreddit, which is when it has an icon.
+static NSString *ApolloFTFeedPathForVC(UIViewController *vc, NSString **outSubreddit) {
+    if (outSubreddit) *outSubreddit = @"";
+    if (!ApolloClassPostsViewController || ![vc isKindOfClass:ApolloClassPostsViewController]) return nil;
+    NSString *subreddit = ApolloSubredditNameFromViewController(vc);
+    if (subreddit.length > 0 && outSubreddit) *outSubreddit = subreddit;
+    if (subreddit.length == 0) subreddit = ApolloSpecialFeedSlugFromViewController(vc);
+    if (subreddit.length > 0) return [@"/r/" stringByAppendingString:subreddit];
+    return ApolloMultiredditPathFromViewController(vc);
+}
+
+static NSString *ApolloFTFeedKeyForPath(NSString *path) {
+    return path.length > 0 ? [kFTFeedKeyPrefix stringByAppendingString:path.lowercaseString] : nil;
+}
+
+// "r/name" or "m/name".
+static NSString *ApolloFTFeedTitleForPath(NSString *path) {
+    return [([path hasPrefix:@"/r/"] ? @"r/" : @"m/") stringByAppendingString:path.lastPathComponent ?: @""];
+}
 
 // Post identity of a live CommentsViewController, before or after its first
 // fetch: the `link` ivar once Apollo holds the RDKLink (feed opens, or a URL
 // open that has loaded), else the `linkID` Swift String ivar the URL router
 // seeds — the bare post id loadComments fetches with. The link-info helper's
-// definition lives with the menu plumbing further down.
+// definition lives with the menu plumbing further down. A PostsViewController
+// answers with its feed's key.
 static BOOL ApolloFTLinkInfoForLink(id link, NSString **outLinkKey, NSString **outPermalink,
                                     NSString **outTitle, NSString **outSubreddit);
 
-static NSString *ApolloFTLinkKeyForVC(id vc) {
+static NSString *ApolloFTLinkKeyForVC(UIViewController *vc) {
+    NSString *feedKey = ApolloFTFeedKeyForPath(ApolloFTFeedPathForVC(vc, NULL));
+    if (feedKey) return feedKey;
     NSString *linkKey = nil;
     if (ApolloFTLinkInfoForLink(ApolloObjectIvar(vc, "link"), &linkKey, NULL, NULL, NULL)) return linkKey;
     NSString *postID = ApolloReadSwiftStringIvar(vc, "linkID");
@@ -255,6 +334,43 @@ static void ApolloFTClearPendingSortForLinkKey(NSString *linkKey) {
     }
 }
 
+// The same hand-off for a feed: the router builds a PostsViewController that
+// names its subreddit before viewDidLoad and fetches from there, so the sort
+// goes straight into the new screen's ivars at the top of that call.
+static NSString *sApolloFTPendingFeedKey = nil;
+static int64_t sApolloFTPendingFeedSort = 0;
+static int64_t sApolloFTPendingFeedTimeSort = 0;
+static CFAbsoluteTime sApolloFTPendingFeedAt = 0;
+
+static void ApolloFTPublishPendingFeedSortForTab(ApolloFloatingTab *tab) {
+    sApolloFTPendingFeedKey = ApolloFTIsRealFeedSort(tab.rememberedSort) ? [tab.linkKey copy] : nil;
+    sApolloFTPendingFeedSort = tab.rememberedSort;
+    sApolloFTPendingFeedTimeSort = tab.rememberedTimeSort;
+    sApolloFTPendingFeedAt = CFAbsoluteTimeGetCurrent();
+}
+
+static void ApolloFTApplyPendingFeedSort(UIViewController *feed) {
+    if (!sApolloFTPendingFeedKey) return;
+    if (CFAbsoluteTimeGetCurrent() - sApolloFTPendingFeedAt > kFTPendingSortWindow) {
+        sApolloFTPendingFeedKey = nil;
+        return;
+    }
+    // Nothing has named the screen yet; what it was built to show is all there
+    // is: PostsType 0 (subreddit) or 1 (multireddit), and its name.
+    NSString *subredditPrefix = [kFTFeedKeyPrefix stringByAppendingString:@"/r/"];
+    NSInteger wantedType = [sApolloFTPendingFeedKey hasPrefix:subredditPrefix] ? 0 : 1;
+    if (ApolloPostsTypeTagFromViewController(feed) != wantedType) return;
+    NSString *name = ApolloReadSwiftStringIvar(feed, "currentPostsType").lowercaseString;
+    if (![name isEqualToString:sApolloFTPendingFeedKey.lastPathComponent]) return;
+    BOOL applied = ApolloWriteOptionalEnumIvar(feed, "currentSort", sApolloFTPendingFeedSort);
+    if (applied && ApolloFTIsRealTimeSort(sApolloFTPendingFeedTimeSort)) {
+        ApolloWriteOptionalEnumIvar(feed, "currentTimeSort", sApolloFTPendingFeedTimeSort);
+    }
+    ApolloLog(@"[FloatingTabs] Cold open of %@ on its remembered sort %lld/%lld (applied=%d)", sApolloFTPendingFeedKey,
+              (long long)sApolloFTPendingFeedSort, (long long)sApolloFTPendingFeedTimeSort, applied);
+    sApolloFTPendingFeedKey = nil;
+}
+
 int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
     if (!sApolloFTPendingSortPostID || postID.length == 0) return 0;
     if (CFAbsoluteTimeGetCurrent() - sApolloFTPendingSortAt > kFTPendingSortWindow) {
@@ -288,9 +404,11 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
 @property (nonatomic, copy) NSString *monogramOverride;
 - (void)applyMainImage:(UIImage *)image;                          // nil → subreddit monogram
 - (void)applyBadgeImage:(UIImage *)image initial:(NSString *)initial; // shows initial's first character; both nil → hidden
+- (void)applyBadgeImage:(UIImage *)image text:(NSString *)text;       // shows text as it is; both nil → hidden
 - (void)applyMonogramColors;
 - (void)updateTuckAppearance;
 - (void)refreshAccessibility;
+- (UIImage *)faceImage; // the face as an image, letter faces drawn
 @end
 
 @implementation ApolloFloatingBubbleView
@@ -321,6 +439,7 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
 
     _iconView = [[UIImageView alloc] initWithFrame:self.bounds];
     _iconView.contentMode = UIViewContentModeScaleAspectFill;
+    _iconView.backgroundColor = [UIColor whiteColor]; // many subreddit icons are see-through
     _iconView.hidden = YES;
     [_iconContainer addSubview:_iconView];
 
@@ -402,17 +521,22 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
 }
 
 - (void)applyBadgeImage:(UIImage *)image initial:(NSString *)initial {
-    self.badgeConfigured = (image != nil || initial.length > 0);
+    // First composed character only (surrogate-safe), so a longer string
+    // can never widen the badge.
+    NSString *first = initial.length > 0
+        ? [initial substringWithRange:[initial rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString : nil;
+    [self applyBadgeImage:image text:first];
+}
+
+- (void)applyBadgeImage:(UIImage *)image text:(NSString *)text {
+    self.badgeConfigured = (image != nil || text.length > 0);
     if (image) {
         self.badgeImageView.image = image;
         self.badgeImageView.hidden = NO;
         self.badgeLabel.hidden = YES;
-        self.badgeContainer.backgroundColor = [UIColor clearColor];
-    } else if (initial.length > 0) {
-        // First composed character only (surrogate-safe), so a longer string
-        // can never widen the badge.
-        NSRange first = [initial rangeOfComposedCharacterSequenceAtIndex:0];
-        self.badgeLabel.text = [initial substringWithRange:first].uppercaseString;
+        self.badgeContainer.backgroundColor = [UIColor whiteColor]; // as behind the main icon
+    } else if (text.length > 0) {
+        self.badgeLabel.text = text;
         self.badgeLabel.hidden = NO;
         self.badgeImageView.hidden = YES;
         [self refreshBadgeColors];
@@ -450,6 +574,14 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
     [self refreshAccessibility];
 }
 
+- (UIImage *)faceImage {
+    if (!self.iconView.hidden) return self.iconView.image;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.iconContainer.bounds];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [self.iconContainer.layer renderInContext:context.CGContext];
+    }];
+}
+
 - (void)refreshAccessibility {
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -457,7 +589,7 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
     self.accessibilityValue = self.tab.tucked ? @"hidden at screen edge"
                              : (self.tab.stackID ? @"in a stack" : nil);
     self.accessibilityHint = self.tab.stackID ? @"Double tap to fan the stack out"
-                                              : @"Double tap to open the post";
+                             : (self.tab.isFeed ? @"Double tap to open the feed" : @"Double tap to open the post");
 }
 
 // A tucked sliver is only ~21pt wide; accept touches a bit inward of the
@@ -582,11 +714,13 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
 @property (nonatomic, strong) UILabel *previewFooter;
 @property (nonatomic, assign) CGPoint previewPressStart;
 @property (nonatomic, assign) BOOL previewCommitArmed;
-// Icon pipeline
-@property (nonatomic, strong) NSCache<NSString *, UIImage *> *iconCache;         // lowercased subreddit -> image
+// Icon pipeline. Kept while an open tab uses them, not in an NSCache: that
+// empties itself in the background, so the next change to the tabs would find
+// no pictures and put letters on every bubble.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *icons;      // lowercased subreddit -> image
 @property (nonatomic, strong) NSMutableSet<NSString *> *iconFetchesInFlight;
-@property (nonatomic, strong) NSCache<NSString *, UIImage *> *thumbCache;        // thumbnail URL -> image
-@property (nonatomic, strong) NSCache<NSString *, UIImage *> *crestCache;        // crestKey -> composed crest-pair face
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *thumbs;     // thumbnail URL -> image
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *crestFaces; // crestKey -> composed crest-pair face
 @property (nonatomic, strong) NSMutableSet<NSString *> *crestFetchesInFlight;   // crestKey
 @property (nonatomic, strong) NSMutableSet<NSString *> *thumbFetchesInFlight;
 @property (nonatomic, assign) BOOL didAttemptRestore;
@@ -605,6 +739,8 @@ int64_t ApolloFloatingTabsPendingCommentSortForPost(NSString *postID) {
 - (void)adoptViewControllerIfTabbed:(UIViewController *)vc;
 - (void)persist;
 - (void)restoreSavedTabsIfNeeded;
+- (void)showTabsOutside;
+- (void)openTab:(ApolloFloatingTab *)tab;
 - (void)dropSnapshots;
 - (void)fanOutAllStacks;
 // Shared drag pipeline (pan handler + sim debug bridge)
@@ -639,20 +775,11 @@ static ApolloFloatingTabsController *sFTController = nil;
     if (!self) return nil;
     _tabs = [NSMutableArray array];
     _bubbles = [NSMapTable strongToStrongObjectsMapTable];
-    // Bubble icons draw at ~28pt and thumbnails at ~44pt, so a couple of MB
-    // each covers every tab the user can have.
-    _iconCache = [[NSCache alloc] init];
-    _iconCache.countLimit = 60;
-    _iconCache.totalCostLimit = 2 * 1024 * 1024;
-    ApolloMemoryRegisterPurgableCache(@"floating-tab-icons", _iconCache);
+    _icons = [NSMutableDictionary dictionary];
     _iconFetchesInFlight = [NSMutableSet set];
-    _thumbCache = [[NSCache alloc] init];
-    _thumbCache.countLimit = 60;
-    _thumbCache.totalCostLimit = 3 * 1024 * 1024;
-    ApolloMemoryRegisterPurgableCache(@"floating-tab-thumbs", _thumbCache);
+    _thumbs = [NSMutableDictionary dictionary];
     _thumbFetchesInFlight = [NSMutableSet set];
-    _crestCache = [[NSCache alloc] init];
-    _crestCache.countLimit = kFTMaxTabs * 2;
+    _crestFaces = [NSMutableDictionary dictionary];
     _crestFetchesInFlight = [NSMutableSet set];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(handleMemoryWarning)
@@ -667,7 +794,7 @@ static ApolloFloatingTabsController *sFTController = nil;
 
 // Snapshots are disposable previews; the retained VCs are the feature and are
 // deliberately NOT dropped (Apollo keeps whole nav stacks alive as a matter of
-// course — three more screens is proportional).
+// course; eight kept feeds and threads measured about 150 MB).
 - (void)handleMemoryWarning {
     [self dropSnapshots];
 }
@@ -794,20 +921,21 @@ static ApolloFloatingTabsController *sFTController = nil;
     return nil;
 }
 
-// First free default docking slot on the right edge (new bubbles stagger down
-// instead of stacking invisibly on top of each other). One slot per possible
-// tab, 0.14 of the screen apart starting at 0.30 — the fifth lands at 0.86,
-// still above the dock clamp's bottom margin.
-- (CGFloat)nextFreeYFrac {
-    for (NSInteger i = 0; i < kFTMaxTabs; i++) {
-        CGFloat slot = 0.30 + 0.14 * (CGFloat)i;
+// Docks a new bubble at the first free default slot, so new ones stagger down
+// instead of stacking invisibly on top of each other: five down the right edge,
+// 0.14 of the screen apart starting at 0.30 (the fifth lands at 0.86, still
+// above the dock clamp's bottom margin), then the same down the left edge.
+- (void)dockNewTab:(ApolloFloatingTab *)newTab {
+    for (NSInteger i = 0; i < 2 * kFTSlotsPerEdge; i++) {
+        newTab.side = i < kFTSlotsPerEdge ? 1 : -1;
+        newTab.yFrac = 0.30 + 0.14 * (CGFloat)(i % kFTSlotsPerEdge);
         BOOL taken = NO;
         for (ApolloFloatingTab *tab in self.tabs) {
-            if (tab.side > 0 && fabs(tab.yFrac - slot) < 0.08) { taken = YES; break; }
+            if (tab.side == newTab.side && fabs(tab.yFrac - newTab.yFrac) < 0.08) { taken = YES; break; }
         }
-        if (!taken) return slot;
+        if (!taken) return;
     }
-    return 0.30 + 0.14 * (CGFloat)self.tabs.count;
+    // Every slot is taken (bubbles parked between slots block two each): the last one it is.
 }
 
 - (void)addTabWithLinkKey:(NSString *)linkKey permalink:(NSString *)permalink title:(NSString *)title
@@ -821,9 +949,8 @@ static ApolloFloatingTabsController *sFTController = nil;
     tab.title = title ?: @"Post";
     tab.subreddit = subreddit ?: @"";
     tab.thumbnailURL = thumbnailURL ?: @"";
-    tab.commentsVC = vc;
-    tab.side = 1;
-    tab.yFrac = [self nextFreeYFrac];
+    tab.liveVC = vc;
+    [self dockNewTab:tab];
     [self.tabs addObject:tab];
 
     [self installBubbleForTab:tab];
@@ -849,8 +976,8 @@ static ApolloFloatingTabsController *sFTController = nil;
     ApolloFTHapticImpact(UIImpactFeedbackStyleMedium);
 
     [self persist];
-    ApolloLog(@"[FloatingTabs] Added tab %@ (r/%@) — %lu/%d",
-              linkKey, subreddit, (unsigned long)self.tabs.count, (int)kFTMaxTabs);
+    ApolloLog(@"[FloatingTabs] Added tab %@ (%@) — %lu/%d", linkKey,
+              tab.isFeed ? @"feed" : [@"r/" stringByAppendingString:tab.subreddit], (unsigned long)self.tabs.count, (int)kFTMaxTabs);
 }
 
 // Shared by live creation and cold restore: bubble view + gestures + overlay
@@ -912,9 +1039,11 @@ static ApolloFloatingTabsController *sFTController = nil;
         }
     }
     [self normalizeStacks];
+    [self dropUnusedImages];
     [self refreshAllIdentities]; // a departing duplicate may clear collision badges
     [self layoutBubblesAnimated:animated];
     [self persist];
+    if (self.tabs.count == 0) [self showTabsOutside];
     [self tearDownWindowIfEmpty];
     ApolloLog(@"[FloatingTabs] Closed %lu tab(s), %lu remain",
               (unsigned long)tabsToClose.count, (unsigned long)self.tabs.count);
@@ -925,10 +1054,33 @@ static ApolloFloatingTabsController *sFTController = nil;
 }
 
 // =============================================================================
+// MARK: Outside Apollo (ApolloFloatingTabsActivity.swift)
+// =============================================================================
+
+// Hands the open tabs to the Live Activity, newest first; none ends it. Leaving
+// the app is the moment that matters, as iOS shows it only while Apollo is away.
+- (void)showTabsOutside {
+    if (!sFloatingPostTabsOutside) return;
+    NSMutableArray<NSString *> *keys = [NSMutableArray array], *titles = [NSMutableArray array];
+    NSMutableArray<UIImage *> *faces = [NSMutableArray array];
+    for (ApolloFloatingTab *tab in self.tabs.reverseObjectEnumerator) {
+        UIImage *face = [[self bubbleForTab:tab] faceImage];
+        if (!face) continue;
+        // "Rio Ave – Benfica": with room for a few words, "Match Thread:" says nothing.
+        NSString *home = nil, *away = nil;
+        BOOL match = !tab.isFeed && ApolloFTCrestTeamsFromTitle(tab.title, &home, &away);
+        [keys addObject:tab.linkKey];
+        [titles addObject:match ? [NSString stringWithFormat:@"%@ – %@", home, away] : (tab.title ?: @"")];
+        [faces addObject:face];
+    }
+    [ApolloFloatingTabsActivity showWithKeys:keys titles:titles faces:faces];
+}
+
+// =============================================================================
 // MARK: Snapshots
 // =============================================================================
 
-// Downscaled render of the live comments view — the context-menu preview.
+// Downscaled render of the live screen — the hold-to-preview card.
 // 0.66 of point size at 1x keeps each snapshot ~1MB while staying readable in
 // the (smaller-than-screen) preview.
 - (UIImage *)snapshotOfViewController:(UIViewController *)vc {
@@ -948,7 +1100,7 @@ static ApolloFloatingTabsController *sFTController = nil;
 - (void)refreshSnapshotForViewController:(UIViewController *)vc {
     if (!vc) return;
     for (ApolloFloatingTab *tab in self.tabs) {
-        if (tab.commentsVC == vc) {
+        if (tab.liveVC == vc && [self liveScreenShowsTab:tab]) {
             UIImage *snap = [self snapshotOfViewController:vc];
             if (snap) tab.snapshot = snap;
             return;
@@ -960,13 +1112,26 @@ static ApolloFloatingTabsController *sFTController = nil;
 // MARK: Remembered sort + screen adoption
 // =============================================================================
 
-// The comment sort a tab's live screen is on, folded into the tab whenever the
+// YES while the tab's live screen still shows what the tab is for. Always so
+// for a post; a feed screen can have been sent to another subreddit by the jump
+// bar, and then the tab lets go of it, so a tap opens the tab's own feed again.
+- (BOOL)liveScreenShowsTab:(ApolloFloatingTab *)tab {
+    if (!tab.liveVC) return NO;
+    if (!tab.isFeed) return YES;
+    NSString *shown = ApolloFTLinkKeyForVC(tab.liveVC);
+    if (!shown || [shown isEqualToString:tab.linkKey]) return YES;
+    ApolloLog(@"[FloatingTabs] Tab %@ let go of its screen, which now shows %@", tab.linkKey, shown);
+    tab.liveVC = nil;
+    return NO;
+}
+
+// The sort a tab's live screen is on, folded into the tab whenever the
 // screen leaves view (and at persist time) so a cold reopen — after a relaunch
 // or a memory-pressure drop — puts the thread back on it.
 - (void)rememberSortForViewController:(UIViewController *)vc {
     if (!vc) return;
     for (ApolloFloatingTab *tab in self.tabs) {
-        if (tab.commentsVC != vc) continue;
+        if (tab.liveVC != vc) continue;
         if ([self refreshRememberedSortForTab:tab]) [self persist];
         return;
     }
@@ -975,17 +1140,27 @@ static ApolloFloatingTabsController *sFTController = nil;
 // YES when the tab's memory changed. A screen whose sort cannot be read (still
 // loading, unknown layout) leaves the last memory alone.
 - (BOOL)refreshRememberedSortForTab:(ApolloFloatingTab *)tab {
-    if (!tab.commentsVC) return NO;
+    if (![self liveScreenShowsTab:tab]) return NO;
     int64_t raw = 0;
-    if (!ApolloCommentsVCReadCurrentSort(tab.commentsVC, &raw) || !ApolloFTIsRealCommentSort(raw)) return NO;
+    if (tab.isFeed) {
+        int64_t time = 0;
+        if (!ApolloReadOptionalEnumIvar(tab.liveVC, "currentSort", &raw) || !ApolloFTIsRealFeedSort(raw)) return NO;
+        if (!ApolloReadOptionalEnumIvar(tab.liveVC, "currentTimeSort", &time) || !ApolloFTIsRealTimeSort(time)) time = 0;
+        if (raw == tab.rememberedSort && time == tab.rememberedTimeSort) return NO;
+        tab.rememberedSort = raw;
+        tab.rememberedTimeSort = time;
+        ApolloLog(@"[FloatingTabs] Tab %@ now remembers sort %lld/%lld", tab.linkKey, (long long)raw, (long long)time);
+        return YES;
+    }
+    if (!ApolloCommentsVCReadCurrentSort(tab.liveVC, &raw) || !ApolloFTIsRealCommentSort(raw)) return NO;
     if (raw == tab.rememberedSort) return NO;
     tab.rememberedSort = raw;
     ApolloLog(@"[FloatingTabs] Tab %@ now remembers sort %@", tab.linkKey, ApolloCommentSortName(raw));
     return YES;
 }
 
-// A comments screen for a tabbed post just came on screen inside a navigation
-// stack. Cold tabs (feed keeps, relaunch restores, memory-pressure drops) have
+// A comments or feed screen that a tab is for just came on screen inside a
+// navigation stack. Cold tabs (feed keeps, relaunch restores, memory-pressure drops) have
 // no screen yet: this one becomes theirs, so the next bubble tap pops/pushes
 // it back instead of re-routing the URL — sort, scroll position and collapsed
 // comments all survive from here on. A tab whose retained screen is off-screen
@@ -999,30 +1174,37 @@ static ApolloFloatingTabsController *sFTController = nil;
     if (ApolloSwipeCommentsIsPaneCommentsController(vc)) return;
     NSString *linkKey = ApolloFTLinkKeyForVC(vc);
     if (!linkKey) return;
+    // A feed screen the jump bar moved leaves the tab it was opened for, so no
+    // two tabs ever hold the same screen.
+    for (ApolloFloatingTab *other in self.tabs) {
+        if (other.liveVC == vc) [self liveScreenShowsTab:other];
+    }
     ApolloFloatingTab *tab = [self tabForLinkKey:linkKey];
-    if (!tab || tab.commentsVC == vc) return;
-    UIViewController *previous = tab.commentsVC;
+    if (!tab || tab.liveVC == vc) return;
+    UIViewController *previous = tab.liveVC;
     if (previous && previous.viewLoaded && previous.view.window) return;
-    tab.commentsVC = vc;
+    tab.liveVC = vc;
     if (previous) tab.snapshot = nil;   // pictured the old screen; rebuilt when this one leaves view
     // The sort is not captured here: the screen's first fetch may still be in flight and
     // ApolloURLOpenCommentSort.xm can move it when that lands. It is read when the screen
     // leaves view and at persist time, both of which come after.
-    ApolloLog(@"[FloatingTabs] Tab %@ adopted its %s comments screen", linkKey, previous ? "reopened" : "first");
+    ApolloLog(@"[FloatingTabs] Tab %@ adopted its %s screen", linkKey, previous ? "reopened" : "first");
 }
 
 // =============================================================================
 // MARK: Bubble identity (post thumbnail / subreddit icon / badges)
 // =============================================================================
 // What a bubble looks like, in priority order:
-//   1. Post thumbnail as the face + subreddit icon (or its letter) as the rim
+//   1. Match thread: the two teams' crests, half and half, as the face + the
+//      subreddit on the rim. They outrank a thumbnail, which on a club's match
+//      post is usually that club's own logo. The crests come from the
+//      subreddit's own flair emoji catalogue or r/soccer's
+//      (ApolloFloatingTabsCrests.h), so no outside service is involved.
+//      Resolved asynchronously; until (unless) they land the tab is treated
+//      like any other post below.
+//   2. Post thumbnail as the face + subreddit icon (or its letter) as the rim
 //      badge — every tab reads distinctly even when several come from one
 //      subreddit, and the badge keeps the community identity visible.
-//   2. Match thread without a thumbnail: the two teams' crests, half and half,
-//      as the face + the subreddit on the rim — the crests come from the
-//      subreddit's own flair emoji catalogue (ApolloFloatingTabsCrests.h), so
-//      no outside service is involved. Resolved asynchronously; until (unless)
-//      they land the tab is treated like any other text post below.
 //   3. No thumbnail (text/NSFW/spoiler post): subreddit icon (or monogram) as
 //      the face. If ANOTHER such tab shares the subreddit, each becomes a big
 //      accent monogram of its post title's distinguishing letter with the
@@ -1030,6 +1212,10 @@ static ApolloFloatingTabsController *sFTController = nil;
 //      share ("Match Thread:", "[Serious]", "Daily Discussion"), so two
 //      r/soccer match threads read R / B instead of both wearing an M — see
 //      ApolloFTBadgeLettersForTitles.
+//   4. A feed tab always wears the subreddit's icon (or a letter) with "r/" on
+//      the rim ("m/" for a multireddit): the badge says this one opens the
+//      subreddit itself. A text post that would wear the same icon gets its
+//      letter then, exactly as if another post shared it.
 // Recomputed wholesale on every add/close/restore and image arrival —
 // identity is derived state, never patched incrementally.
 
@@ -1111,54 +1297,11 @@ static NSArray<NSString *> *ApolloFTBadgeLettersForTitles(NSArray<NSString *> *t
     return letters;
 }
 
-static CGRect ApolloFTAspectFitRect(CGSize imageSize, CGRect box) {
-    if (imageSize.width <= 0 || imageSize.height <= 0) return box;
-    CGFloat scale = MIN(box.size.width / imageSize.width, box.size.height / imageSize.height);
-    CGSize fitted = CGSizeMake(imageSize.width * scale, imageSize.height * scale);
-    return CGRectMake(CGRectGetMidX(box) - fitted.width / 2.0, CGRectGetMidY(box) - fitted.height / 2.0,
-                      fitted.width, fitted.height);
-}
-
-// One half-and-half render: home crest on the left, away on the right, on a
-// disc with a hairline divider. Light appearance = near-white disc; dark =
-// charcoal, so the face sits with the rest of a dark theme instead of glowing.
-static UIImage *ApolloFTRenderCrestPair(UIImage *home, UIImage *away, BOOL dark) {
-    const CGFloat size = kFTBubbleSize;
-    const CGFloat crest = 26.0;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)
-                                                                               format:format];
-    return [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
-        [[UIColor colorWithWhite:(dark ? 0.17 : 0.96) alpha:1.0] setFill];
-        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, size, size)] fill];
-        CGRect leftBox = CGRectMake(size / 4.0 - crest / 2.0, (size - crest) / 2.0, crest, crest);
-        CGRect rightBox = CGRectMake(size * 3.0 / 4.0 - crest / 2.0, (size - crest) / 2.0, crest, crest);
-        [home drawInRect:ApolloFTAspectFitRect(home.size, leftBox)];
-        [away drawInRect:ApolloFTAspectFitRect(away.size, rightBox)];
-        [[UIColor colorWithWhite:(dark ? 0.36 : 0.80) alpha:1.0] setFill];
-        UIRectFill(CGRectMake(size / 2.0 - 0.5, 9.0, 1.0, size - 18.0));
-    }];
-}
-
-// The crest face as a dynamic image: both appearances rendered once per pair
-// and registered in a UIImageAsset, so UIImageView swaps them on a trait
-// change (system dark mode, or Apollo flipping its window style for a dark
-// theme) exactly like the monogram and badge colours already follow it.
-static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
-    UIImageAsset *asset = [UIImageAsset new];
-    [asset registerImage:ApolloFTRenderCrestPair(home, away, NO)
-     withTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]];
-    [asset registerImage:ApolloFTRenderCrestPair(home, away, YES)
-     withTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]];
-    return [asset imageWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]];
-}
-
 - (UIImage *)crestFaceForTab:(ApolloFloatingTab *)tab {
-    return tab.crestKey.length > 0 ? [self.crestCache objectForKey:tab.crestKey] : nil;
+    return tab.crestKey.length > 0 ? self.crestFaces[tab.crestKey] : nil;
 }
 
-// A tab that shows its SUBREDDIT as the face: no thumbnail and no crest pair
+// A post that shows its SUBREDDIT as the face: no thumbnail and no crest pair
 // (yet). Judged by stored URL / cached face, so nothing flickers mid-download.
 - (BOOL)tabWearsSubredditFace:(ApolloFloatingTab *)tab {
     return tab.thumbnailURL.length == 0 && ![self crestFaceForTab:tab];
@@ -1168,37 +1311,46 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     ApolloFloatingBubbleView *bubble = [self bubbleForTab:tab];
     if (!bubble) return;
     NSString *subKey = tab.subreddit.lowercaseString;
-    UIImage *subIcon = subKey.length > 0 ? [self.iconCache objectForKey:subKey] : nil;
-    UIImage *thumb = tab.thumbnailURL.length > 0 ? [self.thumbCache objectForKey:tab.thumbnailURL] : nil;
+    UIImage *subIcon = subKey.length > 0 ? self.icons[subKey] : nil;
 
-    if (thumb) {
-        [bubble applyMainImage:thumb];
-        NSString *subInitial = subKey.length > 0 ? [subKey substringToIndex:1] : @"r";
-        [bubble applyBadgeImage:subIcon initial:(subIcon ? nil : subInitial)];
+    if (tab.isFeed) {
+        // "r/name" / "m/name": the rim says which, the face is the name's.
+        NSString *kind = [tab.title substringToIndex:MIN((NSUInteger)2, tab.title.length)];
+        NSString *name = [tab.title substringFromIndex:kind.length];
+        if ([name.lowercaseString hasPrefix:@"u_"] && name.length > 2) name = [name substringFromIndex:2];
+        bubble.monogramOverride = name.length > 0
+            ? [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]] : nil;
+        [bubble applyMonogramColors];
+        [bubble applyMainImage:subIcon]; // nil → monogram
+        [bubble applyBadgeImage:nil text:kind];
         return;
     }
 
-    UIImage *crests = [self crestFaceForTab:tab];
-    if (crests) {
+    UIImage *own = [self crestFaceForTab:tab];
+    if (!own) {
+        [self resolveCrestsForTab:tab]; // no-op unless unresolved (or its images failed)
+        if (tab.thumbnailURL.length > 0) own = self.thumbs[tab.thumbnailURL];
+    }
+    if (own) {
         bubble.monogramOverride = nil;
         [bubble applyMonogramColors];
-        [bubble applyMainImage:crests];
+        [bubble applyMainImage:own];
         NSString *subInitial = subKey.length > 0 ? [subKey substringToIndex:1] : @"r";
         [bubble applyBadgeImage:subIcon initial:(subIcon ? nil : subInitial)];
         return;
     }
-    [self resolveCrestsForTab:tab]; // no-op unless unresolved (or the face was evicted)
 
-    // Collision group = every tab that wears this subreddit's face.
+    // Collision group = every post that wears this subreddit's face. The
+    // subreddit's own tab always does, and never gives it up.
     NSMutableArray<ApolloFloatingTab *> *group = [NSMutableArray array];
+    BOOL subredditTabbed = NO;
     for (ApolloFloatingTab *other in self.tabs) {
-        if ([self tabWearsSubredditFace:other]
-            && [other.subreddit.lowercaseString isEqualToString:subKey]) {
-            [group addObject:other];
-        }
+        if (![other.subreddit.lowercaseString isEqualToString:subKey]) continue;
+        if (other.isFeed) subredditTabbed = YES;
+        else if ([self tabWearsSubredditFace:other]) [group addObject:other];
     }
     if (![group containsObject:tab]) [group addObject:tab]; // refreshed before joining the roster
-    if (group.count == 1) {
+    if (group.count == 1 && !subredditTabbed) {
         // Alone: the subreddit icon (or monogram) IS the identity.
         bubble.monogramOverride = nil;
         [bubble applyMonogramColors];
@@ -1206,7 +1358,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         [bubble applyBadgeImage:nil initial:nil];
         return;
     }
-    // Several same-sub text posts: the group's titles are lettered together
+    // Several tabs of one sub: the group's titles are lettered together
     // (ApolloFTBadgeLettersForTitles) and each tab's distinguishing letter
     // becomes its FACE — a big accent monogram — while the subreddit moves
     // to the rim badge, exactly the thumbnail layout (unique face, community
@@ -1220,18 +1372,28 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     [bubble applyBadgeImage:subIcon initial:(subIcon ? nil : subInitial)];
 }
 
+// Forgets the pictures no open tab wears.
+- (void)dropUnusedImages {
+    NSMutableSet<NSString *> *used = [NSMutableSet set];
+    for (ApolloFloatingTab *tab in self.tabs) {
+        for (NSString *key in @[tab.subreddit.lowercaseString ?: @"", tab.thumbnailURL ?: @"", tab.crestKey ?: @""]) [used addObject:key];
+    }
+    for (NSMutableDictionary<NSString *, UIImage *> *images in @[self.icons, self.thumbs, self.crestFaces]) {
+        for (NSString *key in images.allKeys) if (![used containsObject:key]) [images removeObjectForKey:key];
+    }
+}
+
 - (void)refreshAllIdentities {
     for (ApolloFloatingTab *tab in self.tabs) [self refreshIdentityForTab:tab];
 }
 
-// Match-thread crests: title → two sides → the subreddit's flair emoji
-// catalogue → two crest PNGs → one composed face. Every step is a no-op once
+// Match-thread crests: title → two sides → a flair emoji catalogue that has
+// both → two crest PNGs → one composed face. Every step is a no-op once
 // it has a verdict; a network failure leaves the tab retryable (next identity
 // refresh, within kFTCrestMaxAttempts) rather than caching "no crests".
 - (void)resolveCrestsForTab:(ApolloFloatingTab *)tab {
-    if (tab.thumbnailURL.length > 0) return; // a real thumbnail always wins
     if (tab.crestState == ApolloFTCrestStateMatched) {
-        [self fetchCrestPairForTab:tab]; // face evicted under memory pressure — fetch the pair again
+        [self fetchCrestPairForTab:tab]; // the images failed last time
         return;
     }
     if (tab.crestState != ApolloFTCrestStateUnresolved || tab.crestAttempts >= kFTCrestMaxAttempts) return;
@@ -1242,7 +1404,20 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     }
     tab.crestState = ApolloFTCrestStatePending;
     tab.crestAttempts++;
-    NSString *subreddit = tab.subreddit ?: @"";
+    [self lookUpCrestsForTab:tab home:home away:away
+                inSubreddits:ApolloFTCrestCatalogueSubreddits(tab.subreddit, home, away) missed:NO];
+}
+
+// Tries one catalogue after another until one has both sides; a pair is never
+// mixed from two. `missed` = an earlier one couldn't be read, so running out of
+// catalogues is not a verdict.
+- (void)lookUpCrestsForTab:(ApolloFloatingTab *)tab home:(NSString *)home away:(NSString *)away
+              inSubreddits:(NSArray<NSString *> *)subreddits missed:(BOOL)missed {
+    NSString *subreddit = subreddits.firstObject;
+    if (!subreddit) {
+        tab.crestState = missed ? ApolloFTCrestStateUnresolved : ApolloFTCrestStateNone;
+        return;
+    }
     // Weak on both sides: a closed tab (or a torn-down controller) must not be
     // kept alive by a slow catalogue fetch, and a verdict for a gone tab is moot.
     __weak __typeof(self) weakSelf = self;
@@ -1253,27 +1428,28 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
             ApolloFloatingTab *tab = weakTab;
             if (!strongSelf || !tab) return;
             NSArray<NSDictionary<NSString *, NSString *> *> *catalogue = ApolloUserFlairCachedEmojisForSubreddit(subreddit);
-            if (catalogue.count == 0) {
-                // No catalogue (offline, or the fetch failed): not a verdict.
-                tab.crestState = ApolloFTCrestStateUnresolved;
-                ApolloLog(@"[FloatingTabs] Crests: no flair emoji catalogue for r/%@ (attempt %ld)",
-                          subreddit, (long)tab.crestAttempts);
-                return;
-            }
             NSString *homeName = nil, *awayName = nil;
-            NSString *homeURL = ApolloFTCrestURLForTeam(home, subreddit, catalogue, &homeName);
-            NSString *awayURL = ApolloFTCrestURLForTeam(away, subreddit, catalogue, &awayName);
+            NSString *homeURL = ApolloFTCrestURLForTeam(home, subreddit, tab.subreddit, catalogue, &homeName);
+            NSString *awayURL = ApolloFTCrestURLForTeam(away, subreddit, tab.subreddit, catalogue, &awayName);
             if (homeURL.length == 0 || awayURL.length == 0) {
-                tab.crestState = ApolloFTCrestStateNone;
-                ApolloLog(@"[FloatingTabs] Crests: r/%@ \"%@\" → %@, \"%@\" → %@ — letter fallback",
-                          subreddit, home, homeName ?: @"no crest", away, awayName ?: @"no crest");
+                // An empty list is one that couldn't be read (offline, or the fetch failed).
+                if (catalogue.count == 0) {
+                    ApolloLog(@"[FloatingTabs] Crests: no flair emoji catalogue for r/%@ (attempt %ld)",
+                              subreddit, (long)tab.crestAttempts);
+                } else {
+                    ApolloLog(@"[FloatingTabs] Crests: r/%@ \"%@\" → %@, \"%@\" → %@",
+                              subreddit, home, homeName ?: @"no crest", away, awayName ?: @"no crest");
+                }
+                [strongSelf lookUpCrestsForTab:tab home:home away:away
+                                  inSubreddits:[subreddits subarrayWithRange:NSMakeRange(1, subreddits.count - 1)]
+                                        missed:missed || catalogue.count == 0];
                 return;
             }
             tab.crestURLs = @[homeURL, awayURL];
             tab.crestKey = [NSString stringWithFormat:@"%@|%@", homeURL, awayURL];
             tab.crestState = ApolloFTCrestStateMatched;
             ApolloLog(@"[FloatingTabs] Crests: r/%@ %@ / %@", subreddit, homeName, awayName);
-            if ([strongSelf.crestCache objectForKey:tab.crestKey]) {
+            if (strongSelf.crestFaces[tab.crestKey]) {
                 [strongSelf refreshAllIdentities]; // same fixture as another tab — face already composed
                 return;
             }
@@ -1285,7 +1461,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
 - (void)fetchCrestPairForTab:(ApolloFloatingTab *)tab {
     NSString *key = tab.crestKey;
     if (key.length == 0 || tab.crestURLs.count != 2) return;
-    if ([self.crestCache objectForKey:key] || [self.crestFetchesInFlight containsObject:key]) return;
+    if (self.crestFaces[key] || [self.crestFetchesInFlight containsObject:key]) return;
     if (tab.crestAttempts >= kFTCrestMaxAttempts) return;
     NSURL *homeURL = [NSURL URLWithString:tab.crestURLs[0]];
     NSURL *awayURL = [NSURL URLWithString:tab.crestURLs[1]];
@@ -1306,14 +1482,12 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf.crestFetchesInFlight removeObject:key];
-        UIImage *face = (homeImage && awayImage) ? ApolloFTComposeCrestPair(homeImage, awayImage) : nil;
+        UIImage *face = (homeImage && awayImage) ? ApolloFTCrestPairFace(homeImage, awayImage, kFTBubbleSize) : nil;
         if (!face) {
             ApolloLog(@"[FloatingTabs] Crests: image fetch failed (attempt %ld)", (long)weakTab.crestAttempts);
             return;
         }
-        // Cache even if the tab is gone: a re-pinned post, or another tab of
-        // the same fixture, gets the face for free.
-        [strongSelf.crestCache setObject:face forKey:key];
+        strongSelf.crestFaces[key] = face;
         [strongSelf refreshAllIdentities];
     };
     ApolloBoundedDataCompletion homeDone = ^(NSData *data, __unused NSHTTPURLResponse *response, __unused NSError *error) {
@@ -1332,7 +1506,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
 
 - (void)resolveIconForTab:(ApolloFloatingTab *)tab {
     NSString *key = tab.subreddit.lowercaseString;
-    if (key.length == 0 || [self.iconCache objectForKey:key]) return;
+    if (key.length == 0 || self.icons[key]) return;
     if ([self.iconFetchesInFlight containsObject:key]) return;
     [self.iconFetchesInFlight addObject:key];
 
@@ -1354,7 +1528,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
             [innerSelf.iconFetchesInFlight removeObject:key];
             UIImage *image = data ? [UIImage imageWithData:data] : nil;
             if (!image) return;
-            [innerSelf.iconCache setObject:image forKey:key cost:ApolloImageByteCost(image)];
+            innerSelf.icons[key] = image;
             [innerSelf refreshAllIdentities];
         });
     }];
@@ -1362,7 +1536,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
 
 - (void)resolveThumbnailForTab:(ApolloFloatingTab *)tab {
     NSString *urlString = tab.thumbnailURL;
-    if (urlString.length == 0 || [self.thumbCache objectForKey:urlString]) return;
+    if (urlString.length == 0 || self.thumbs[urlString]) return;
     if ([self.thumbFetchesInFlight containsObject:urlString]) return;
     NSURL *url = [NSURL URLWithString:urlString];
     if (!url) return;
@@ -1377,7 +1551,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         [strongSelf.thumbFetchesInFlight removeObject:urlString];
         UIImage *image = data ? [UIImage imageWithData:data] : nil;
         if (!image) return; // face falls back to the subreddit icon
-        [strongSelf.thumbCache setObject:image forKey:urlString cost:ApolloImageByteCost(image)];
+        strongSelf.thumbs[urlString] = image;
         [strongSelf refreshAllIdentities];
     });
 }
@@ -1431,8 +1605,9 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         NSArray<ApolloFloatingTab *> *members = [self tabsInStack:tab.stackID];
         depth = tab.stackOrder;
         // Clamp the ANCHOR so the whole pile (front + peeking backs) fits.
-        CGFloat pileMaxY = maxY - (CGFloat)(members.count - 1) * kFTStackPeek;
-        y = MAX(minY, MIN(pileMaxY, y)) + (CGFloat)depth * kFTStackPeek;
+        CGFloat peek = ApolloFTStackPeek(members.count);
+        CGFloat pileMaxY = maxY - (CGFloat)(members.count - 1) * peek;
+        y = MAX(minY, MIN(pileMaxY, y)) + (CGFloat)depth * peek;
     } else {
         y = MAX(minY, MIN(maxY, y));
     }
@@ -1507,7 +1682,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     __weak __typeof(self) weakSelf = self;
     NSString *linkKey = tab.linkKey;
     NSMutableArray<UIAccessibilityCustomAction *> *actions = [NSMutableArray array];
-    [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:@"Open Post"
+    [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:(tab.isFeed ? @"Open Feed" : @"Open Post")
                                                            actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
         ApolloFloatingTab *live = [weakSelf tabForLinkKey:linkKey];
         if (live) [weakSelf openTab:live];
@@ -1654,10 +1829,11 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     // Pile followers chase the leader with an exponential lag — the classic
     // springy chat-heads trail, computed per pan event (no display link).
     NSInteger depth = 1;
+    CGFloat peek = ApolloFTStackPeek(self.dragGroup.count);
     for (NSUInteger i = 1; i < self.dragGroup.count; i++) {
         ApolloFloatingTab *follower = self.dragGroup[i];
         ApolloFloatingBubbleView *bubble = [self bubbleForTab:follower];
-        CGPoint target = CGPointMake(center.x, center.y + (CGFloat)depth * kFTStackPeek);
+        CGPoint target = CGPointMake(center.x, center.y + (CGFloat)depth * peek);
         CGPoint current = bubble.center;
         bubble.center = CGPointMake(current.x + (target.x - current.x) * 0.45,
                                     current.y + (target.y - current.y) * 0.45);
@@ -1822,10 +1998,14 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
 
     // Space the members around the pile's anchor, shifted as a block so the
     // whole fan fits on screen with full spacing (spacing > magnet radius, so
-    // a fresh fan never immediately re-clumps).
+    // a fresh fan never immediately re-clumps). A fan longer than the edge —
+    // a full roster in landscape or on the Duo's cover — closes up instead, so
+    // its last bubbles never land on top of each other at the bottom.
     ApolloFloatingTab *anchor = members.firstObject;
     CGFloat anchorY = anchor.yFrac * bounds.size.height;
-    CGFloat blockHeight = (CGFloat)(members.count - 1) * kFTFanSpacing;
+    CGFloat gaps = MAX(1.0, (CGFloat)(members.count - 1));
+    CGFloat spacing = MIN(kFTFanSpacing, MAX(0.0, maxY - minY) / gaps);
+    CGFloat blockHeight = (CGFloat)(members.count - 1) * spacing;
     CGFloat startY = MAX(minY, MIN(maxY - blockHeight, anchorY - blockHeight / 2.0));
 
     NSInteger anchorSide = anchor.side;
@@ -1835,7 +2015,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     for (ApolloFloatingTab *tab in members) {
         tab.stackID = nil;
         tab.stackOrder = 0;
-        tab.yFrac = (startY + (CGFloat)i * kFTFanSpacing) / bounds.size.height;
+        tab.yFrac = (startY + (CGFloat)i * spacing) / bounds.size.height;
         i++;
     }
     ApolloFTHapticImpact(UIImpactFeedbackStyleLight);
@@ -1985,36 +2165,63 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     }];
 }
 
+// A tab with no live screen (restored after a relaunch, kept from a feed row):
+// its address goes through Apollo's own URL handler, a fresh native open.
+- (void)routeTab:(ApolloFloatingTab *)tab {
+    NSURL *url = tab.permalink.length > 0
+        ? [NSURL URLWithString:[@"https://reddit.com" stringByAppendingString:tab.permalink]] : nil;
+    if (tab.isFeed) ApolloFTPublishPendingFeedSortForTab(tab);
+    else ApolloFTPublishPendingSortForTab(tab);
+    ApolloLog(@"[FloatingTabs] Opening cold tab %@ via URL router", tab.linkKey);
+    if (url && ApolloRouteResolvedURLViaApolloScheme(url)) return;
+    ApolloFTClearPendingSort();
+    sApolloFTPendingFeedKey = nil;
+    ApolloLog(@"[FloatingTabs] URL route failed for %@", tab.linkKey);
+    [self bounceBubbleForTab:tab];
+}
+
+// The reader can see the screen: in its window, inside the window's bounds and
+// nothing over its middle. "Top of its stack" is not enough where two stacks
+// share the window (the Duo's feed stays under a full-width thread).
+static BOOL ApolloFTScreenIsInFront(UIViewController *vc) {
+    UIWindow *window = vc.viewIfLoaded.window;
+    if (!window) return NO;
+    CGRect shown = CGRectIntersection([vc.view convertRect:vc.view.bounds toView:window], window.bounds);
+    if (CGRectIsEmpty(shown)) return NO;
+    UIView *hit = [window hitTest:CGPointMake(CGRectGetMidX(shown), CGRectGetMidY(shown)) withEvent:nil];
+    return [hit isDescendantOfView:vc.view];
+}
+
+// Index of the app tab `vc` lives in, through any split view between them;
+// NSNotFound while it is in none.
+static NSUInteger ApolloFTTabIndexHolding(UIViewController *vc, UITabBarController *tabBarController) {
+    for (UIViewController *parent = vc; parent; parent = parent.parentViewController) {
+        NSUInteger index = [tabBarController.viewControllers indexOfObjectIdenticalTo:parent];
+        if (tabBarController && index != NSNotFound) return index;
+    }
+    return NSNotFound;
+}
+
 - (void)openTab:(ApolloFloatingTab *)tab {
     if (self.openInFlight) return;
-    UIViewController *vc = tab.commentsVC;
-
-    // Cold tab (restored after relaunch / VC never captured): route the
-    // permalink through Apollo's own URL handler — a fresh native open.
-    if (!vc) {
-        if (tab.permalink.length == 0) {
-            ApolloLog(@"[FloatingTabs] Tab %@ has no VC and no permalink; cannot open", tab.linkKey);
-            [self bounceBubbleForTab:tab];
-            return;
-        }
-        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://reddit.com%@", tab.permalink]];
-        ApolloFTPublishPendingSortForTab(tab);
-        ApolloLog(@"[FloatingTabs] Opening cold tab %@ via URL router", tab.linkKey);
-        if (url && ApolloRouteResolvedURLViaApolloScheme(url)) return;
-        ApolloFTClearPendingSort();
-        ApolloLog(@"[FloatingTabs] URL route failed for %@", tab.linkKey);
-        [self bounceBubbleForTab:tab];
-        return;
-    }
-
     UIViewController *mainTabVC = ApolloMainTabBarController();
     UITabBarController *tabBarController =
         [mainTabVC isKindOfClass:[UITabBarController class]] ? (UITabBarController *)mainTabVC : nil;
 
+    // The jump bar can also have brought the feed on screen to this tab's
+    // subreddit, unannounced; that one is the tab's screen then.
+    if (![self liveScreenShowsTab:tab]) {
+        for (UINavigationController *nav in ApolloAllNavigationControllersForTabChild(tabBarController.selectedViewController)) {
+            UINavigationController *feedNav = ApolloDuoSplitFeedNavigation(nav) ?: nav;
+            [self adoptViewControllerIfTabbed:feedNav.topViewController];
+        }
+    }
+    UIViewController *vc = tab.liveVC;
+
     // Already the frontmost screen (visible, top of its stack, nothing
     // presented over the tab UI)? Just acknowledge the tap.
     UINavigationController *owningNav = vc.navigationController;
-    if (owningNav && owningNav.topViewController == vc && vc.view.window
+    if (owningNav && owningNav.topViewController == vc && ApolloFTScreenIsInFront(vc)
         && !vc.presentedViewController && !owningNav.presentedViewController
         && !(tabBarController && tabBarController.presentedViewController)) {
         [self bounceBubbleForTab:tab];
@@ -2029,52 +2236,36 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
     };
 
     void (^navigate)(void) = ^{
+        if (!vc) {
+            [weakSelf routeTab:tab];
+            clearInFlight();
+            return;
+        }
         UINavigationController *nav = vc.navigationController;
-        if (nav) {
+        UINavigationController *activeNav = ApolloNavigationControllerForTabChild(tabBarController.selectedViewController);
+        if ([nav.viewControllers containsObject:vc]) {
             // The live screen is still in a stack somewhere: select its tab
             // (if we can find it) and pop back to it.
-            NSInteger foundIndex = NSNotFound;
-            if (tabBarController) {
-                NSInteger i = 0;
-                for (UIViewController *child in tabBarController.viewControllers) {
-                    if (child == nav) {
-                        foundIndex = i;
-                        break;
-                    }
-                    i++;
-                }
-            }
-            BOOL switchingTab = (foundIndex != NSNotFound && tabBarController.selectedIndex != foundIndex);
-            if (foundIndex != NSNotFound) tabBarController.selectedIndex = foundIndex;
+            NSUInteger index = ApolloFTTabIndexHolding(vc, tabBarController);
+            BOOL switchingTab = (index != NSNotFound && tabBarController.selectedIndex != index);
+            if (switchingTab) tabBarController.selectedIndex = index;
             ApolloLog(@"[FloatingTabs] Popping back to live tab %@ (tabSwitch=%d)", tab.linkKey, switchingTab);
             [nav popToViewController:vc animated:!switchingTab];
-        } else if (tab.commentsVC.parentViewController == nil) {
+        } else if (!vc.parentViewController && activeNav) {
             // Popped-but-retained: push the SAME instance back — this is the
             // "exactly where you left off" path.
-            UINavigationController *activeNav = nil;
-            UIViewController *selected = tabBarController.selectedViewController;
-            if ([selected isKindOfClass:[UINavigationController class]]) {
-                activeNav = (UINavigationController *)selected;
-            } else {
-                activeNav = selected.navigationController;
-            }
-            if (!activeNav) {
-                ApolloLog(@"[FloatingTabs] No active nav to push tab %@; falling back to URL route", tab.linkKey);
-                NSURL *url = tab.permalink.length > 0
-                    ? [NSURL URLWithString:[NSString stringWithFormat:@"https://reddit.com%@", tab.permalink]] : nil;
-                ApolloFTPublishPendingSortForTab(tab);
-                if (!url || !ApolloRouteResolvedURLViaApolloScheme(url)) ApolloFTClearPendingSort();
-                clearInFlight();
-                return;
-            }
             ApolloLog(@"[FloatingTabs] Pushing retained VC for tab %@", tab.linkKey);
             [activeNav pushViewController:vc animated:YES];
+        } else {
+            ApolloLog(@"[FloatingTabs] No stack to put tab %@ back on; falling back to URL route", tab.linkKey);
+            [weakSelf routeTab:tab];
         }
         clearInFlight();
     };
 
     // Anything presented over the tab UI (settings, media viewer, share sheet)
-    // comes down first — "take me to my post" wins.
+    // comes down first — "take me to my post" wins. A cold tab needs it too:
+    // Apollo's router shows its screen in a sheet when it finds one presented.
     UIViewController *presenter = tabBarController ?: mainTabVC;
     if (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
         [presenter dismissViewControllerAnimated:YES completion:navigate];
@@ -2166,8 +2357,7 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         [content addSubview:imageView];
     } else {
         // Cold tab: no snapshot to show — icon + title placeholder card.
-        ApolloFloatingBubbleView *bubble = [self bubbleForTab:tab];
-        UIImageView *icon = [[UIImageView alloc] initWithImage:bubble.iconView.image];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[[self bubbleForTab:tab] faceImage]];
         icon.frame = CGRectMake((cardWidth - 72) / 2.0, cardHeight * 0.22, 72, 72);
         icon.layer.cornerRadius = 36;
         icon.clipsToBounds = YES;
@@ -2311,7 +2501,8 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
             dict[kFTSaveStackID] = tab.stackID;
             dict[kFTSaveStackOrder] = @(tab.stackOrder);
         }
-        if (ApolloFTIsRealCommentSort(tab.rememberedSort)) dict[kFTSaveSort] = @(tab.rememberedSort);
+        if (tab.rememberedSort) dict[kFTSaveSort] = @(tab.rememberedSort);
+        if (tab.rememberedTimeSort) dict[kFTSaveTimeSort] = @(tab.rememberedTimeSort);
         [saved addObject:dict];
     }
     [[NSUserDefaults standardUserDefaults] setObject:saved forKey:UDKeyFloatingPostTabsSaved];
@@ -2351,7 +2542,10 @@ static UIImage *ApolloFTComposeCrestPair(UIImage *home, UIImage *away) {
         }
         int64_t savedSort = [dict[kFTSaveSort] respondsToSelector:@selector(longLongValue)]
             ? [dict[kFTSaveSort] longLongValue] : 0;
-        tab.rememberedSort = ApolloFTIsRealCommentSort(savedSort) ? savedSort : 0;
+        tab.rememberedSort = (tab.isFeed ? ApolloFTIsRealFeedSort(savedSort) : ApolloFTIsRealCommentSort(savedSort)) ? savedSort : 0;
+        int64_t savedTimeSort = [dict[kFTSaveTimeSort] respondsToSelector:@selector(longLongValue)]
+            ? [dict[kFTSaveTimeSort] longLongValue] : 0;
+        tab.rememberedTimeSort = tab.isFeed && ApolloFTIsRealTimeSort(savedTimeSort) ? savedTimeSort : 0;
         [self.tabs addObject:tab];
         [self installBubbleForTab:tab];
         [self resolveIconForTab:tab];
@@ -2382,6 +2576,27 @@ void ApolloFloatingTabsMagnetSettingChanged(void) {
     if (!sFloatingPostTabsMagnet) [[ApolloFloatingTabsController sharedIfExists] fanOutAllStacks];
 }
 
+BOOL ApolloFloatingTabsOutsideSupported(void) {
+    return ApolloFloatingTabsActivity.isSupported;
+}
+
+BOOL ApolloFloatingTabsOutsideAllowed(void) {
+    return ApolloFloatingTabsActivity.isAllowed;
+}
+
+void ApolloFloatingTabsOutsideSettingChanged(void) {
+    if (!sFloatingPostTabsOutside) [ApolloFloatingTabsActivity showWithKeys:@[] titles:@[] faces:@[]];
+}
+
+BOOL ApolloFloatingTabsOpenTabWithKey(NSString *key) {
+    ApolloFloatingTabsController *controller = [ApolloFloatingTabsController sharedIfExists];
+    if (!controller.didAttemptRestore || !ApolloMainTabBarController()) return NO;
+    ApolloFloatingTab *tab = [controller tabForLinkKey:key];
+    ApolloLog(@"[FloatingTabs] Asked from outside Apollo for tab %@%@", key, tab ? @"" : @", which is closed");
+    if (tab) [controller openTab:tab];
+    return YES;
+}
+
 // =============================================================================
 // MARK: - Sim debug bridge (ApolloSimDebugTap.xm calls these; sim builds only)
 // =============================================================================
@@ -2396,7 +2611,7 @@ void ApolloFloatingTabsDebugCommand(NSString *payload);
 // MARK: - Comments "..." menu row + VC lifecycle hooks
 // =============================================================================
 
-// The comments VC currently presenting its "..." menu. Mirrors the armed-VC
+// The comments or feed VC currently presenting its "..." menu. Mirrors the armed-VC
 // one-shot claim pattern documented in ApolloDeletedCommentsMenu.xm (each
 // feature keeps its own arm + associated tag; they compose independently).
 static __weak id sApolloFTArmedVC = nil;
@@ -2504,16 +2719,24 @@ static BOOL ApolloFTLinkInfoForLink(id link, NSString **outLinkKey, NSString **o
     return YES;
 }
 
-// Same, from a CommentsViewController's RDKLink ivar.
-static BOOL ApolloFTLinkInfoForVC(id vc, NSString **outLinkKey, NSString **outPermalink,
+// Same, from a CommentsViewController's RDKLink ivar or the feed a
+// PostsViewController shows.
+static BOOL ApolloFTLinkInfoForVC(UIViewController *vc, NSString **outLinkKey, NSString **outPermalink,
                                   NSString **outTitle, NSString **outSubreddit) {
+    NSString *feedPath = ApolloFTFeedPathForVC(vc, outSubreddit);
+    if (feedPath) {
+        if (outLinkKey) *outLinkKey = ApolloFTFeedKeyForPath(feedPath);
+        if (outPermalink) *outPermalink = feedPath;
+        if (outTitle) *outTitle = ApolloFTFeedTitleForPath(feedPath);
+        return YES;
+    }
     return ApolloFTLinkInfoForLink(ApolloObjectIvar(vc, "link"),
                                    outLinkKey, outPermalink, outTitle, outSubreddit);
 }
 
 // Full row-state resolve, shared by matches/title/image/perform. Exactly one
-// of *outVC (comments surface — warm keep) / *outLink (feed surface — cold
-// keep) is set on success.
+// of *outVC (comments screen or a feed's own menu — warm keep) / *outLink (a
+// post in a feed — cold keep) is set on success.
 static BOOL ApolloFTMenuResolveState(id actionController, id *outVC, id *outLink,
                                      NSString **outLinkKey) {
     if (!sFloatingPostTabs) return NO;
@@ -2544,7 +2767,7 @@ static void ApolloFTPresentTabsFullAlert(id vc) {
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:@"Floating Tabs Full"
                              message:[NSString stringWithFormat:
-                                      @"You can keep up to %d posts in floating tabs. Close one first — drag a bubble onto the ✕ that appears while dragging.",
+                                      @"You can keep up to %d floating tabs. Close one first — drag a bubble onto the ✕ that appears while dragging.",
                                       (int)kFTMaxTabs]
                       preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
@@ -2554,8 +2777,8 @@ static void ApolloFTPresentTabsFullAlert(id vc) {
 }
 
 // Shared by the menu row's perform and the sim debug bridge: toggle the
-// current post's tab (create / remove), with the cap alert on a full roster.
-static void ApolloFTKeepOrToggleForVC(id vc) {
+// current screen's tab (create / remove), with the cap alert on a full roster.
+static void ApolloFTKeepOrToggleForVC(UIViewController *vc) {
     NSString *linkKey = nil;
     if (!ApolloFTLinkInfoForVC(vc, &linkKey, NULL, NULL, NULL)) return;
 
@@ -2572,10 +2795,10 @@ static void ApolloFTKeepOrToggleForVC(id vc) {
     }
     NSString *permalink = nil, *title = nil, *subreddit = nil;
     ApolloFTLinkInfoForVC(vc, &linkKey, &permalink, &title, &subreddit);
-    NSString *thumbnailURL = ApolloFTThumbnailURLStringForLink(ApolloObjectIvar(vc, "link"));
+    NSString *thumbnailURL = ApolloFTThumbnailURLStringForLink(ApolloObjectIvar(vc, "link")); // nil for a feed
     [controller addTabWithLinkKey:linkKey permalink:permalink title:title
                         subreddit:subreddit thumbnailURL:thumbnailURL
-                   viewController:(UIViewController *)vc];
+                   viewController:vc];
 }
 
 // Feed-surface twin of ApolloFTKeepOrToggleForVC: no comments screen exists
@@ -2664,6 +2887,40 @@ static void ApolloFTMenuPerform(id actionController) {
 
 %end
 
+// A feed's own ••• and its screen's lifecycle, as on the comments screen above.
+%hook _TtC6Apollo19PostsViewController
+
+- (void)moreOptionsBarButtonItemTappedWithSender:(id)sender {
+    if (sFloatingPostTabs && ApolloFTFeedPathForVC((UIViewController *)self, NULL)) {
+        sApolloFTArmedVC = self;
+        sApolloFTArmedAt = CFAbsoluteTimeGetCurrent();
+    }
+    %orig;
+}
+
+- (void)viewDidLoad {
+    ApolloFTApplyPendingFeedSort((UIViewController *)self);
+    %orig;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (!sFloatingPostTabs) return;
+    [[ApolloFloatingTabsController sharedIfExists] adoptViewControllerIfTabbed:(UIViewController *)self];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    ApolloFloatingTabsController *controller = [ApolloFloatingTabsController sharedIfExists];
+    if (!controller) return;
+    // The jump bar may have brought this screen to a tabbed subreddit since it appeared.
+    [controller adoptViewControllerIfTabbed:(UIViewController *)self];
+    [controller refreshSnapshotForViewController:(UIViewController *)self];
+    [controller rememberSortForViewController:(UIViewController *)self];
+}
+
+%end
+
 // Feed surface: the per-post ••• button and the post long-press both present
 // the same actions sheet. Arm the tapped cell's RDKLink (plus its closest VC
 // for the cap alert) so the registered spec resolves on feed/search/profile
@@ -2737,8 +2994,10 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
     NSString *command = parts.count > 0 ? parts[0] : @"";
 
     if ([command isEqualToString:@"keep"]) {
-        // Find the topmost live comments VC and tab it (menu-perform parity).
-        Class commentsClass = objc_getClass("_TtC6Apollo22CommentsViewController");
+        // Find the topmost live comments VC — or, with "keep feed", the
+        // topmost feed — and tab it (menu-perform parity).
+        BOOL wantsFeed = parts.count > 1 && [parts[1] isEqualToString:@"feed"];
+        Class wantedClass = wantsFeed ? ApolloClassPostsViewController : objc_getClass("_TtC6Apollo22CommentsViewController");
         UIViewController *found = nil;
         for (UIWindow *window in ApolloAllWindows()) {
             UIViewController *vc = window.rootViewController;
@@ -2746,7 +3005,7 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
             while (queue.count > 0) {
                 UIViewController *current = queue.firstObject;
                 [queue removeObjectAtIndex:0];
-                if ([current isKindOfClass:commentsClass] && current.view.window
+                if ([current isKindOfClass:wantedClass] && current.viewIfLoaded.window
                     && !ApolloSwipeCommentsIsPaneCommentsController(current)) {
                     found = current;
                 }
@@ -2754,7 +3013,7 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
                 if (current.presentedViewController) [queue addObject:current.presentedViewController];
             }
         }
-        if (!found) { ApolloLog(@"[FloatingTabs][debug] keep: no comments VC on screen"); return; }
+        if (!found) { ApolloLog(@"[FloatingTabs][debug] keep: no such screen on show"); return; }
         // Same code path as the menu row (toggle + cap alert).
         ApolloFTKeepOrToggleForVC(found);
         return;
@@ -2793,14 +3052,17 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
         for (ApolloFloatingTab *tab in controller.tabs) {
             ApolloFloatingBubbleView *bubble = [controller bubbleForTab:tab];
             int64_t liveSort = 0;
-            BOOL liveSortSet = tab.commentsVC && ApolloCommentsVCReadCurrentSort(tab.commentsVC, &liveSort);
-            NSTimer *liveTimer = ApolloFTDebugLiveTimer(tab.commentsVC);
+            BOOL liveSortSet = tab.liveVC && ApolloReadOptionalEnumIvar(tab.liveVC, "currentSort", &liveSort);
+            NSTimer *liveTimer = tab.isFeed ? nil : ApolloFTDebugLiveTimer(tab.liveVC);
+            NSString *(^sortName)(int64_t) = ^NSString *(int64_t raw) {
+                return tab.isFeed ? [NSString stringWithFormat:@"feed%lld", (long long)raw] : ApolloCommentSortName(raw);
+            };
             ApolloLog(@"[FloatingTabs][debug]   [%ld] %@ r/%@ side=%ld yFrac=%.3f tucked=%d stack=%@/%ld vc=%d onscreen=%d sort=%@ remembered=%@ live=%@ snap=%d center=(%.0f,%.0f) face=%@ badge=%@",
                       (long)i, tab.linkKey, tab.subreddit, (long)tab.side, tab.yFrac, tab.tucked,
                       tab.stackID ?: @"-", (long)tab.stackOrder,
-                      tab.commentsVC != nil, tab.commentsVC.viewLoaded && tab.commentsVC.view.window != nil,
-                      liveSortSet ? ApolloCommentSortName(liveSort) : @"-",
-                      tab.rememberedSort ? ApolloCommentSortName(tab.rememberedSort) : @"-",
+                      tab.liveVC != nil, tab.liveVC.viewIfLoaded.window != nil,
+                      liveSortSet ? sortName(liveSort) : @"-",
+                      tab.rememberedSort ? sortName(tab.rememberedSort) : @"-",
                       liveTimer ? [NSString stringWithFormat:@"%.0fs%s", liveTimer.timeInterval, liveTimer.valid ? "" : "(invalid)"] : @"-",
                       tab.snapshot != nil,
                       bubble.center.x, bubble.center.y,
@@ -2903,6 +3165,8 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
         [[ApolloFloatingTabsController shared] restoreSavedTabsIfNeeded];
     }];
 
+    ApolloFloatingTabsActivity.log = ^(NSString *line) { ApolloLog(@"[FloatingTabs] %@", line); };
+
     // A sort picked on a tabbed screen that is still on view is only folded in
     // at persist time; do that before a suspend (and a possible kill) loses it.
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification
@@ -2910,6 +3174,7 @@ void ApolloFloatingTabsDebugCommand(NSString *payload) {
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
         [[ApolloFloatingTabsController sharedIfExists] persist];
+        [[ApolloFloatingTabsController sharedIfExists] showTabsOutside];
     }];
 
     ApolloLog(@"[FloatingTabs] Module loaded; menu spec registered");

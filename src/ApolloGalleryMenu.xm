@@ -157,24 +157,6 @@ static NSString *ApolloGalleryMenuSourceDescription(NSString *listingIdentifier)
 
 #pragma mark - Source sort inheritance
 
-// Apollo's PostsViewController keeps its active listing sort in Swift
-// optional-enum ivars — `currentSort` (RDKLinkSortingMethod?) and
-// `currentTimeSort` (RDKTimeSortingMethod?): Int64 raw at +0, is-nil byte at
-// +8. Same Optional layout ApolloPerPostCommentSort reads on the comments
-// screen; reads are defensive so a layout surprise just means "nothing to
-// inherit".
-static BOOL ApolloGalleryMenuReadOptionalEnumIvar(id object, const char *name, int64_t *outRaw) {
-    ptrdiff_t offset = ApolloIvarOffset(object_getClass(object), name);
-    if (offset < 0) return NO;
-    if ((size_t)(offset + 9) > class_getInstanceSize(object_getClass(object))) return NO;
-    const uint8_t *base = (const uint8_t *)(__bridge const void *)object;
-    if ((*(base + offset + 8)) & 0x1) return NO;   // Optional is .none
-    int64_t raw = 0;
-    memcpy(&raw, base + offset, sizeof(raw));
-    if (outRaw) *outRaw = raw;
-    return YES;
-}
-
 // RDKLinkSortingMethod raw → gallery sort. Raw values measured in the
 // simulator by flipping Apollo's own sort menu and logging the ivar
 // (2026-08-14, r/aww): hot=1, best=2, new=3, rising=4, controversial=5,
@@ -209,9 +191,11 @@ static NSNumber *ApolloGalleryMenuTopWindowForTimeSortRaw(int64_t raw) {
     }
 }
 
-// The source feed's sort, mapped for the gallery. Only PostsViewController
-// carries these ivars (profiles have no listing sort to read); everywhere
-// else both out-params stay nil and the gallery opens on its defaults.
+// The source feed's sort, mapped for the gallery: PostsViewController keeps it
+// in the optional-enum ivars `currentSort` (RDKLinkSortingMethod?) and
+// `currentTimeSort` (RDKTimeSortingMethod?). Only that class carries them
+// (profiles have no listing sort to read); everywhere else both out-params stay
+// nil and the gallery opens on its defaults.
 static void ApolloGalleryMenuResolveInheritedSort(UIViewController *owner,
                                                   NSNumber **outSort,
                                                   NSNumber **outWindow) {
@@ -221,11 +205,11 @@ static void ApolloGalleryMenuResolveInheritedSort(UIViewController *owner,
     if (!postsClass || ![owner isKindOfClass:postsClass]) return;
 
     int64_t sortRaw = 0;
-    if (!ApolloGalleryMenuReadOptionalEnumIvar(owner, "currentSort", &sortRaw)) return;
+    if (!ApolloReadOptionalEnumIvar(owner, "currentSort", &sortRaw)) return;
     NSNumber *sort = ApolloGalleryMenuGallerySortForLinkSortRaw(sortRaw);
 
     int64_t timeRaw = 0;
-    BOOL hasTime = ApolloGalleryMenuReadOptionalEnumIvar(owner, "currentTimeSort", &timeRaw);
+    BOOL hasTime = ApolloReadOptionalEnumIvar(owner, "currentTimeSort", &timeRaw);
     NSNumber *window = hasTime ? ApolloGalleryMenuTopWindowForTimeSortRaw(timeRaw) : nil;
 
     ApolloLog(@"[GalleryMenu] source sort raw=%lld timeRaw=%lld -> gallery sort=%@ window=%@",
