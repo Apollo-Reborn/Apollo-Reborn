@@ -562,7 +562,8 @@ static void LGNoteWhetherSystemReportsIconName(void) {
     if (!recorded) ApolloLog(@"[LGIconPicker] iOS doesn't report the applied icon's name on this install");
 }
 
-// nil (Default) clears the record.
+// nil (Default) clears the record, and the unreported one with it: a backup
+// restored later can name that icon again while the home screen shows Default.
 static void LGPersistAppliedIconName(NSString *name) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (name.length) {
@@ -571,7 +572,10 @@ static void LGPersistAppliedIconName(NSString *name) {
         [defaults removeObjectForKey:kLGAppliedIconNameDefaultsKey];
     }
     sLGIconAppliedThisProcess = name.length ? ApolloLGCanonicalAlternateIconName(name) : nil;
-    if (!name.length) return;
+    if (!name.length) {
+        [NSFileManager.defaultManager removeItemAtPath:LGUnreportedIconMarkerPath() error:NULL];
+        return;
+    }
     // After the setter's completion has returned, so iOS's record is settled.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LGNoteWhetherSystemReportsIconName();
