@@ -6,6 +6,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloNitterInstances.h"
+#import "ApolloSwiftRuntime.h"
 #import "Tweak.h"
 #import "UIWindow+Apollo.h"
 #import "UserDefaultConstants.h"
@@ -576,6 +577,28 @@ static BOOL ApolloTryOpenYouTubePostThumbnailAsWebLink(RDKLink *link) {
     return ApolloTryOpenYouTubeAsWebLink(link.URL);
 }
 
+// Apollo's own tap on a post's media or link ends in its action taker marking the
+// post read: the read list (Recently Read, hiding read posts), then the dimmed
+// title. A tap answered here instead has to do that too. The step is a private
+// Swift function (sub_100324a84), and this delegate method of the taker is exactly
+// one call to it: it ignores its arguments (0x10033fd48 in Ghidra). It keeps to
+// Disable Marking Posts Read and takes a crosspost's own post, not the one inside.
+// `node` is the tapped node; only a post's has a taker, so any other is left alone.
+static void ApolloMarkTappedPostRead(id node) {
+    static Class mediaClass, compactClass, takerClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        mediaClass = objc_getClass("_TtC6Apollo13RichMediaNode");
+        compactClass = objc_getClass("_TtC6Apollo19CompactPostCellNode");
+        takerClass = objc_getClass("_TtC6Apollo19PostCellActionTaker");
+    });
+    if (![node isKindOfClass:mediaClass] && ![node isKindOfClass:compactClass]) return;
+    id taker = ApolloReadSwiftWeakObjectIvar(node, "actionDelegate");
+    SEL markRead = @selector(contextMenuInteraction:willDisplayMenuForConfiguration:animator:);
+    if (![taker isKindOfClass:takerClass] || ![taker respondsToSelector:markRead]) return;
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(taker, markRead, nil, nil, nil);
+}
+
 // Unified entry point used by every tappable-link handler: route the link to its
 // dedicated app / preferred browser. Steam keeps its own helper (it normalizes the
 // host first); GitHub / Bluesky use the generic Universal Links opener; X/Twitter
@@ -591,7 +614,6 @@ static BOOL ApolloTryOpenInDedicatedApp(NSURL *url, void (^fallbackHandler)(void
         ApolloTryOpenViaUniversalLink(url, @"Bluesky", @"OpenLinksInBlueskyApp", fallbackHandler)) return YES;
     if (ApolloIsTwitterHost(host) &&
         (ApolloTryOpenTwitterViaNitter(url) || ApolloTryOpenTwitterInApp(url))) return YES;
-    if (ApolloTryOpenYouTubeAsWebLink(url)) return YES;
     return NO;
 }
 
@@ -939,6 +961,10 @@ static void ApolloHandleTappedLinkURL(id owner, NSURL *tappedURL, void (^handler
     void (^openNormalized)(void) = ^{ openURL(url); };
     // Steam store links: deep link to Steam app if enabled, fall back to normal handling
     if (ApolloTryOpenInDedicatedApp(url, openNormalized)) return;
+    if (ApolloTryOpenYouTubeAsWebLink(url)) {
+        ApolloMarkTappedPostRead(owner);
+        return;
+    }
     TryResolveShareUrl([url absoluteString], ^(NSString *resolvedURL) {
         openURL([NSURL URLWithString:resolvedURL]);
     }, openNormalized);
@@ -947,6 +973,10 @@ static void ApolloHandleTappedLinkURL(id owner, NSURL *tappedURL, void (^handler
 static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^handler)(void)) {
     void (^orig)(void) = ^{ (void)owner; handler(); };
     if (ApolloTryOpenInDedicatedApp([NSURL URLWithString:urlString], orig)) return;
+    if (ApolloTryOpenYouTubeAsWebLink([NSURL URLWithString:urlString])) {
+        ApolloMarkTappedPostRead(owner);
+        return;
+    }
 
     NSString *normalizedURL = ApolloNormalizeLinkURLString(urlString);
     if (normalizedURL) {
@@ -1037,8 +1067,11 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 // Large-card link-post thumbnail; see ApolloTryOpenLinkPostThumbnailViaNitter.
 - (void)thumbnailTappedWithSender:(id)sender {
     if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
-    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) return;
-    if (ApolloYouTubeInPostPlay(self)) return; // YouTube set to Play in Post
+    // YouTube set to Off, or to Play in Post
+    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link")) || ApolloYouTubeInPostPlay(self)) {
+        ApolloMarkTappedPostRead(self);
+        return;
+    }
     %orig;
 }
 
@@ -1051,7 +1084,10 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 
 - (void)thumbnailTappedWithSender:(id)sender {
     if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
-    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) return;
+    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) {
+        ApolloMarkTappedPostRead(self);
+        return;
+    }
     %orig;
 }
 
