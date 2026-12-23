@@ -4566,7 +4566,10 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
     BOOL otherAppAudio = PiPOtherAppIsPlayingAudio();
     BOOL cardResumes = self.active && self.resumeOnForeground;
     BOOL cardHadSound = self.sessionClaimedAudibly && !self.player.muted;
-    if (cardResumes && !ApolloPiPMayResumeWithSound(cardHadSound, otherAppAudio)) {
+    ApolloYouTubePostPlayer *youTube = PiPYouTubePlayer(self.player);
+    BOOL cardMayResume = youTube ? [youTube mayPlayOnByItself]
+                                 : ApolloPiPMayResumeWithSound(cardHadSound, otherAppAudio);
+    if (cardResumes && !cardMayResume) {
         // Playing on would stop the music or podcast the user started meanwhile.
         // The card's play button takes the sound back (-playPauseTapped).
         ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the card stays paused");

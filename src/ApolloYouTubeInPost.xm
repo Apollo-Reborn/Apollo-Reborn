@@ -66,6 +66,8 @@ static const CFTimeInterval kYTPostLayoutSettle = 1.0;
 static const CFTimeInterval kYTPostCellGoneGrace = 0.2;
 // A video whose post is nowhere on screen ends after this long.
 static const CFTimeInterval kYTPostHiddenLimit = 120.0;
+// How long after a pause other audio is not asked about (-mayPlayOnByItself).
+static const CFTimeInterval kYTPostOwnAudioFade = 2.0;
 // Still not playing this long after the page is ready: start the <video> itself.
 static const NSTimeInterval kYTPostAutoplayRetry = 1.5;
 // How often a video that has not started is checked for being stuck, and how many
@@ -166,10 +168,15 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
 - (UIView *)still;
 // Holds a still over the web view while it changes places.
 - (void)coverMoveWithStill:(UIView *)still;
+// Keeps the current frame over the web view until it plays again. iOS drops the
+// web view's picture while the app is away, and a paused video does not redraw it.
+- (void)holdFrame;
+- (void)releaseFrame;
 @end
 
 @implementation ApolloYTPostVideoView {
     UIView *_cover;
+    UIView *_heldFrame;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -217,6 +224,24 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
     });
 }
 
+- (void)holdFrame {
+    UIView *still = [self still];
+    if (!still) return;
+    [_heldFrame removeFromSuperview];
+    _heldFrame = still;
+    still.frame = self.bounds;
+    [self insertSubview:still belowSubview:self.poster];
+}
+
+- (void)releaseFrame {
+    UIView *still = _heldFrame;
+    if (!still) return;
+    _heldFrame = nil;
+    [UIView animateWithDuration:0.1 animations:^{ still.alpha = 0; } completion:^(__unused BOOL finished) {
+        [still removeFromSuperview];
+    }];
+}
+
 - (void)setWebView:(WKWebView *)webView {
     _webView = webView;
     [self insertSubview:webView atIndex:0];
@@ -227,6 +252,7 @@ static NSString *ApolloYTPostPage(NSString *videoID, NSInteger start) {
     self.webView.frame = self.bounds;
     self.poster.frame = self.bounds;
     _cover.frame = self.bounds;
+    _heldFrame.frame = self.bounds;
     self.spinner.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 }
 
@@ -424,6 +450,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     NSString *_mode;  // the <video>'s presentation mode
     CFTimeInterval _commandAt;
     CFTimeInterval _pausedAt;
+    CFTimeInterval _quietSince;    // last went from playing to paused
     BOOL _playedInFullscreen;
 
     // Every place this post is on screen: rich media node -> the list it is in.
@@ -617,6 +644,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         [self updateTimeControlStatus];
     } else if ([kind isEqualToString:@"time"] && pair) {
         [self videoIsAt:first of:second];
+        if (_rate != 0) [self.picture releaseFrame]; // it moves again
     } else if ([kind isEqualToString:@"size"] && pair && first > 0 && second > 0) {
         _item.pixelSize = CGSizeMake(first, second);
         CGFloat aspect = first / second;
@@ -874,6 +902,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 }
 
 - (void)setRateValue:(float)rate {
+    if (rate == 0 && _rate != 0) _quietSince = CACurrentMediaTime();
     if (rate != _rate) {
         [self willChangeValueForKey:@"rate"];
         _rate = rate;
@@ -924,6 +953,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 - (void)seekToSeconds:(double)seconds {
     if (!isfinite(seconds) || seconds < 0) seconds = 0;
     _item.seconds = seconds;
+    [self.picture releaseFrame];
     [self run:[NSString stringWithFormat:@"player.seekTo(%.3f, true);", seconds]];
     [self videoIsAt:seconds of:_item.length];
 }
@@ -1194,7 +1224,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
         [self showInHome:home];
         if (_resumeWhenVisible) {
             _resumeWhenVisible = NO;
-            [self play];
+            [self playOnByItself];
         }
         return;
     }
@@ -1254,6 +1284,7 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 // WebKit pauses the page in the background and does not always start it again.
 // Fullscreen is left alone: it can go to system PiP.
 - (void)appDidEnterBackground {
+    if ([_mode isEqualToString:@"inline"]) [self.picture holdFrame];
     if (self.inCard || ![_mode isEqualToString:@"inline"] || _rate == 0) return; // the card has its own rule
     _backgroundPaused = YES;
     [self pause];
@@ -1262,7 +1293,22 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
 - (void)appWillEnterForeground {
     if (!_backgroundPaused) return;
     _backgroundPaused = NO;
-    [self play];
+    [self playOnByItself];
+}
+
+- (BOOL)mayPlayOnByItself {
+    // A video paused a moment ago may itself still count as other audio: WebKit
+    // plays it in a process of its own.
+    if (CACurrentMediaTime() - _quietSince < kYTPostOwnAudioFade) return YES;
+    return ApolloPiPMayResumeWithSound(!_muted, [AVAudioSession sharedInstance].isOtherAudioPlaying);
+}
+
+- (void)playOnByItself {
+    if ([self mayPlayOnByItself]) {
+        [self play];
+        return;
+    }
+    ApolloLog(@"[YTPost] another app is playing audio; stays paused until it is tapped");
 }
 
 - (void)memoryWarning {
