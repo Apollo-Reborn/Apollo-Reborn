@@ -54,9 +54,8 @@ extern BOOL sHolidayHollyFlairsEnabled;
 extern BOOL sHolidayLightsEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
-extern BOOL sShowDeletedComments;
 extern BOOL sTapToRevealDeletedComments;
-extern BOOL sPassiveDeletedComments;
+extern BOOL sPassiveDeletedComments; // Settings > Show Deleted Comments
 extern BOOL sFeedTextPostThumbnails;
 extern BOOL sRestoreReadingSession;
 // Default-on large-feed carousel for Reddit-native multi-image galleries.
@@ -78,8 +77,8 @@ extern BOOL sDevvitInteractivePosts;
 // Sub-toggle: Devvit widgets in large-mode feed cards too (vs comments only).
 // Default on, but only consulted while the master toggle is on.
 extern BOOL sDevvitFeedWidgets;
-// Opt-in (default OFF) chat-heads-style floating post tabs (up to 5 bubbles
-// that keep posts open). See ApolloFloatingTabs.xm.
+// Opt-in (default OFF) chat-heads-style floating tabs (up to 8 bubbles that
+// keep posts and subreddits open). See ApolloFloatingTabs.xm.
 extern BOOL sFloatingPostTabs;
 // Sub-toggle: bubbles released near each other magnetize into a pile (drag
 // moves the pile, tap fans it apart). Default on; only consulted while the
@@ -88,6 +87,9 @@ extern BOOL sFloatingPostTabsMagnet;
 // Sub-toggle: hold a bubble for a peek-and-pop snapshot preview (release
 // opens, slide away cancels). Default on; consulted while the master is on.
 extern BOOL sFloatingPostTabsPreview;
+// Sub-toggle (default OFF): the tabs also show in the Dynamic Island and on the
+// Lock Screen while another app is in front. Consulted while the master is on.
+extern BOOL sFloatingPostTabsOutside;
 extern NSInteger sPreferredGIFFallbackFormat;
 
 extern NSInteger sReadPostMaxCount;

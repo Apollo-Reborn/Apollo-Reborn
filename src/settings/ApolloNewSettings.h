@@ -3,7 +3,8 @@
 
 // A dot in the leading margin of a settings row marks a setting added in an
 // update, and every row on the way to it from Settings. Tapping the setting's
-// own row once clears it and its trail. The list lives in ApolloNewSettings.m.
+// own row once clears it and its trail; a new app icon clears once its pack has
+// been looked at. The list lives in ApolloNewSettings.m.
 //
 // Each settings screen's owner calls ApolloNewSettingsDecorateCell as its rows
 // are displayed: the tweak's own screens through ApolloSettingsTableViewController,
@@ -38,6 +39,14 @@ void ApolloNewSettingsDecorateLabel(UIView *_Nullable view, UILabel *_Nullable l
 
 // The choice titled row on screen was picked: clears it and its trail if it's new.
 void ApolloNewSettingsTitleSelected(NSString *_Nullable screen, NSString *_Nullable row);
+
+// Whether the choice titled row on screen still has its dot.
+BOOL ApolloNewSettingsTitleIsNew(NSString *_Nullable screen, NSString *_Nullable row);
+
+// A screen of choices was looked at and left: clears every new choice on it and
+// their trails. For screens where picking a choice changes something (an icon
+// pack: picking one changes the app icon), so looking is what counts.
+void ApolloNewSettingsScreenSeen(NSString *_Nullable screen);
 
 __END_DECLS
 

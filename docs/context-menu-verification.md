@@ -23,7 +23,8 @@ Each builder's calls to the native action insertion function `0x100795634`
 were inspected, including conditional kind selection. Corrections:
 
 - Feed: remove speculative Trending/Mute/Moderator entries; add Exclude
-  Subscriptions (222).
+  Subscriptions (222). Floating Tabs adds Keep in Floating Tab on every feed but
+  Home while that feature is on.
 - Post: remove Select Text/Copy Text/Block; add Set Flair (47) and Mute/Unmute
   Notifications (251/252).
 - Post (Comments): remove Hide/Copy Text/Moderator; add Set Flair and

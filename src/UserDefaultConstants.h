@@ -260,11 +260,13 @@ static NSString *const UDKeyOpenLinksInBlueskyApp = @"OpenLinksInBlueskyApp";
 static NSString *const UDKeyOpenTwitterLinksViaNitter = @"OpenTwitterLinksViaNitter";
 static NSString *const UDKeyNitterInstanceHost = @"NitterInstanceHost";
 static NSString *const UDKeyCollapsePinnedComments = @"CollapsePinnedComments";
+// The old "Always Show" mode, which looked up every post opened. Only read at
+// launch, to move whoever had it on to the setting below (Tweak.xm).
 static NSString *const UDKeyShowDeletedComments = @"ShowDeletedComments";
 static NSString *const UDKeyTapToRevealDeletedComments = @"TapToRevealDeletedComments";
-// Passive mode: deleted comments stay off globally, but can be turned on for a
-// single comment thread from the comments "..." menu; the per-thread switch
-// resets when that thread is left. See ApolloDeletedCommentsMenu.xm.
+// Show Deleted Comments: puts the item in the comments "..." menu, which turns
+// them on for that one thread until it is left. Named for the "Passive" mode it
+// used to be. See ApolloDeletedCommentsMenu.xm.
 static NSString *const UDKeyPassiveDeletedComments = @"PassiveDeletedComments";
 static NSString *const UDKeyFilterNSFWRecentlyRead = @"FilterNSFWRecentlyRead";
 // Recently Read's own post size (BOOL, compact when YES); unset follows Apollo's.
@@ -976,9 +978,9 @@ static NSString *const UDKeyDevvitInteractivePosts = @"DevvitInteractivePosts";
 // only consulted while DevvitInteractivePosts is on.
 static NSString *const UDKeyDevvitFeedWidgets = @"DevvitFeedWidgets";
 
-// Floating Post Tabs: chat-heads-style bubbles (max 5) that keep posts open
-// for instant return, created from the comments "..." menu. Default OFF
-// (opt-in). See ApolloFloatingTabs.xm.
+// Floating Tabs: chat-heads-style bubbles (max 8) that keep posts and
+// subreddits open for instant return, created from their "..." menus. Default
+// OFF (opt-in). See ApolloFloatingTabs.xm.
 static NSString *const UDKeyFloatingPostTabs = @"FloatingPostTabs";
 // Sub-toggle: bubbles released near each other magnetize into a draggable
 // pile (tap fans it apart). Default ON; only consulted while the master
@@ -989,6 +991,11 @@ static NSString *const UDKeyFloatingPostTabsMagnet = @"FloatingPostTabsMagnet";
 // cancel). Default ON; only consulted while the master toggle is on. Off =
 // long-press does nothing (bubbles only tap and drag).
 static NSString *const UDKeyFloatingPostTabsPreview = @"FloatingPostTabsPreview";
+// Sub-toggle: a Live Activity lists the open tabs in the Dynamic Island and on
+// the Lock Screen while another app is in front. Default OFF (opt-in: the Lock
+// Screen shows the titles); only consulted while the master toggle is on, and
+// only offered where ApolloFloatingTabsOutsideSupported().
+static NSString *const UDKeyFloatingPostTabsOutside = @"FloatingPostTabsOutside";
 // Persisted open tabs (array of dicts: linkKey/permalink/title/subreddit +
 // dock state), rewritten on every tab mutation so bubbles survive relaunch.
 // Deliberately NOT registered with a default — absent means "no tabs".
@@ -1026,6 +1033,14 @@ static NSString *const UDKeyActionMenuLayouts = @"ActionMenuLayouts";
 static NSString *const UDKeyActionMenuLastPresented = @"ActionMenuLastPresented";
 // Posted (object = the context id) whenever a menu's order or hidden set changes.
 static NSString *const ApolloActionMenuLayoutsChangedNotification = @"ApolloActionMenuLayoutsChangedNotification";
+
+// The text editor's toolbar (Apollo Reborn → Interface → Customize Editor
+// Toolbar): { "order": [itemID…], "hidden": [itemID…], "menu": [itemID…] }, each
+// key saved only when it differs from the default. Absent means Apollo's own
+// toolbar, left untouched. Model and item IDs: ApolloEditorToolbarLayout.h.
+static NSString *const UDKeyEditorToolbarLayout = @"EditorToolbarLayout";
+// Whether that screen's preview stays pinned while the list scrolls (default).
+static NSString *const UDKeyEditorToolbarPreviewPinned = @"EditorToolbarPreviewPinned";
 
 // All+ r/all: blend NSFW posts into r/all the way old Reddit's r/all showed
 // them (see ApolloAllPlusNSFW.xm / ApolloAllPlusMerge.m). Opt-in, default OFF.

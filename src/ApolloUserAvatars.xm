@@ -5125,6 +5125,20 @@ static void ApolloProfileScheduleTabAvatarRefresh(NSString *reason) {
     }
 }
 
+// Profile info arrives for every author a feed or thread looks up, so scrolling
+// brings a steady run of updates, and a refresh sets the tab bar's image four
+// times over 1.25 s (#1947). Only the tab account's own info can change its
+// picture. Other accounts' updates still count while that picture is missing:
+// the refresh then retries a lookup that failed, e.g. after launching offline.
+static BOOL ApolloProfileTabAvatarNeedsInfoUpdate(NSString *updatedUsername) {
+    if (!sUseProfileAvatarTabIcon) return NO;
+    UITabBarController *tabs = (UITabBarController *)ApolloMainTabBarController();
+    NSString *username = ApolloProfileTabUsernameForController(tabs);
+    if (username.length == 0 || ApolloAvatarUsernameMatches(updatedUsername, username)) return YES;
+    UITabBarItem *item = ApolloProfileTabItemForController(tabs);
+    return !ApolloAvatarUsernameMatches(objc_getAssociatedObject(item, kApolloProfileTabAppliedUsernameKey), username);
+}
+
 void ApolloRefreshProfileTabAvatarAfterPresentation(void) {
     ApolloProfileScheduleTabAvatarRefresh(@"tab bar presentation restore");
 }
@@ -6335,8 +6349,11 @@ static void ApolloInlineAvatarReapplyAfterModelUpdate(NSString *fullName) {
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        ApolloProfileScheduleTabAvatarRefresh(@"profile info update");
-        ApolloProfileReapplyInfoToAwaitingHeader(note.userInfo[ApolloUserProfileUsernameKey]);
+        NSString *username = note.userInfo[ApolloUserProfileUsernameKey];
+        if (ApolloProfileTabAvatarNeedsInfoUpdate(username)) {
+            ApolloProfileScheduleTabAvatarRefresh(@"profile info update");
+        }
+        ApolloProfileReapplyInfoToAwaitingHeader(username);
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification
                                                       object:nil

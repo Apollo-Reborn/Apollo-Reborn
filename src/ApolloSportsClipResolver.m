@@ -1,7 +1,8 @@
 // ApolloSportsClipResolver.m — see ApolloSportsClipResolver.h.
 //
 // Per-host recipes (all verified live 2026-07-07: https progressive mp4 with
-// embedded aac audio, ranged GETs honored, NO Referer/cookie/UA requirements):
+// embedded aac audio, NO Referer/cookie/UA requirements; re-checked against
+// live r/soccer, r/MMA, r/Boxing and club-sub posts 2026-12-22):
 //   streamin.link/.me/.one/.fun/.top — the filename is predictable from the
 //     clip id (/uploads/<id>.mp4) but the CDN host is not: uploads are spread
 //     across c-cdn and w-cdn and 404 on the host that doesn't hold them
@@ -10,38 +11,43 @@
 //     its cosmetic ?age cache-buster), which is authoritative. Poster
 //     b-cdn…/images/<id>.jpg. og:video:width/height are a fixed 640x360
 //     template value on every clip — never treat them as real dimensions.
-//   streamff.pro/.com/.link — page is a JS SPA and its og:video is broken
+//   streamff.pro/.com/.link/.top — page is a JS SPA and its og:video is broken
 //     (points at the page itself). Authoritative: GET
 //     https://ffedge.streamff.com/share/<id> -> JSON array, [0].external_url.
 //     As of 2026-07 the backing store moved (external_url now points at
 //     cdn.hostedhost.top) and https://storage.streamff.com/<id>.mp4 404s even
 //     for live clips, so external_url is probed first and storage kept only as
 //     a legacy fallback. The site's own share button emits both /v/<id> and
-//     /c/<id> paths. Dead clips: API returns [] at ~2 months, and some expired
+//     /c/<id> paths, and since ~2026-12 its copy button hands out
+//     streamff.top/v/<id> (seen on r/MMA and r/Boxing), which redirects to
+//     the same streamff.com page. Dead clips: API returns [], and some expired
 //     clips 302 to a Cloudflare abuse-placeholder mp4 that would "play" —
 //     detected via the probe's final-URL host.
-//   streamain.com (alias streama.in, its official short/share domain — 301s to
-//     streamain.com with the same id) — highest-volume host. Video URL is
-//     unrelated to the page id; GET https://streamain.com/embed/<id> (small
-//     static HTML) and read the data-link="…" attribute of its <video> tag.
-//     The embed's poster="…" attribute disappeared ~2026-08; the poster now
-//     comes from the watch page's og:image (fetched only when the embed
-//     yields none, in parallel with the mp4 probe and capped at 4s — its
-//     /thumbnails/<unixts>_thumb.jpg name is NOT derivable from the
-//     data-link filename).
-//   bangr.im — og:video = https://cdn.bangr.im/videos/<id>.mp4; predictable URL
-//     used as fallback if the page fetch fails. NOTE: site AND CDN return
-//     410 Gone as of 2026-07-16 (deliberate shutdown); entry kept in case the
-//     domain resurrects — dead clips already surface the player's error state.
+//   streamain.com (alias streama.in, its official short/share domain; posts
+//     use streama.in/<id>/watch) — highest-volume host (r/soccer and the club
+//     subs). Video URL is unrelated to the page id; GET
+//     https://streamain.com/embed/<id> (small static HTML) and read the
+//     data-link="…" attribute of its <video> tag. Since ~2026-12 that is a
+//     PRESIGNED S3 GET URL (s3.us-east-1.wasabisys.com, X-Amz-Expires=21600):
+//     HEAD answers 403 on it, so the probe must GET (see SCProbeVideoURL),
+//     and the link stops working ~6 h after the embed was read. The embed's
+//     poster="…" attribute disappeared ~2026-08; the poster now comes from
+//     the canonical watch page's og:image (fetched only when the embed
+//     yields none, in parallel with the mp4 probe and capped at 4s). A bare
+//     streama.in/<id> now 301s to streamain.com/<id>, a 404, so the watch
+//     page is always built as streamain.com/en/<id>/watch.
 //   dubz.link/.co — no og:video; predictable CDN URL, but WHICH CDN is keyed on
 //     the URL shape (verified 2026-08-14): /c/<id> clips live on
 //     cdn.makevos.com/videos/<id>.mp4 and /v/<id> clips on
 //     cdn.squeelab.com/guest/videos/<id>.mp4 — strictly disjoint id sets, and
 //     the wrong CDN answers 500. The shape picks the primary; the other CDN
 //     stays as a fallback in case the split shifts again. NOTE: squeelab
-//     ignores Range headers, so the probe uses HEAD only.
+//     ignores Range headers; the probe stops at the response headers, so
+//     that never streams the file.
 //   dropr.co — og:video -> cdn.dropr.co/<unrelated-16hex>.(mp4|mov); a dead or
 //     still-encoding clip serves an og:video-less "Video is processing" page.
+//     2026-12-22: the whole site answers 500 "Database connection failed",
+//     so every dropr clip resolves dead until it comes back.
 //   bdata-producedclips.mlb.com / mlb-cuts-diamond.mlb.com — the post URL IS
 //     the mp4 (Apollo has no generic direct-.mp4 case; it's imgur-locked).
 //     cuts-diamond URLs are deep /FORGE/<y>/<y-m>/<d>/<name>_<bitrate>K.mp4
@@ -54,6 +60,9 @@
 // survive >=1 month; streamff now purges after ~3 DAYS (share API returns []),
 // so most non-fresh streamff posts resolve dead — that's the host, not a
 // recipe break.
+//
+// Removed: bangr.im (site and CDN 410 Gone since 2026-07-16, still on
+// 2026-12-22). Its links are ordinary link cards again.
 
 #import "ApolloSportsClipResolver.h"
 #import "ApolloCommon.h"
@@ -66,7 +75,6 @@ typedef NS_ENUM(NSInteger, SCHostKind) {
     SCHostStreamin,
     SCHostStreamff,
     SCHostStreamain,
-    SCHostBangr,
     SCHostDubz,
     SCHostDropr,
     SCHostMLBDirect,
@@ -87,9 +95,9 @@ static SCHostKind SCKindForHost(NSString *host) {
             @"streamff.pro":  @(SCHostStreamff),
             @"streamff.com":  @(SCHostStreamff),
             @"streamff.link": @(SCHostStreamff),
+            @"streamff.top":  @(SCHostStreamff),
             @"streamain.com": @(SCHostStreamain),
             @"streama.in":    @(SCHostStreamain),
-            @"bangr.im":      @(SCHostBangr),
             @"dubz.link":     @(SCHostDubz),
             @"dubz.co":       @(SCHostDubz),
             @"dubz.live":     @(SCHostDubz),
@@ -135,9 +143,8 @@ static NSString *const kSCStreamablePatternWithQuery =
 static NSString *const kSCWidenedStreamablePattern =
     @"^(?:(?:https?:)?//)?(?:www\\.)?(?:"
     @"streamable\\.com/(?:edit/)?"
-    @"|streamff\\.(?:pro|com|link)/[vc]/"
+    @"|streamff\\.(?:pro|com|link|top)/[vc]/"
     @"|streamin\\.(?:link|me|one|fun|top)/v/"
-    @"|bangr\\.im/v/"
     @"|dubz\\.(?:link|co|live)/(?:[vc]/)?"
     @"|dropr\\.co/v/"
     @"|(?:streamain\\.com|streama\\.in)/(?:[a-z]{2}/)?"
@@ -256,14 +263,97 @@ static void SCFetch(NSURL *url, NSString *method, void (^cb)(NSData *data, NSHTT
     SCFetchWithTimeout(url, method, 12.0, cb);
 }
 
-// Validates that a candidate video URL actually serves: 2xx after redirects AND
-// the final host isn't a takedown placeholder (streamff redirects dead clips to
-// a "cloudflare-terms-of-service-abuse.com" mp4 that would otherwise play).
-// HEAD, not a ranged GET — the dubz CDN ignores Range and would stream the
-// whole file.
+// The probe asks the way the player will: a GET for the first two bytes.
+// HEAD used to be the probe, but streamain's data-link is now a presigned S3
+// URL (s3.*.wasabisys.com, 2026-12) whose signature covers the HTTP method,
+// so HEAD answers 403 for a clip a GET plays fine, and every streamain clip
+// fell back to a link card. A plain ranged GET isn't enough on its own either:
+// the dubz squeelab CDN ignores Range and would stream the whole file. So the
+// probe session's delegate keeps the response headers and cancels each task
+// the moment they arrive; no body is ever read, whatever the server does
+// with Range.
+@interface ApolloSportsClipProbeDelegate : NSObject <NSURLSessionDataDelegate>
+- (void)setCallback:(void (^)(NSHTTPURLResponse *http))cb forTask:(NSURLSessionTask *)task;
+@end
+
+@implementation ApolloSportsClipProbeDelegate {
+    NSLock *_lock;
+    NSMutableDictionary<NSNumber *, void (^)(NSHTTPURLResponse *)> *_callbacks;
+    NSMutableDictionary<NSNumber *, NSHTTPURLResponse *> *_responses;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _lock = [NSLock new];
+        _callbacks = [NSMutableDictionary dictionary];
+        _responses = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
+
+- (void)setCallback:(void (^)(NSHTTPURLResponse *))cb forTask:(NSURLSessionTask *)task {
+    [_lock lock];
+    _callbacks[@(task.taskIdentifier)] = [cb copy];
+    [_lock unlock];
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+        [_lock lock];
+        _responses[@(dataTask.taskIdentifier)] = (NSHTTPURLResponse *)response;
+        [_lock unlock];
+    }
+    // Headers are all the probe needs. Cancelling here finishes the task
+    // with NSURLErrorCancelled; the kept response is what gets reported.
+    completionHandler(NSURLSessionResponseCancel);
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+didCompleteWithError:(NSError *)error {
+    NSNumber *key = @(task.taskIdentifier);
+    [_lock lock];
+    void (^cb)(NSHTTPURLResponse *) = _callbacks[key];
+    NSHTTPURLResponse *http = _responses[key];
+    [_callbacks removeObjectForKey:key];
+    [_responses removeObjectForKey:key];
+    [_lock unlock];
+    if (cb) cb(http);
+}
+
+@end
+
+static void SCProbeFetch(NSURL *url, void (^cb)(NSHTTPURLResponse *http)) {
+    static NSURLSession *session;
+    static ApolloSportsClipProbeDelegate *delegate;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        delegate = [ApolloSportsClipProbeDelegate new];
+        NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        config.URLCache = nil;
+        config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        NSOperationQueue *queue = [NSOperationQueue new];
+        queue.maxConcurrentOperationCount = 1;
+        queue.name = @"ApolloSportsClips.probe";
+        session = [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:queue];
+    });
+    NSMutableURLRequest *req = SCRequest(url, @"GET", 12.0);
+    [req setValue:@"bytes=0-1" forHTTPHeaderField:@"Range"];
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:req];
+    [delegate setCallback:cb forTask:task];
+    [task resume];
+}
+
+// Validates that a candidate video URL actually serves: 2xx (200, or 206 for
+// the ranged GET) after redirects AND the final host isn't a takedown
+// placeholder (streamff redirects dead clips to a
+// "cloudflare-terms-of-service-abuse.com" mp4 that would otherwise play).
 static void SCProbeVideoURL(NSURL *url, void (^cb)(BOOL ok)) {
     if (!url) { cb(NO); return; }
-    SCFetch(url, @"HEAD", ^(NSData *data, NSHTTPURLResponse *http) {
+    SCProbeFetch(url, ^(NSHTTPURLResponse *http) {
         BOOL ok = http && http.statusCode >= 200 && http.statusCode < 300;
         NSString *finalHost = http.URL.host.lowercaseString ?: @"";
         if (ok && [finalHost rangeOfString:@"cloudflare-terms-of-service-abuse"].location != NSNotFound) {
@@ -503,7 +593,7 @@ static void SCResolveStreamff(NSString *clipID, void (^completion)(NSDictionary 
 // /thumbnails/<unixts>_thumb.jpg name isn't derivable from the data-link
 // filename, so a second fetch is the only source). Poster failure never
 // blocks playback.
-static void SCResolveStreamain(NSString *clipID, NSString *originalURL, void (^completion)(NSDictionary *)) {
+static void SCResolveStreamain(NSString *clipID, void (^completion)(NSDictionary *)) {
     NSURL *embed = [NSURL URLWithString:[NSString stringWithFormat:@"https://streamain.com/embed/%@", clipID]];
     SCFetch(embed, @"GET", ^(NSData *data, NSHTTPURLResponse *http) {
         NSString *html = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
@@ -531,9 +621,11 @@ static void SCResolveStreamain(NSString *clipID, NSString *originalURL, void (^c
         // all in practice. Typical cost over probe-only is one overlapping
         // page RTT (~150ms); a dead watch page costs 4s once per clip per
         // 10-minute cache window, then never blocks playback again.
-        // A streama.in original 301s to the watch page; NSURLSession follows it.
-        NSURL *watch = SCURLFromString(originalURL)
-            ?: [NSURL URLWithString:[NSString stringWithFormat:@"https://streamain.com/en/%@/watch", clipID]];
+        // Always the canonical watch page, never the posted URL: a
+        // streama.in/<id> short link now 301s to streamain.com/<id>, which
+        // is a 404 (checked 2026-12-22), so the poster was lost on exactly
+        // the links r/soccer posts most.
+        NSURL *watch = [NSURL URLWithString:[NSString stringWithFormat:@"https://streamain.com/en/%@/watch", clipID]];
         dispatch_group_t group = dispatch_group_create();
         __block NSURL *ogPoster = nil;
         __block BOOL probeOK = NO;
@@ -553,21 +645,6 @@ static void SCResolveStreamain(NSString *clipID, NSString *originalURL, void (^c
             ApolloLog(@"[SportsClips] streamain resolved mp4=%@ poster=%@", mp4.absoluteString, ogPoster ? @"yes" : @"no");
             completion(SCStreamableJSON(mp4, ogPoster, 0, 0, 0));
         });
-    });
-}
-
-// bangr: og:video is reliable; the predictable CDN URL covers a page-fetch miss.
-static void SCResolveBangr(NSString *clipID, void (^completion)(NSDictionary *)) {
-    NSURL *page = [NSURL URLWithString:[@"https://bangr.im/v/" stringByAppendingString:clipID]];
-    SCFetch(page, @"GET", ^(NSData *data, NSHTTPURLResponse *http) {
-        NSString *html = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-        NSURL *mp4 = SCURLFromString(SCMetaContent(html, @"og:video:secure_url"))
-            ?: SCURLFromString(SCMetaContent(html, @"og:video"))
-            ?: [NSURL URLWithString:[NSString stringWithFormat:@"https://cdn.bangr.im/videos/%@.mp4", clipID]];
-        NSURL *poster = SCURLFromString(SCMetaContent(html, @"og:image"));
-        double w = [SCMetaContent(html, @"og:video:width") doubleValue];
-        double h = [SCMetaContent(html, @"og:video:height") doubleValue];
-        SCFinishWithCandidate(@"bangr", mp4, poster, w, h, 0, completion);
     });
 }
 
@@ -650,8 +727,7 @@ static void SCResolveKindAndID(SCHostKind kind, NSString *clipID, NSString *orig
     switch (kind) {
         case SCHostStreamin:  SCResolveStreamin(clipID, originalURL, cacheAndComplete); break;
         case SCHostStreamff:  SCResolveStreamff(clipID, cacheAndComplete); break;
-        case SCHostStreamain: SCResolveStreamain(clipID, originalURL, cacheAndComplete); break;
-        case SCHostBangr:     SCResolveBangr(clipID, cacheAndComplete); break;
+        case SCHostStreamain: SCResolveStreamain(clipID, cacheAndComplete); break;
         case SCHostDubz:      SCResolveDubz(clipID, originalURL, cacheAndComplete); break;
         case SCHostDropr:     SCResolveDropr(clipID, originalURL, cacheAndComplete); break;
         case SCHostMLBDirect: SCResolveMLBDirect(originalURL, cacheAndComplete); break;

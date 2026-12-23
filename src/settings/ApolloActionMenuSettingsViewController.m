@@ -3,6 +3,7 @@
 #import "ApolloActionMenuLayout.h"
 #import "ApolloCommon.h"
 #import "ApolloNativeActionMenus.h"
+#import "ApolloReorderItemCell.h"
 #import "ApolloSettingsForm.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
@@ -379,106 +380,6 @@ static NSArray<ApolloAMPreviewRow *> *ApolloAMLegacyPreviewRows(ApolloActionMenu
     return [native arrayByAddingObjectsFromArray:tweak];
 }
 
-#pragma mark - Item row cell
-
-// One catalogue item: its menu icon, its title, and at the trailing edge a
-// checkmark (checked = shown; tap the row to flip it) with the drag grip to
-// its right. Both sit in one accessory view so UIKit keeps their native
-// trailing placement; the All overview, which never reorders, drops the grip
-// from it. A hidden item dims its icon and title and loses its checkmark but
-// stays in the list, so it can be dragged and checked again any time.
-@interface ApolloAMItemCell : UITableViewCell
-@property (nonatomic, copy) NSString *itemID;
-@property (nonatomic, strong, readonly) UIImageView *checkmark;
-@property (nonatomic, strong, readonly) UIImageView *grip;
-@property (nonatomic) BOOL showsGrip;
-@property (nonatomic) BOOL reservesGripSpace;
-@end
-
-static const CGFloat kApolloAMCheckmarkWidth = 22.0;
-static const CGFloat kApolloAMGripWidth = 24.0;
-static const CGFloat kApolloAMAccessoryGap = 14.0;
-static const CGFloat kApolloAMAccessoryHeight = 28.0;
-
-@implementation ApolloAMItemCell {
-    UIView *_accessory;
-}
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
-    self = [super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseIdentifier];
-    if (!self) return nil;
-    self.detailTextLabel.font = [UIFont systemFontOfSize:12.0];
-    UIImageSymbolConfiguration *checkConfiguration =
-        [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
-    _checkmark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark" withConfiguration:checkConfiguration]];
-    _checkmark.contentMode = UIViewContentModeCenter;
-    UIImageSymbolConfiguration *gripConfiguration =
-        [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightMedium];
-    _grip = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"line.horizontal.3" withConfiguration:gripConfiguration]];
-    _grip.tintColor = UIColor.tertiaryLabelColor;
-    _grip.contentMode = UIViewContentModeCenter;
-    _accessory = [[UIView alloc] initWithFrame:CGRectZero];
-    [_accessory addSubview:_checkmark];
-    [_accessory addSubview:_grip];
-    self.accessoryView = _accessory;
-    _showsGrip = YES;
-    _reservesGripSpace = NO;
-    [self layoutAccessory];
-    self.imageView.contentMode = UIViewContentModeCenter;
-    self.textLabel.numberOfLines = 1;
-    self.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    return self;
-}
-
-- (void)setShowsGrip:(BOOL)showsGrip {
-    if (_showsGrip == showsGrip) return;
-    _showsGrip = showsGrip;
-    [self layoutAccessory];
-}
-
-- (void)setReservesGripSpace:(BOOL)reservesGripSpace {
-    if (_reservesGripSpace == reservesGripSpace) return;
-    _reservesGripSpace = reservesGripSpace;
-    [self layoutAccessory];
-}
-
-// The accessory view's bounds drive UIKit's trailing placement, so it is
-// sized here (never from layoutSubviews) whenever the grip or its reserved
-// space changes.
-- (void)layoutAccessory {
-    BOOL hasGripSlot = self.showsGrip || self.reservesGripSpace;
-    CGFloat width = kApolloAMCheckmarkWidth + (hasGripSlot ? kApolloAMAccessoryGap + kApolloAMGripWidth : 0.0);
-    _accessory.bounds = CGRectMake(0.0, 0.0, width, kApolloAMAccessoryHeight);
-    self.checkmark.frame = CGRectMake(0.0, 0.0, kApolloAMCheckmarkWidth, kApolloAMAccessoryHeight);
-    self.grip.frame = CGRectMake(width - kApolloAMGripWidth, 0.0, kApolloAMGripWidth, kApolloAMAccessoryHeight);
-    self.grip.hidden = !self.showsGrip;
-    [self setNeedsLayout];
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGRect content = self.contentView.bounds;
-    // Apollo's option-* art is a mixed bag of shapes; a fixed 28pt box keeps
-    // every title on the same column.
-    CGRect imageFrame = self.imageView.frame;
-    imageFrame.size = CGSizeMake(28.0, 28.0);
-    imageFrame.origin.y = round((CGRectGetHeight(content) - 28.0) / 2.0);
-    self.imageView.frame = imageFrame;
-    // UIKit already keeps the content area clear of the accessory view.
-    CGRect textFrame = self.textLabel.frame;
-    textFrame.origin.x = CGRectGetMaxX(imageFrame) + 12.0;
-    textFrame.size.width = MAX(0.0, CGRectGetMaxX(content) - 8.0 - CGRectGetMinX(textFrame));
-    self.textLabel.frame = textFrame;
-    CGRect detailFrame = self.detailTextLabel.frame;
-    detailFrame.origin.x = textFrame.origin.x;
-    self.detailTextLabel.frame = detailFrame;
-    // The theme pass tints every image view in the cell with the accent; the
-    // grip is chrome, not content (the checkmark IS accent-coloured).
-    self.grip.tintColor = UIColor.tertiaryLabelColor;
-}
-
-@end
-
 #pragma mark - The screen
 
 @interface ApolloActionMenuEditorViewController () <UITableViewDragDelegate, UITableViewDropDelegate>
@@ -486,7 +387,7 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
 @property (nonatomic, strong) UIBarButtonItem *previewButton;
 // Exact item-row heights (see itemRowHeightForItem:).
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *itemRowHeights;
-@property (nonatomic, strong) ApolloAMItemCell *measuringItemCell;
+@property (nonatomic, strong) ApolloReorderItemCell *measuringItemCell;
 @end
 
 @implementation ApolloActionMenuEditorViewController
@@ -766,7 +667,7 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
 }
 
 // Everything an item row shows, on a reused cell and on the measuring one alike.
-- (void)configureItemCell:(ApolloAMItemCell *)cell forItem:(ApolloActionMenuItem *)item {
+- (void)configureItemCell:(ApolloReorderItemCell *)cell forItem:(ApolloActionMenuItem *)item {
     cell.itemID = item.itemID;
     cell.textLabel.text = item.title;
     cell.imageView.image = [item icon];
@@ -781,8 +682,8 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
 
 - (UITableViewCell *)itemCellForItem:(ApolloActionMenuItem *)item inTable:(UITableView *)tableView {
     static NSString *const reuseID = @"Cell_ActionMenuItem";
-    ApolloAMItemCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
-    if (!cell) cell = [[ApolloAMItemCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
+    ApolloReorderItemCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
+    if (!cell) cell = [[ApolloReorderItemCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
     [self configureItemCell:cell forItem:item];
     return cell;
 }
@@ -807,9 +708,9 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
     if (width <= 0.0) return UITableViewAutomaticDimension;
 
     if (!self.measuringItemCell) {
-        self.measuringItemCell = [[ApolloAMItemCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        self.measuringItemCell = [[ApolloReorderItemCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     }
-    ApolloAMItemCell *cell = self.measuringItemCell;
+    ApolloReorderItemCell *cell = self.measuringItemCell;
     [self configureItemCell:cell forItem:item];
     // The fonts the table's typography pass gives every row, from scratch so
     // a text size change since the last measurement is picked up.
@@ -827,12 +728,7 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
     NSNumber *cached = self.itemRowHeights[key];
     if (cached) return cached.doubleValue;
 
-    cell.bounds = CGRectMake(0.0, 0.0, width, 100.0);
-    [cell setNeedsLayout];
-    [cell layoutIfNeeded];
-    CGFloat height = ceil([cell systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
-                                  withHorizontalFittingPriority:UILayoutPriorityRequired
-                                        verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height);
+    CGFloat height = [cell fittedHeightForWidth:width];
     if (height <= 0.0) return UITableViewAutomaticDimension;
     if (!self.itemRowHeights) self.itemRowHeights = [NSMutableDictionary dictionary];
     self.itemRowHeights[key] = @(height);
@@ -846,7 +742,7 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
 // re-resolves estimates above the viewport (both seen in device recordings of
 // the earlier switch rows, 2026-09-14/15). Animatable, so a caller may wrap it
 // in a UIView animation: the checkmark fades, the rest applies at once.
-- (void)styleItemCell:(ApolloAMItemCell *)cell forItem:(ApolloActionMenuItem *)item hidden:(BOOL)hidden {
+- (void)styleItemCell:(ApolloReorderItemCell *)cell forItem:(ApolloActionMenuItem *)item hidden:(BOOL)hidden {
     // A row Apollo only offers sometimes says so — unless this user's menu
     // offered it last time (a moderator's Moderator row, say). Same rule the
     // ••• preview dims by.
@@ -881,18 +777,9 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
     cell.detailTextLabel.numberOfLines = 0;
     cell.detailTextLabel.lineBreakMode = NSLineBreakByWordWrapping;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    UIColor *accent = [self apollo_themeAccentColor] ?: ApolloThemeAccentColor() ?: self.view.tintColor;
-    cell.checkmark.tintColor = accent;
-    cell.checkmark.alpha = hidden ? 0.0 : 1.0;
-    // Reuse pool: set BOTH states explicitly. A hidden row's label is disabled
-    // (the theme pass leaves disabled labels alone, so the dim survives it);
-    // a shown row is re-enabled, reset to the plain label colour and marked
-    // for the theme's primary text like every other settings row.
-    cell.imageView.tintColor = hidden ? UIColor.tertiaryLabelColor : accent;
-    cell.textLabel.enabled = !hidden;
-    cell.textLabel.textColor = hidden ? UIColor.secondaryLabelColor : UIColor.labelColor;
+    [cell showItemHidden:hidden accent:[self apollo_themeAccentColor] ?: ApolloThemeAccentColor() ?: self.view.tintColor];
+    // Marked for the theme's primary text like every other settings row.
     if (!hidden) [self apollo_applyPrimaryTextColorToCell:cell];
-    cell.textLabel.alpha = 1.0;
     cell.accessibilityTraits = UIAccessibilityTraitButton;
     cell.accessibilityLabel = offered ? item.title : [NSString stringWithFormat:@"%@, shown when relevant", item.title];
     if (self.editingAllMenus) {
@@ -922,10 +809,10 @@ static const CGFloat kApolloAMAccessoryHeight = 28.0;
         if ([candidate.itemID isEqualToString:itemID]) { item = candidate; break; }
     }
     UITableViewCell *cell = [self cellForRowID:[self itemRowIDForItemID:itemID]];
-    if (item && [cell isKindOfClass:[ApolloAMItemCell class]]) {
+    if (item && [cell isKindOfClass:[ApolloReorderItemCell class]]) {
         BOOL nowHidden = [self itemIsHidden:itemID];
         [UIView animateWithDuration:0.2 animations:^{
-            [self styleItemCell:(ApolloAMItemCell *)cell forItem:item hidden:nowHidden];
+            [self styleItemCell:(ApolloReorderItemCell *)cell forItem:item hidden:nowHidden];
         }];
     }
     // The Reset row's enabled state follows every change. Its reload is also
