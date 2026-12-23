@@ -151,6 +151,80 @@ public func ApolloSwiftListAdapterIndexPathForModelIdentifier(
     return Unmanaged.passRetained(path as NSIndexPath).toOpaque()
 }
 
+/// The model object behind an identity token, for callers that need to know which
+/// comment, post or message a row holds.
+@_cdecl("ApolloSwiftListAdapterModelObject")
+public func ApolloSwiftListAdapterModelObject(
+    _ tokenObject: UnsafeRawPointer?
+) -> UnsafeMutableRawPointer? {
+    guard let tokenObject else { return nil }
+    let object = Unmanaged<AnyObject>.fromOpaque(tokenObject).takeUnretainedValue()
+    guard let token = object as? ApolloListAdapterIdentityToken else { return nil }
+    return Unmanaged.passRetained(token.key.base as AnyObject).toOpaque()
+}
+
+/// Every model `objects` holds, in row order, as a retained NSArray.
+@_cdecl("ApolloSwiftListAdapterCopyModels")
+public func ApolloSwiftListAdapterCopyModels(
+    _ objectsStorage: UnsafeRawPointer?
+) -> UnsafeMutableRawPointer? {
+    guard Thread.isMainThread, let objectsStorage else { return nil }
+    let objects = objectsStorage.assumingMemoryBound(to: [AnyHashable].self).pointee
+    return Unmanaged.passRetained(objects.map { $0.base as AnyObject } as NSArray).toOpaque()
+}
+
+// ListAdapter.objects before and after ApolloSwiftListAdapterKeepRow, so the
+// restore can tell its own padded array from one Apollo has put there since.
+private final class ApolloListAdapterRowPadding: NSObject {
+    let original: [AnyHashable]
+    let padded: [AnyHashable]
+
+    init(original: [AnyHashable], padded: [AnyHashable]) {
+        self.original = original
+        self.padded = padded
+        super.init()
+    }
+}
+
+/// Repeats the token's model at the end of `objects` until `row` is readable.
+/// Returns the padding to hand back to ApolloSwiftListAdapterRestoreObjects, or
+/// nil when `row` is already in range.
+@_cdecl("ApolloSwiftListAdapterKeepRow")
+public func ApolloSwiftListAdapterKeepRow(
+    _ objectsStorage: UnsafeMutableRawPointer?,
+    _ tokenObject: UnsafeRawPointer?,
+    _ row: Int
+) -> UnsafeMutableRawPointer? {
+    guard Thread.isMainThread, let objectsStorage, let tokenObject else { return nil }
+    let object = Unmanaged<AnyObject>.fromOpaque(tokenObject).takeUnretainedValue()
+    guard let token = object as? ApolloListAdapterIdentityToken else { return nil }
+    let slot = objectsStorage.assumingMemoryBound(to: [AnyHashable].self)
+    let original = slot.pointee
+    guard row >= original.count else { return nil }
+    let padded = original + repeatElement(token.key, count: row + 1 - original.count)
+    slot.pointee = padded
+    return Unmanaged.passRetained(
+        ApolloListAdapterRowPadding(original: original, padded: padded)
+    ).toOpaque()
+}
+
+/// Takes the padding out again. Leaves `objects` alone if Apollo has replaced it.
+@_cdecl("ApolloSwiftListAdapterRestoreObjects")
+public func ApolloSwiftListAdapterRestoreObjects(
+    _ objectsStorage: UnsafeMutableRawPointer?,
+    _ paddingObject: UnsafeRawPointer?
+) {
+    guard Thread.isMainThread, let objectsStorage, let paddingObject else { return }
+    let object = Unmanaged<AnyObject>.fromOpaque(paddingObject).takeUnretainedValue()
+    guard let padding = object as? ApolloListAdapterRowPadding else { return }
+    let slot = objectsStorage.assumingMemoryBound(to: [AnyHashable].self)
+    let isPadded = slot.pointee.withUnsafeBufferPointer { current in
+        padding.padded.withUnsafeBufferPointer { $0.baseAddress == current.baseAddress }
+    }
+    guard isPadded else { return }
+    slot.pointee = padding.original
+}
+
 /// The native ListAdapter inserts a SectionController before returning its
 /// asynchronous node factory. Both dictionary values are class references;
 /// retain the returned object without exposing Swift Dictionary storage to ObjC.

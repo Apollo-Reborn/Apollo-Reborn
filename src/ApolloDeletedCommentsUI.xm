@@ -9,6 +9,7 @@
 #import "ApolloCommon.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloDeletedCommentsData.h"
+#import "ApolloListRowTap.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "ApolloTranslation.h"
@@ -4909,48 +4910,6 @@ static void ApolloDeletedCommentsRevealCommentInsteadOfCollapsing(RDKComment *co
     });
 }
 
-// Apollo's ListAdapter force-traps (Swift precondition, EXC_BREAKPOINT) when a row
-// selection arrives for an index beyond its objects array — which happens when rows
-// are removed (a comment collapse, a list re-diffing as the app comes back) between a
-// tap and UIKit's deferred selection delivery (_UIAfterCACommitBlock ->
-// _userSelectRowAtPendingSelectionIndexPath). Urano hit exactly this in #630 round 4,
-// and #1846 is the same trap (brk at the `row >= objects.count` check in
-// FUN_1001763c8, reached from tableNode:didSelectRowAtIndexPath:). Drop out-of-range
-// selections instead of letting Apollo trap; a dropped tap on a just-shrunk table is a
-// no-op the user re-taps, not a crash. The Swift Array ivar's count lives at
-// buffer+0x10, the same load Apollo's own code performs right before its trap.
-static BOOL ApolloDeletedCommentsRowSelectionIsStale(id adapter, NSIndexPath *indexPath) {
-    if (![indexPath isKindOfClass:[NSIndexPath class]]) return NO;
-    NSInteger row = indexPath.row;
-    if (row < 0) return YES;
-    @try {
-        Ivar objectsIvar = class_getInstanceVariable(object_getClass(adapter), "objects");
-        if (!objectsIvar) return NO;
-        ptrdiff_t offset = ivar_getOffset(objectsIvar);
-        if (offset <= 0) return NO;
-        uintptr_t buffer = *(uintptr_t *)((uint8_t *)(__bridge void *)adapter + offset);
-        if (!buffer) return NO;
-        NSInteger count = *(NSInteger *)(buffer + 0x10);
-        if (count >= 0 && count < 1000000 && row >= count) {
-            ApolloLog(@"[StaleRowSelection] Dropping stale row selection %ld (objects=%ld) — table shrank under the tap", (long)row, (long)count);
-            return YES;
-        }
-    } @catch (__unused NSException *e) {}
-    return NO;
-}
-
-// ListAdapter only implements the Texture selector. Texture's ASTableView calls
-// tableNode:didSelectRowAtIndexPath: whenever the delegate has it, so a hook on
-// tableView:didSelectRowAtIndexPath: (what this guarded before #1846) never ran.
-%hook _TtC6Apollo11ListAdapter
-
-- (void)tableNode:(id)tableNode didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (ApolloDeletedCommentsRowSelectionIsStale((id)self, indexPath)) return;
-    %orig;
-}
-
-%end
-
 %hook RDKObjectBuilder
 
 + (id)objectFromJSON:(id)json {
@@ -4992,6 +4951,7 @@ static BOOL ApolloDeletedCommentsRowSelectionIsStale(id adapter, NSIndexPath *in
 }
 
 - (void)setCollapsed:(BOOL)collapsed {
+    if (collapsed && ApolloListRowTapKeepsCommentExpanded(self)) return;
     if (collapsed && [objc_getAssociatedObject((id)self, kApolloDeletedCommentsSuppressNextCollapseKey) boolValue]) {
         objc_setAssociatedObject((id)self, kApolloDeletedCommentsSuppressNextCollapseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
