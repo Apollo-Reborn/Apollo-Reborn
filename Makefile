@@ -225,6 +225,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloEditorToolbar.xm \
     $(SRC_DIR)/ApolloEditorToolbarLayout.m \
     $(SRC_DIR)/ApolloMarkdownBodyCleanup.xm \
+    $(SRC_DIR)/ApolloSpoilerReveal.m \
+    $(SRC_DIR)/ApolloSpoilerRevealCopies.xm \
     $(SRC_DIR)/ApolloGiphyClient.m \
     $(SRC_DIR)/GiphyPickerViewController.m \
     $(SRC_DIR)/ApolloCommentVoteInsights.m \
