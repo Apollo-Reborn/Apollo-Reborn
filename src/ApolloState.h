@@ -90,6 +90,12 @@ extern BOOL sFloatingPostTabsPreview;
 // Sub-toggle (default OFF): the tabs also show in the Dynamic Island and on the
 // Lock Screen while another app is in front. Consulted while the master is on.
 extern BOOL sFloatingPostTabsOutside;
+// Opt-in (default OFF) "Look Up Anime" row in a post's ••• menu. See
+// ApolloAnimeTrackerMenu.xm.
+extern BOOL sAnimeLookup;
+// Sub-toggle: a tapped tracker link shows the series on the user's own
+// tracker. Default on; only consulted while the master toggle is on.
+extern BOOL sAnimeTrackerLinks;
 extern NSInteger sPreferredGIFFallbackFormat;
 
 extern NSInteger sReadPostMaxCount;
