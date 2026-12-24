@@ -226,6 +226,7 @@ static NSString *ApolloJoinPieces(NSArray<ApolloUIPiece *> *pieces) {
     NSDictionary<NSString *, NSString *> *_shoutedKeys; // "MARK READ" -> "Mark Read"
     NSDictionary<NSString *, NSString *> *_titledKeys;  // "Nsfw Media" -> "NSFW Media": iOS recases section titles
     NSDictionary<NSString *, NSArray<ApolloUITemplate *> *> *_templatesByWord;
+    NSSet<NSString *> *_final;                          // the app's words that stay as they are, see init
     NSCache<NSString *, id> *_results;
     NSLocale *_locale;
 }
@@ -280,6 +281,7 @@ static NSString *ApolloJoinPieces(NSArray<ApolloUIPiece *> *pieces) {
             if (exact[translation] && ![translation isEqualToString:key]) [final addObject:translation];
         }];
         [exact removeObjectsForKeys:final.allObjects];
+        _final = final;
         _exact = exact;
         _shoutedKeys = shouted;
         _titledKeys = titled;
@@ -587,7 +589,7 @@ static NSCharacterSet *ApolloEdgeCharacters(void) {
 - (NSString *)spokenNames:(NSString *)text {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     for (NSString *name in [text componentsSeparatedByString:@", "]) {
-        NSString *known = [self exactTranslation:name];
+        NSString *known = [self exactTranslation:name] ?: [_final member:name];
         if (!known) return nil;
         [names addObject:known];
     }
