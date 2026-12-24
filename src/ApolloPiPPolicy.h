@@ -104,6 +104,28 @@ FOUNDATION_EXPORT BOOL ApolloPiPYouTubeHoldsSound(BOOL playing, BOOL audible, BO
 // report does; with one, only the owner's. A nil key with an owner set is NO.
 FOUNDATION_EXPORT BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nullable reportKey);
 
+// A YouTube video playing in its post, scrolled away: whether the in-app card
+// takes it. Only in the comments, as for a Reddit video: a feed's video pauses.
+FOUNDATION_EXPORT BOOL ApolloPiPYouTubeMovesToCard(BOOL cardEnabled, BOOL inComments, BOOL muted, BOOL unmutedOnly);
+
+// The same video when the user leaves the app: whether it goes on in system PiP.
+// "Activate For" decides, and in a feed its sound has to be on, as the setting says.
+FOUNDATION_EXPORT BOOL ApolloPiPYouTubeGoesOnWhenLeaving(BOOL systemPiPEnabled, BOOL playing, BOOL muted, BOOL inFeed, BOOL unmutedOnly);
+
+// Whether the app is losing focus because the user leaves it, from the reasons iOS
+// gives its scene. Seen on iOS 27: 1 the swipe up from the bottom edge, 2
+// Notification Center, 4 Control Center, 8 the app switcher, 32 any other system
+// animation: the Home button, but also Notification Center or the lock screen on
+// its way. So 32 counts only on a phone with a Home button.
+FOUNDATION_EXPORT BOOL ApolloPiPIsLeavingApp(NSUInteger deactivationReasons, BOOL hasHomeButton);
+
+// A feed page appeared while a card is up: whether the user went back to it, which
+// is when a card without a place in it closes. coveredByPush: a page had been pushed
+// over the feed when it left the screen (nil: unknown, counts as yes). Folding or
+// turning a Duo (duoResizing), or its layout buttons, can put that page beside the
+// feed instead (pageBeside): then nobody went back.
+FOUNDATION_EXPORT BOOL ApolloPiPFeedAppearanceIsGoingBack(NSNumber *_Nullable coveredByPush, BOOL duoResizing, BOOL pageBeside);
+
 // Stored value -> enum, out of range -> default (2).
 FOUNDATION_EXPORT ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored);
 FOUNDATION_EXPORT ApolloPiPUnmuteOnOpen ApolloPiPUnmuteOnOpenFromStored(NSInteger stored);

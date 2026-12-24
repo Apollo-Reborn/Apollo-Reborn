@@ -2040,9 +2040,9 @@ typedef NS_ENUM(NSInteger, Tag) {
 
 // The "Open in App" screen now lives in native General → Open Links — see
 // ApolloSettingsNativeInjections.xm. Besides the Bluesky / GitHub / Steam
-// toggles it mirrors Apollo's own YouTube switch and "Open Links in" browser
-// picker against their native keys; the native General → Other rows are
-// hidden (registration in the same file).
+// toggles it has the YouTube choice and mirrors Apollo's own "Open Links in"
+// browser picker, against their native keys; the native General → Other rows
+// are hidden (registration in the same file).
 
 // Compact state shown below the Info Row disclosure. This is derived from the
 // same globals as the destination form, so returning from that screen only

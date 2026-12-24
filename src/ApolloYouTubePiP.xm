@@ -42,6 +42,11 @@
 // reports): a muted YouTube PiP takes nothing from Apollo's videos and is not
 // paused for them (ApolloPiPYouTubeHoldsSound).
 //
+// The web view of a YouTube video playing in its post (ApolloYouTubeInPost.xm)
+// goes through the same hook, so it has system PiP too, from its fullscreen player
+// and when the app is left. It has no window-hidden teardown to hold: that player
+// keeps its web view.
+//
 // Logs: os_log subsystem "apollofix", tag [YTPiP].
 
 #import <WebKit/WebKit.h>
@@ -52,6 +57,7 @@
 #import "ApolloState.h"
 #import "ApolloPiPPolicy.h"
 #import "ApolloSwiftRuntime.h"
+#import "ApolloYouTubeInPost.h"
 
 static NSString *const kYTPiPMessageName = @"apolloYouTubePiP";
 
@@ -275,6 +281,12 @@ static BOOL ApolloYTPiPPlayingInPiP(void) {
     return sYTPiPPlaying && [sYTPiPMode isEqualToString:@"picture-in-picture"];
 }
 
+// The same for a video heard in its post or in the PiP card: the yield is about
+// WebKit's audio session, wherever the video is drawn.
+static BOOL ApolloYTPiPNeedsSession(void) {
+    return ApolloYTPiPPlayingInPiP() || ApolloYouTubeInPostIsHeard();
+}
+
 static NSUInteger sYTPiPYieldGeneration = 0;
 static const NSTimeInterval kYTPiPYieldRetryDelays[] = { 0.35, 1.0 };
 
@@ -282,7 +294,7 @@ static const NSTimeInterval kYTPiPYieldRetryDelays[] = { 0.35, 1.0 };
 // Apollo video still protects the Playback session (worth retrying).
 static BOOL ApolloYTPiPYieldNow(NSString *reason) {
     AVAudioSession *session = [AVAudioSession sharedInstance];
-    if (ApolloYTPiPPlayingInPiP() && sYTPiPAudible) {
+    if (ApolloYTPiPNeedsSession() && sYTPiPAudible) {
         ApolloVideoUnmute_MuteSilentPlayersForYouTubePiP();
         ApolloPiP_MuteSilentCardForYouTubePiP();
     }
@@ -325,7 +337,7 @@ static void ApolloYTPiPYieldSession(NSString *reason) {
                 ApolloLog(@"[YTPiP] (%@) session yield retry cancelled — superseded by a newer yield, a mode change or an earlier retry", retryReason);
                 return;
             }
-            if (!ApolloYTPiPPlayingInPiP()) {
+            if (!ApolloYTPiPNeedsSession()) {
                 ApolloLog(@"[YTPiP] (%@) session yield retry skipped — YouTube is no longer playing in PiP (mode %@, playing=%d)",
                           retryReason, sYTPiPMode, (int)sYTPiPPlaying);
                 return;
@@ -339,6 +351,10 @@ static void ApolloYTPiPYieldSession(NSString *reason) {
             }
         });
     }
+}
+
+void ApolloYTPiP_YieldSessionToYouTube(NSString *reason) {
+    ApolloYTPiPYieldSession(reason);
 }
 
 #pragma mark - Held teardown bookkeeping
@@ -389,14 +405,30 @@ static NSUInteger ApolloYTPiPFlushHeld(BOOL run, BOOL decidedOnly, NSString *rea
 // taps a speaker, which pauses YouTube (ApolloYTPiP_PauseForAppAudio). A PiP
 // restored to fullscreen keeps holding until it is paused or exits fullscreen.
 // Paused or muted in PiP, it holds nothing back. No setting: the YouTube rules are fixed.
-BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void) {
+static BOOL ApolloYTPiPHoldsSound(void) {
     return ApolloPiPYouTubeHoldsSound(sYTPiPPlaying, sYTPiPAudible,
                                       [sYTPiPMode isEqualToString:@"picture-in-picture"],
                                       [sYTPiPMode isEqualToString:@"fullscreen"] && sYTPiPRestoredToFullscreen);
 }
 
+// What the rest of the tweak asks. A video playing in its post holds the sound
+// the same way, on its own bookkeeping.
+BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void) {
+    return ApolloYTPiPHoldsSound() || ApolloYouTubeInPostHoldsSound();
+}
+
+BOOL ApolloYTPiP_YouTubeIsHeard(void) {
+    return ApolloYTPiPHoldsSound() || ApolloYouTubeInPostIsHeard();
+}
+
+// The video followed here is the one in the PiP card (a YouTube video from its
+// post), and not another player's.
+BOOL ApolloYTPiP_IsCardVideo(void) {
+    return ApolloYouTubePostPlayer.current.inCard && ApolloYouTubeInPostOwnsWebView(sYTPiPCurrentWebView);
+}
+
 // Call after any change to sYTPiPPlaying, sYTPiPAudible or sYTPiPMode, with what
-// ApolloYTPiP_HoldsBackAutomaticUnmute() returned before it.
+// ApolloYTPiPHoldsSound() returned before it.
 //   - Starts holding: the YouTube PiP now has the sound, so an Apollo video
 //     that had it goes quiet (muted and marked, as for a card's claim). If a
 //     card holds the sound, it yields as for a deliberate request (starting or
@@ -421,8 +453,10 @@ BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void) {
 //     through the card's release path, unless a card holds the sound (that
 //     card's release re-applies it later).
 static void ApolloYTPiPNoteHoldChanged(BOOL wasHolding, NSString *why) {
-    BOOL holds = ApolloYTPiP_HoldsBackAutomaticUnmute();
+    BOOL holds = ApolloYTPiPHoldsSound();
     if (holds == wasHolding) return;
+    // The card holds the sound for its own video, and must not give way to itself.
+    if (ApolloYTPiP_IsCardVideo()) return;
     if (holds) {
         ApolloLog(@"[YTPiP] YouTube PiP playing (%@) — Apollo videos stay muted until a speaker tap", why);
         if (ApolloPiP_CardHoldsSound()) {
@@ -457,6 +491,8 @@ static void ApolloYTPiPNoteHoldChanged(BOOL wasHolding, NSString *why) {
 // that lands after PiP ended must not pause a video playing inline or
 // fullscreen again. No setting: the ruling is fixed.
 void ApolloYTPiP_PauseForAppAudio(NSString *why) {
+    // In its post, a YouTube video goes quiet and plays on, like a Reddit one.
+    ApolloYouTubeInPostYieldSound(why);
     if (![sYTPiPMode isEqualToString:@"picture-in-picture"]) return;
     if (!sYTPiPAudible) {
         ApolloLog(@"[YTPiP] %@ — the YouTube PiP is muted, so it keeps playing", why);
@@ -494,7 +530,7 @@ static void ApolloYTPiPApplyMode(NSString *mode, BOOL fromGone, BOOL wasHoldingB
     // Captured before the update: the fullscreen branch must tell a PiP restore
     // from a plain inline -> fullscreen transition.
     NSString *previousMode = sYTPiPMode;
-    BOOL wasHolding = fromGone ? wasHoldingBeforeGone : ApolloYTPiP_HoldsBackAutomaticUnmute();
+    BOOL wasHolding = fromGone ? wasHoldingBeforeGone : ApolloYTPiPHoldsSound();
     sYTPiPMode = [mode copy];
     // A mode change cancels any pending session yield retries.
     sYTPiPYieldGeneration++;
@@ -544,7 +580,7 @@ static void ApolloYTPiPOwnerGone(NSString *why) {
     sYTPiPOwnerKey = nil;
     ApolloLog(@"[YTPiP] PiP owner gone (%@); treating it as PiP exiting to inline", why);
     // Before sYTPiPPlaying changes, so the hold-change notification sees it.
-    BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+    BOOL wasHolding = ApolloYTPiPHoldsSound();
     sYTPiPPlaying = NO;
     sYTPiPAudible = YES;
     ApolloYTPiPApplyMode(@"inline", YES, wasHolding);
@@ -558,6 +594,11 @@ static void ApolloYTPiPPlayerTornDown(void) {
     ApolloYTPiPOwnerGone(@"Apollo closed the player");
 }
 
+// The video in a post ended: its web view is going away.
+void ApolloYTPiP_InPostPlayerClosed(void) {
+    if (ApolloYouTubeInPostOwnsWebView(sYTPiPCurrentWebView)) ApolloYTPiPPlayerTornDown();
+}
+
 // WebKit tells the navigation delegate when the web content process dies, and no
 // pagehide runs then. YouTubePlayerController does not adopt WKNavigationDelegate,
 // so the web view's delegate is free: the tweak installs this one, implementing
@@ -568,6 +609,10 @@ static void ApolloYTPiPPlayerTornDown(void) {
 
 @implementation ApolloYTPiPProcessWatcher
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (ApolloYouTubeInPostOwnsWebView(webView)) {
+        ApolloYouTubeInPostStop(@"YouTube's web page ended by itself"); // the post is a thumbnail again
+        return;
+    }
     if (webView != sYTPiPCurrentWebView) return;
     if (!sYTPiPOwnerKey && [sYTPiPMode isEqualToString:@"inline"]) return;
     ApolloYTPiPOwnerGone(@"web content process terminated");
@@ -630,7 +675,7 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
         if (!ApolloPiPYouTubeReportIsFromOwner(sYTPiPOwnerKey, reportKey)) return;
         BOOL audible = [body isEqualToString:@"snd:1"];
         if (audible == sYTPiPAudible) return;
-        BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+        BOOL wasHolding = ApolloYTPiPHoldsSound();
         sYTPiPAudible = audible;
         ApolloLog(@"[YTPiP] YouTube video %@ (mode %@, playing=%d)", audible ? @"unmuted" : @"muted",
                   sYTPiPMode, (int)sYTPiPPlaying);
@@ -650,7 +695,7 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
         }
         BOOL playing = [body isEqualToString:@"play:1"];
         if (playing == sYTPiPPlaying) return;
-        BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+        BOOL wasHolding = ApolloYTPiPHoldsSound();
         sYTPiPPlaying = playing;
         ApolloLog(@"[YTPiP] YouTube video %@ (mode %@, audible=%d)", playing ? @"playing" : @"paused",
                   sYTPiPMode, (int)sYTPiPAudible);
@@ -690,9 +735,11 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
 // base implementation is the reliable entry point (ApolloYouTubeCaptions.xm
 // hooks the same method; both call %orig).
 - (id)initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)configuration {
-    // Every WKWebView in the process comes through here; only Apollo's YouTube
-    // player is ours to touch.
-    if (!ApolloClassYouTubeWebView || ![self isKindOfClass:ApolloClassYouTubeWebView]) return %orig;
+    // Every WKWebView in the process comes through here; only the YouTube
+    // players are ours to touch: Apollo's, and the one of a video in a post.
+    BOOL inPost = ApolloYouTubeInPostOwnsWebView(self);
+    if (!inPost && !(ApolloClassYouTubeWebView && [self isKindOfClass:ApolloClassYouTubeWebView])) return %orig;
+    if (!inPost) ApolloYouTubeInPostStop(@"Apollo's YouTube player opened"); // one YouTube video at a time
 
     // A new player starts: a previous player still in PiP has to be torn down
     // first. Done regardless of the setting, since it only ever acts on a
@@ -700,13 +747,13 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
     // Apollo has already marked the controller open for the new video, and the old
     // teardown clears that mark: put it back.
     NSArray *previousControllers = sYTPiPHeld.keyEnumerator.allObjects;
-    if (ApolloYTPiPFlushHeld(YES, NO, @"new YouTube player — ending the previous PiP") > 0) {
+    if (ApolloYTPiPFlushHeld(YES, NO, @"new YouTube player — ending the previous PiP") > 0 && !inPost) {
         for (id controller in previousControllers) ApolloYTPiPSetControllerActive(controller, YES);
     }
 
     // A new player starts inline, whatever the setting: a stale mode from the
     // previous player must not survive turning the setting off.
-    BOOL wasHolding = ApolloYTPiP_HoldsBackAutomaticUnmute();
+    BOOL wasHolding = ApolloYTPiPHoldsSound();
     sYTPiPMode = @"inline";
     sYTPiPOwnerKey = nil;
     sYTPiPPlaying = NO;
@@ -718,6 +765,10 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
     if (!sPiPNativeEnabled) {
         WKWebView *plain = %orig;
         sYTPiPCurrentWebView = plain;
+        if (inPost) {
+            if (!sYTPiPProcessWatcher) sYTPiPProcessWatcher = [ApolloYTPiPProcessWatcher new];
+            plain.navigationDelegate = sYTPiPProcessWatcher;
+        }
         return plain;
     }
 
@@ -766,6 +817,9 @@ static ApolloYTPiPProcessWatcher *sYTPiPProcessWatcher;
 %hook _TtC6Apollo23YouTubePlayerController
 
 - (void)windowBecameHiddenNotificationWithNotification:(NSNotification *)notification {
+    // Apollo's own player isn't open: this is a video in a post leaving
+    // fullscreen (or a keyboard), and there is nothing of Apollo's to tear down.
+    if (ApolloYouTubePostPlayer.current && !ApolloReadObjectIvar(self, "webView")) return;
     // The setting off: Apollo's own path. Unless a teardown is already held: the
     // video is still in PiP, so turning the setting off lets it finish there.
     if (!sPiPNativeEnabled && ![sYTPiPHeld objectForKey:self]) {
