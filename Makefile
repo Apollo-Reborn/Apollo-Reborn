@@ -623,7 +623,6 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
-
 # Last, so its hooks are outermost: they tell the app's own reads of a text (the
 # English original) from iOS's (what is on screen) by their direct caller.
 ApolloReborn_FILES += $(SRC_DIR)/localization/ApolloAppLanguageReading.m
