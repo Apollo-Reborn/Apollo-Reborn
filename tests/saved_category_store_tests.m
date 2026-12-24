@@ -74,6 +74,13 @@ int main(void) {
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"New"], @"ABCDEF", "a new category keeps the picked color");
         [ApolloSavedCategoryStore saveCategory:nil asName:@"Filed" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:YES addingItem:@"t3_filed"];
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed" ]), "a new category with its first item");
+        [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"New" filed:YES];
+        [ApolloSavedCategoryStore setItem:@"T3_FILED" inCategory:@"New" filed:YES];
+        CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed", @"New" ]), "filed in a second category");
+        [ApolloSavedCategoryStore setItem:@"T3_filed" inCategory:@"New" filed:NO];
+        CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed" ]), "taken out of one, ignoring case");
+        [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"Gone" filed:YES];
+        CHECK(![[ApolloSavedCategoryStore allCategories] containsObject:@"Gone"], "filing starts no category");
         CHECK([ApolloSavedCategoryStore showsSymbolForCategory:@"Filed"], "the symbol shows by default");
         [ApolloSavedCategoryStore saveCategory:@"Filed" asName:@"Plain" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:NO addingItem:nil];
         CHECK(![ApolloSavedCategoryStore showsSymbolForCategory:@"Plain"], "symbol hidden, through a rename");

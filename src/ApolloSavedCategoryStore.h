@@ -53,6 +53,8 @@ extern NSString *const ApolloSavedCategoryApolloGreenHex;
           symbolName:(NSString *)symbolName
          showsSymbol:(BOOL)showsSymbol
           addingItem:(nullable NSString *)fullName;
+// Files an item in an existing category, or takes it out. It stays saved either way.
++ (void)setItem:(NSString *)fullName inCategory:(NSString *)category filed:(BOOL)filed;
 // The items in it stay saved.
 + (void)deleteCategory:(NSString *)category;
 

@@ -280,6 +280,23 @@ static BOOL ApolloSavedCategoryStyleHidesSymbol(NSDictionary *styles, NSString *
     if (category && ![category isEqualToString:name]) [store updateStyles:^(NSMutableDictionary *styles) { [styles removeObjectForKey:category]; }];
 }
 
++ (void)setItem:(NSString *)fullName inCategory:(NSString *)category filed:(BOOL)filed {
+    if (fullName.length == 0) return;
+    ApolloSavedCategoryStore *store = [self sharedStore];
+    NSMutableDictionary *database = [store editableDatabase];
+    NSArray *items = database[kCategoriesKey][category];
+    if (![items isKindOfClass:NSArray.class]) return; // deleted meanwhile
+    NSMutableArray *kept = [NSMutableArray array];
+    for (id item in items) {
+        BOOL same = [item isKindOfClass:NSString.class] && [item caseInsensitiveCompare:fullName] == NSOrderedSame;
+        if (!same) [kept addObject:item];
+        else if (filed) return; // already there
+    }
+    if (filed) [kept addObject:fullName];
+    database[kCategoriesKey][category] = kept;
+    [store writeDatabase:database];
+}
+
 + (void)deleteCategory:(NSString *)category {
     ApolloSavedCategoryStore *store = [self sharedStore];
     NSMutableDictionary *database = [store editableDatabase];
