@@ -113,6 +113,10 @@ NSString *ApolloAnimeListStatusTitle(ApolloAnimeListStatus status, ApolloAnimeMe
 // AniList lookup says so itself; MyAnimeList is asked per entry
 // (+loadListStatusForMedia:…). Adding is only offered once this is YES, so a
 // tap never moves a series the user already finished back to "planning".
+// It is an answer about now, not a fact about the entry: a lookup answered
+// from the cache hands its entries back with this NO, and the lookup sheet
+// sets it back to NO when the user returns to it from somewhere the list
+// could have been changed.
 @property (nonatomic, assign) BOOL listStatusKnown;
 // 0…1: how well it answers what the post named; 1 for an entry reached by id.
 @property (nonatomic, assign) double matchScore;

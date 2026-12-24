@@ -866,7 +866,13 @@ static BOOL ApolloAnimeAniListTokenWasRefused(NSDictionary *json, NSInteger stat
                           [ApolloAnimeTrackerAuth isSignedInToService:ApolloAnimeTrackerServiceKitsu]];
     NSArray<ApolloAnimeMedia *> *cached = [[self cache] objectForKey:cacheKey];
     if (cached) {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(cached, nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // What is kept is the series, not where it sits on the user's
+            // list: that can have changed since (the tracker's site, another
+            // app), so the card reads it again before it offers Add.
+            for (ApolloAnimeMedia *media in cached) media.listStatusKnown = NO;
+            completion(cached, nil);
+        });
         return;
     }
     // Only a whole answer is kept: one built while a step was unreachable

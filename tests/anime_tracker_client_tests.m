@@ -341,6 +341,60 @@ static void TestIDMapDown(void) {
     Check(Search(@"https://anidb.net/anime/17617", &error).count == 0 && !error, @"an id the map doesn't have is \"nothing found\"");
 }
 
+static NSArray<ApolloAnimeMedia *> *LookUp(ApolloAnimeDetection *detection) {
+    __block NSArray<ApolloAnimeMedia *> *found = nil;
+    __block BOOL done = NO;
+    [ApolloAnimeTrackerClient lookUpDetection:detection kind:ApolloAnimeMediaKindAnime
+                                   completion:^(NSArray<ApolloAnimeMedia *> *results, __unused NSError *failure) {
+        found = results;
+        done = YES;
+    }];
+    WaitFor(^{ return done; });
+    return found;
+}
+
+// A lookup answered from the cache is the same series, but where it sits on
+// the user's list is asked again: marked Completed on the tracker's site since,
+// the card must not still offer "Add to Planning" (a tap would move it back).
+// AniList's lookup carries the list entry itself; MyAnimeList's is read per
+// entry (as Kitsu's is).
+static void TestCachedLookupReadsTheListAgain(void) {
+    for (NSNumber *raw in @[@(ApolloAnimeTrackerServiceAniList), @(ApolloAnimeTrackerServiceMyAnimeList)]) {
+        ApolloAnimeTrackerService service = raw.integerValue;
+        NSString *name = ApolloAnimeTrackerServiceName(service);
+        __block BOOL completed = NO;   // the user's list, on the tracker
+        Reset();
+        sStore[UDKeyAnimeTrackerService] = @(service);
+        SignIn(service, @"token", @"refresh", 20 * 86400);
+        sResponder = ^NSDictionary *(NSURLRequest *request) {
+            if ([request.URL.host containsString:@"myanimelist"]) {
+                return Answer(200, completed ? @"{\"id\":7,\"my_list_status\":{\"status\":\"completed\"}}" : @"{\"id\":7}");
+            }
+            // One body for AniList's two questions: a lookup reads s0, a list read reads Media.
+            NSString *entry = completed ? @"{\"status\":\"COMPLETED\"}" : @"null";
+            return Answer(200, [NSString stringWithFormat:
+                @"{\"data\":{\"s0\":{\"media\":[{\"id\":5,\"idMal\":7,\"type\":\"ANIME\",\"title\":{\"english\":\"Some Show\"},"
+                @"\"mediaListEntry\":%@}]},\"Media\":{\"mediaListEntry\":%@}}}", entry, entry]);
+        };
+        ApolloAnimeDetection *detection = ApolloAnimeDetect(@"Some Show", @"anime", nil, nil);
+        ApolloAnimeMedia *media = LookUp(detection).firstObject;
+        Check(media.anilistID == 5 && Read(service, media) == nil && media.listStatusKnown &&
+              media.listStatus == ApolloAnimeListStatusNone, [name stringByAppendingString:@": first on no list"]);
+        NSUInteger asked = sRequests.count;
+        Check(Read(service, media) == nil && sRequests.count == asked,
+              [name stringByAppendingString:@": a place on the list that was just read isn't asked for twice"]);
+
+        completed = YES;   // marked on the tracker's site
+        ApolloAnimeMedia *again = LookUp(detection).firstObject;
+        Check(again == media && sRequests.count == asked,
+              [NSString stringWithFormat:@"%@: the same lookup comes from the cache (%@)", name, sRequests]);
+        Check(!again.listStatusKnown, [name stringByAppendingString:@": and doesn't vouch for the list any more"]);
+        Check(Read(service, again) == nil && again.listStatusKnown && again.listStatus == ApolloAnimeListStatusCompleted &&
+              sRequests.count == asked + 1,
+              [NSString stringWithFormat:@"%@: the card's read finds it Completed, in one request (%@)", name, sRequests]);
+    }
+}
+
 static ApolloAnimeMedia *Named(NSInteger identifier, NSString *english, NSString *format, NSInteger popularity) {
     ApolloAnimeMedia *media = [ApolloAnimeMedia new];
     media.anilistID = identifier;
@@ -381,6 +435,7 @@ int main(void) {
         TestOneRenewalForAll();
         TestServerErrors();
         TestIDMapDown();
+        TestCachedLookupReadsTheListAgain();
         TestRanking();
         printf("anime tracker client tests: %d checks, %d failed\n", sChecks, sFailures);
     }

@@ -500,6 +500,9 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 @property (nonatomic, strong) NSHashTable<ApolloAnimeMedia *> *statusFailed;
 // Entries whose page on the tracker this sheet has already asked for (Kitsu).
 @property (nonatomic, strong) NSHashTable<ApolloAnimeMedia *> *pageAsked;
+// Something the sheet put up itself (the tracker's page in Apollo's browser)
+// has taken its place on screen.
+@property (nonatomic, assign) BOOL covered;
 @end
 
 @implementation ApolloAnimeLookupViewController
@@ -554,12 +557,49 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 
     [self applyTheme];
     [self startLookup];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillEnterForeground:)
+                                                 name:UIApplicationWillEnterForegroundNotification object:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     // Nothing to look up: the sheet is a search box, so put the cursor in it.
     if (self.state == ApolloAnimeLookupStateIdle) [self.searchBar becomeFirstResponder];
+    // Back from under a page of its own. (Here and not in viewWillAppear: a
+    // swipe to close that page that is let go starts an appearance and takes
+    // it back, and the page is still up.)
+    if (self.covered) {
+        self.covered = NO;
+        [self listMayHaveChanged:@"the page over the sheet was closed"];
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // Out of sight under a page of its own, as opposed to closing (or a fold,
+    // or a pull-down that was let go: nothing is presented over it then).
+    self.covered = self.presentedViewController != nil && !self.isBeingDismissed &&
+        !self.navigationController.isBeingDismissed;
+}
+
+- (void)applicationWillEnterForeground:(__unused NSNotification *)notification {
+    [self listMayHaveChanged:@"Apollo came back to the front"];
+}
+
+// "Open in …" sends the user to the tracker (its app, the phone's browser, or
+// its page in Apollo's browser) with this sheet still up, and that is where a
+// series gets marked watched. Back here, what the card says about the list is
+// from before: it reads it again, so Add is never offered for a series that
+// has since been put on a list.
+- (void)listMayHaveChanged:(NSString *)why {
+    // (While a save is out, its own answer is the newest word.)
+    if (self.state != ApolloAnimeLookupStateResults || self.savingList) return;
+    if (![ApolloAnimeTrackerAuth isSignedInToService:[self service]]) return;
+    ApolloLog(@"[AnimeTracker] reading the list again: %@", why);
+    for (ApolloAnimeMedia *media in self.results) media.listStatusKnown = NO;
+    self.selected.listStatusKnown = NO;
+    [self.statusFailed removeAllObjects];
+    [self reloadHero];
 }
 
 - (void)dealloc {
