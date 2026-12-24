@@ -33,6 +33,11 @@ static NSArray<NSString *> *ApolloSavedCategorySymbols(void) {
     return symbols;
 }
 
+// Apollo's green first, then the automatic colors.
+static NSArray<NSString *> *ApolloSavedCategorySwatches(void) {
+    return [@[ ApolloSavedCategoryApolloGreenHex ] arrayByAddingObjectsFromArray:ApolloSavedCategoryStore.paletteColorHexes];
+}
+
 @interface ApolloSavedCategoryEditViewController () <UITextFieldDelegate>
 @end
 
@@ -41,6 +46,7 @@ static NSArray<NSString *> *ApolloSavedCategorySymbols(void) {
     NSString *_name;
     NSString *_colorHex;
     NSString *_symbolName;
+    BOOL _showsSymbol;
 
     // Built once and kept, so a pick restyles them in place and the keyboard stays up.
     UITableViewCell *_nameCell;
@@ -62,6 +68,7 @@ static NSArray<NSString *> *ApolloSavedCategorySymbols(void) {
             ?: [ApolloSavedCategoryStore suggestedColorHex];
         _symbolName = category ? [ApolloSavedCategoryStore symbolNameForCategory:category]
                                : ApolloSavedCategoryDefaultSymbol;
+        _showsSymbol = !category || [ApolloSavedCategoryStore showsSymbolForCategory:category];
     }
     return self;
 }
@@ -97,10 +104,19 @@ static NSArray<NSString *> *ApolloSavedCategorySymbols(void) {
             return cell;
         } onSelect:nil];
     };
+    ApolloSettingsRow *showsSymbolRow = [ApolloSettingsRow switchRowWithID:@"shows-symbol" title:@"Show on Saved Items" isOn:^BOOL{
+        __typeof(self) self = weakSelf;
+        return self && self->_showsSymbol;
+    } onToggle:^(UISwitch *sender) {
+        __typeof(self) self = weakSelf;
+        if (!self) return;
+        self->_showsSymbol = sender.isOn;
+        [self refreshSaveButton];
+    }];
     NSMutableArray<ApolloSettingsSection *> *sections = [@[
         [ApolloSettingsSection sectionWithTitle:nil footer:nil rows:@[ row(@"name", _nameCell) ]],
         [ApolloSettingsSection sectionWithTitle:@"Color" footer:nil rows:@[ row(@"color", _colorCell) ]],
-        [ApolloSettingsSection sectionWithTitle:@"Symbol" footer:nil rows:@[ row(@"symbol", _symbolCell) ]],
+        [ApolloSettingsSection sectionWithTitle:@"Symbol" footer:nil rows:@[ showsSymbolRow, row(@"symbol", _symbolCell) ]],
     ] mutableCopy];
     if (_category) {
         ApolloSettingsRow *deleteRow = [ApolloSettingsRow customRowWithID:@"delete" cell:^UITableViewCell *(__unused UITableView *table, __unused ApolloSettingsRow *r) {
@@ -192,7 +208,7 @@ static UIView *ApolloSavedCategoryGrid(NSArray<UIView *> *items) {
     _nameCell = ApolloSavedCategoryCell(nameLine);
 
     NSMutableArray<UIButton *> *colorButtons = [NSMutableArray array];
-    for (NSString *hex in ApolloSavedCategoryStore.paletteColorHexes) {
+    for (NSString *hex in ApolloSavedCategorySwatches()) {
         UIColor *color = ApolloColorFromHexString(hex);
         UIButton *button = [self gridButtonOfSize:kSwatchSize cornerRadius:kSwatchSize / 2 action:@selector(colorTapped:)];
         button.backgroundColor = color;
@@ -229,7 +245,7 @@ static void ApolloSavedCategorySetSelected(UIButton *button, BOOL selected) {
     UIColor *color = ApolloColorFromHexString(_colorHex) ?: UIColor.systemGrayColor;
     _iconView.image = ApolloSettingsIconTileImage(_symbolName, color, self.traitCollection);
 
-    NSArray<NSString *> *palette = ApolloSavedCategoryStore.paletteColorHexes;
+    NSArray<NSString *> *palette = ApolloSavedCategorySwatches();
     UIImage *check = [UIImage systemImageNamed:@"checkmark"
                              withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightBold]];
     [_colorButtons enumerateObjectsUsingBlock:^(UIButton *button, NSUInteger i, __unused BOOL *stop) {
@@ -261,7 +277,8 @@ static void ApolloSavedCategorySetSelected(UIButton *button, BOOL selected) {
     if (!_category) return self.trimmedName.length > 0;
     return ![self.trimmedName isEqualToString:_category] ||
         ![_colorHex isEqualToString:[ApolloSavedCategoryStore colorHexForCategory:_category]] ||
-        ![_symbolName isEqualToString:[ApolloSavedCategoryStore symbolNameForCategory:_category]];
+        ![_symbolName isEqualToString:[ApolloSavedCategoryStore symbolNameForCategory:_category]] ||
+        _showsSymbol != [ApolloSavedCategoryStore showsSymbolForCategory:_category];
 }
 
 - (void)refreshSaveButton {
@@ -282,7 +299,7 @@ static void ApolloSavedCategorySetSelected(UIButton *button, BOOL selected) {
 }
 
 - (void)colorTapped:(UIButton *)button {
-    _colorHex = ApolloSavedCategoryStore.paletteColorHexes[[_colorButtons indexOfObjectIdenticalTo:button]];
+    _colorHex = ApolloSavedCategorySwatches()[[_colorButtons indexOfObjectIdenticalTo:button]];
     [self refresh];
 }
 
@@ -313,7 +330,7 @@ static void ApolloSavedCategorySetSelected(UIButton *button, BOOL selected) {
         return;
     }
     [ApolloSavedCategoryStore saveCategory:_category asName:name colorHex:_colorHex symbolName:_symbolName
-                              addingItem:self.itemFullName];
+                             showsSymbol:_showsSymbol addingItem:self.itemFullName];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

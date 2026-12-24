@@ -18,6 +18,10 @@ extern NSString *const ApolloSavedCategoriesChangedNotification;
 // The symbol a category has until one is picked.
 extern NSString *const ApolloSavedCategoryDefaultSymbol;
 
+// Picked, this stands for the green Apollo itself gives the saved triangle, which
+// differs between light and dark. The value is what settings show for it.
+extern NSString *const ApolloSavedCategoryApolloGreenHex;
+
 @interface ApolloSavedCategoryStore : NSObject
 
 // Names of the categories holding `fullName` (t3_… or t1_…), A-Z. An unsaved
@@ -27,8 +31,10 @@ extern NSString *const ApolloSavedCategoryDefaultSymbol;
 // "RRGGBB". nil for a name that is not a category.
 + (nullable NSString *)colorHexForCategory:(NSString *)category;
 + (NSString *)symbolNameForCategory:(NSString *)category;
+// Whether the saved triangle has the symbol on it, or only the color. YES until turned off.
++ (BOOL)showsSymbolForCategory:(NSString *)category;
 
-// The colors categories are given automatically, in order.
+// The colors categories are given automatically, in order. Apollo's green is not one.
 @property (class, nonatomic, readonly) NSArray<NSString *> *paletteColorHexes;
 // The one the next new category would get.
 + (NSString *)suggestedColorHex;
@@ -45,6 +51,7 @@ extern NSString *const ApolloSavedCategoryDefaultSymbol;
               asName:(NSString *)name
             colorHex:(NSString *)colorHex
           symbolName:(NSString *)symbolName
+         showsSymbol:(BOOL)showsSymbol
           addingItem:(nullable NSString *)fullName;
 // The items in it stay saved.
 + (void)deleteCategory:(NSString *)category;

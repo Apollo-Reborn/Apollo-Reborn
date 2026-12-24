@@ -55,23 +55,32 @@ int main(void) {
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"Games"], games, "a new category recolors no other");
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"recipes"], recipes, "a new category recolors no other");
 
+        CHECK(![ApolloSavedCategoryStore.paletteColorHexes containsObject:ApolloSavedCategoryApolloGreenHex],
+              "no category is given Apollo's green automatically");
+
         // Editing.
         CHECK([ApolloSavedCategoryStore isNameTaken:@"GAMES" exceptByCategory:nil], "a taken name, ignoring case");
         CHECK(![ApolloSavedCategoryStore isNameTaken:@"GAMES" exceptByCategory:@"Games"], "its own name in another case");
-        [ApolloSavedCategoryStore saveCategory:@"recipes" asName:@"recipes" colorHex:@"123456" symbolName:@"leaf.fill" addingItem:nil];
+        [ApolloSavedCategoryStore saveCategory:@"recipes" asName:@"recipes" colorHex:@"123456" symbolName:@"leaf.fill" showsSymbol:YES addingItem:nil];
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"recipes"], @"123456", "picked color");
-        [ApolloSavedCategoryStore saveCategory:@"recipes" asName:@"Cooking" colorHex:@"654321" symbolName:@"flame.fill" addingItem:nil];
+        [ApolloSavedCategoryStore saveCategory:@"recipes" asName:@"Cooking" colorHex:@"654321" symbolName:@"flame.fill" showsSymbol:YES addingItem:nil];
         CHECK_EQ([ApolloSavedCategoryStore allCategories], (@[ @"Aardvark", @"Cooking", @"Games" ]), "renamed");
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_abc"], (@[ @"Cooking" ]), "a rename keeps the items");
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"Cooking"], @"654321", "color saved with a rename");
         CHECK_EQ([ApolloSavedCategoryStore symbolNameForCategory:@"Cooking"], @"flame.fill", "symbol saved with a rename");
         CHECK_EQ([[NSUserDefaults standardUserDefaults] dictionaryForKey:UDKeySavedCategoryStyles][@"recipes"], nil,
                  "the old name's style is gone");
-        [ApolloSavedCategoryStore saveCategory:nil asName:@"New" colorHex:@"ABCDEF" symbolName:@"star.fill" addingItem:nil];
+        [ApolloSavedCategoryStore saveCategory:nil asName:@"New" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:YES addingItem:nil];
         CHECK_EQ([ApolloSavedCategoryStore colorHexForCategory:@"New"], @"ABCDEF", "a new category keeps the picked color");
-        [ApolloSavedCategoryStore saveCategory:nil asName:@"Filed" colorHex:@"ABCDEF" symbolName:@"star.fill" addingItem:@"t3_filed"];
+        [ApolloSavedCategoryStore saveCategory:nil asName:@"Filed" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:YES addingItem:@"t3_filed"];
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed" ]), "a new category with its first item");
-        [ApolloSavedCategoryStore deleteCategory:@"Filed"];
+        CHECK([ApolloSavedCategoryStore showsSymbolForCategory:@"Filed"], "the symbol shows by default");
+        [ApolloSavedCategoryStore saveCategory:@"Filed" asName:@"Plain" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:NO addingItem:nil];
+        CHECK(![ApolloSavedCategoryStore showsSymbolForCategory:@"Plain"], "symbol hidden, through a rename");
+        CHECK_EQ([ApolloSavedCategoryStore symbolNameForCategory:@"Plain"], @"star.fill", "a hidden symbol is kept");
+        [ApolloSavedCategoryStore saveCategory:@"Plain" asName:@"Plain" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:YES addingItem:nil];
+        CHECK([ApolloSavedCategoryStore showsSymbolForCategory:@"Plain"], "symbol shown again");
+        [ApolloSavedCategoryStore deleteCategory:@"Plain"];
         [ApolloSavedCategoryStore deleteCategory:@"Cooking"];
         CHECK_EQ([ApolloSavedCategoryStore allCategories], (@[ @"Aardvark", @"Games", @"New" ]), "deleted");
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_abc"], @[], "its items are in none");
@@ -82,7 +91,7 @@ int main(void) {
         Clear();
         [ApolloSavedCategoryStore reload];
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_abc"], @[], "no database");
-        [ApolloSavedCategoryStore saveCategory:nil asName:@"First" colorHex:@"ABCDEF" symbolName:@"star.fill" addingItem:nil];
+        [ApolloSavedCategoryStore saveCategory:nil asName:@"First" colorHex:@"ABCDEF" symbolName:@"star.fill" showsSymbol:YES addingItem:nil];
         NSData *started = [[[NSUserDefaults alloc] initWithSuiteName:kSuite] dataForKey:@"SavedItemsCategoriesDatabase"];
         CHECK([[NSJSONSerialization JSONObjectWithData:started options:0 error:NULL][@"creationDate"] isKindOfClass:NSNumber.class],
               "a database started here has the date Apollo expects");

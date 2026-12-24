@@ -2,8 +2,9 @@
 //
 // Apollo marks a saved post or comment with a green triangle in the cell's
 // bottom-right corner (savedIndicatorNode). For an item filed in a saved
-// category it takes that category's color and shows its symbol; an item in
-// several takes the first one's, A-Z. An item in none keeps Apollo's green.
+// category it takes that category's color and shows its symbol, unless that is
+// turned off for the category; an item in several takes the first one's, A-Z.
+// An item in none keeps Apollo's green, which a category can be given too.
 //
 // Apollo tints the triangle with an imageModificationBlock, which it sets again
 // on every theme change (0x100303ed0 large posts, 0x1007df8e4 compact ones)
@@ -25,16 +26,15 @@
 - (void)setNeedsDisplay;
 @end
 
-typedef UIImage *(^ApolloSavedTintBlock)(UIImage *image);
+// Texture passes the node's traits as a struct too large for registers, so by
+// address. Apollo's block copies them from there (0x100679604).
+typedef UIImage *(^ApolloSavedTintBlock)(UIImage *image, const void *traits);
 
 @interface ApolloSavedIndicatorTint : NSObject
 @property (atomic, copy) NSString *colorHex;
-@property (atomic, copy) NSString *symbolName;
-@property (atomic, copy) id apolloBlock; // Apollo's latest tint, put back when the item leaves its category
-@property (atomic, copy) ApolloSavedTintBlock block;
-@end
-
-@implementation ApolloSavedIndicatorTint
+@property (atomic, copy) NSString *symbolName; // nil when only the color shows
+@property (atomic, copy) ApolloSavedTintBlock apolloBlock; // Apollo's latest tint, put back when the item leaves its category
+- (ApolloSavedTintBlock)block; // the tint to use in its place
 @end
 
 static char kSavedIndicatorTintKey;
@@ -61,10 +61,19 @@ static void ApolloSavedIndicatorDrawSymbol(NSString *symbolName, UIColor *color,
                                   triangle.height - inset - (box + size.height) / 2, size.width, size.height)];
 }
 
-// Drawn, not -imageWithTintColor:, because Texture displays the result's CGImage.
-static ApolloSavedTintBlock ApolloSavedIndicatorTintBlock(UIColor *color, NSString *symbolName) {
+@implementation ApolloSavedIndicatorTint
+
+- (ApolloSavedTintBlock)block {
+    UIColor *color = ApolloColorFromHexString(self.colorHex);
     UIColor *symbolColor = ApolloColorIsLight(color) ? UIColor.blackColor : UIColor.whiteColor;
-    return ^UIImage *(UIImage *image) {
+    NSString *symbolName = self.symbolName;
+    // For Apollo's green, Apollo's own tint does the coloring.
+    ApolloSavedTintBlock green = [self.colorHex isEqualToString:ApolloSavedCategoryApolloGreenHex] ? self.apolloBlock : (ApolloSavedTintBlock)nil;
+    if (green && !symbolName) return green;
+
+    // Drawn, not -imageWithTintColor:, because Texture displays the result's CGImage.
+    return ^UIImage *(UIImage *image, const void *traits) {
+        if (green) image = green(image, traits);
         if (!image || image.size.width <= 0 || image.size.height <= 0) return image;
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
         format.scale = image.scale;
@@ -73,12 +82,16 @@ static ApolloSavedTintBlock ApolloSavedIndicatorTintBlock(UIColor *color, NSStri
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:image.size format:format];
         return [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
             [image drawInRect:bounds];
-            [color setFill];
-            UIRectFillUsingBlendMode(bounds, kCGBlendModeSourceIn);
-            ApolloSavedIndicatorDrawSymbol(symbolName, symbolColor, image.size);
+            if (!green) {
+                [color setFill];
+                UIRectFillUsingBlendMode(bounds, kCGBlendModeSourceIn);
+            }
+            if (symbolName) ApolloSavedIndicatorDrawSymbol(symbolName, symbolColor, image.size);
         }];
     };
 }
+
+@end
 
 static void ApolloSavedIndicatorSetStyle(ASImageNode *node, NSString *hex, NSString *symbolName) {
     ApolloSavedIndicatorTint *tint = objc_getAssociatedObject(node, &kSavedIndicatorTintKey);
@@ -94,11 +107,10 @@ static void ApolloSavedIndicatorSetStyle(ASImageNode *node, NSString *hex, NSStr
         ApolloSavedIndicatorTint *next = [ApolloSavedIndicatorTint new];
         next.colorHex = hex;
         next.symbolName = symbolName;
-        next.apolloBlock = tint ? tint.apolloBlock : node.imageModificationBlock;
-        next.block = ApolloSavedIndicatorTintBlock(color, symbolName);
+        next.apolloBlock = tint ? tint.apolloBlock : (ApolloSavedTintBlock)node.imageModificationBlock;
         sAnyIndicatorTinted = YES;
         objc_setAssociatedObject(node, &kSavedIndicatorTintKey, next, OBJC_ASSOCIATION_RETAIN);
-        node.imageModificationBlock = next.apolloBlock; // the hook puts next.block in its place
+        node.imageModificationBlock = next.apolloBlock; // the hook puts -block in its place
     }
     [node setNeedsDisplay];
 }
@@ -113,8 +125,9 @@ static void ApolloSavedIndicatorUpdateCell(id cell) {
     NSString *category = saved
         ? [ApolloSavedCategoryStore categoriesForFullName:ApolloSendObject(item, @selector(fullName))].firstObject
         : nil;
+    BOOL showsSymbol = category && [ApolloSavedCategoryStore showsSymbolForCategory:category];
     ApolloSavedIndicatorSetStyle(node, category ? [ApolloSavedCategoryStore colorHexForCategory:category] : nil,
-                                 category ? [ApolloSavedCategoryStore symbolNameForCategory:category] : nil);
+                                 showsSymbol ? [ApolloSavedCategoryStore symbolNameForCategory:category] : nil);
 }
 
 static void ApolloSavedIndicatorCellDidLayout(id cell) {

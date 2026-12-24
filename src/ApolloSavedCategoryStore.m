@@ -6,6 +6,7 @@
 
 NSString *const ApolloSavedCategoriesChangedNotification = @"ApolloSavedCategoriesChangedNotification";
 NSString *const ApolloSavedCategoryDefaultSymbol = @"bookmark.fill";
+NSString *const ApolloSavedCategoryApolloGreenHex = @"30D158";
 
 static NSString *const kGroupSuiteName = @"group.com.christianselig.apollo";
 static NSString *const kDatabaseKey = @"SavedItemsCategoriesDatabase";
@@ -13,9 +14,10 @@ static NSString *const kCategoriesKey = @"categories";
 static NSString *const kCreationDateKey = @"creationDate";
 static NSString *const kStyleColorKey = @"color";
 static NSString *const kStyleSymbolKey = @"symbol";
+static NSString *const kStyleHidesSymbolKey = @"hidesSymbol"; // only there when YES
 
 // Handed out in this order. No green: Apollo's own saved triangle is green, and
-// that is what an item in no category keeps.
+// that is what an item in no category keeps. It can still be picked.
 static NSArray<NSString *> *ApolloSavedCategoryPalette(void) {
     return @[ @"0A84FF", @"FF9F0A", @"BF5AF2", @"FF453A", @"40C8E0",
               @"FF6FAE", @"FFD60A", @"8E7CFF", @"B08D57", @"8E9AAF" ];
@@ -24,7 +26,7 @@ static NSArray<NSString *> *ApolloSavedCategoryPalette(void) {
 // Everything a read needs, built once and swapped whole.
 @interface ApolloSavedCategorySnapshot : NSObject
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *categoriesByFullName;
-@property (nonatomic, copy) NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *styles;
+@property (nonatomic, copy) NSDictionary<NSString *, NSDictionary<NSString *, id> *> *styles;
 @end
 
 @implementation ApolloSavedCategorySnapshot
@@ -138,6 +140,7 @@ static NSString *ApolloSavedCategoryNextColor(NSArray<NSString *> *used) {
         for (NSString *name in names) {
             NSMutableDictionary *style = [NSMutableDictionary dictionary];
             style[kStyleSymbolKey] = ApolloSavedCategoryStyleValue(stored, name, kStyleSymbolKey);
+            if (ApolloSavedCategoryStyleHidesSymbol(stored, name)) style[kStyleHidesSymbolKey] = @YES;
             NSString *hex = ApolloSavedCategoryStyleValue(stored, name, kStyleColorKey);
             if (!hex) {
                 hex = ApolloSavedCategoryNextColor(used);
@@ -171,6 +174,12 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
     NSDictionary *style = styles[category];
     id value = [style isKindOfClass:NSDictionary.class] ? style[key] : nil;
     return [value isKindOfClass:NSString.class] && [value length] > 0 ? value : nil;
+}
+
+static BOOL ApolloSavedCategoryStyleHidesSymbol(NSDictionary *styles, NSString *category) {
+    NSDictionary *style = styles[category];
+    id value = [style isKindOfClass:NSDictionary.class] ? style[kStyleHidesSymbolKey] : nil;
+    return [value isKindOfClass:NSNumber.class] && [value boolValue];
 }
 
 - (void)updateStyles:(void (^)(NSMutableDictionary *styles))change {
@@ -219,6 +228,10 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
         ?: ApolloSavedCategoryDefaultSymbol;
 }
 
++ (BOOL)showsSymbolForCategory:(NSString *)category {
+    return !ApolloSavedCategoryStyleHidesSymbol([[self sharedStore] snapshot].styles, category);
+}
+
 + (NSArray<NSString *> *)paletteColorHexes {
     return ApolloSavedCategoryPalette();
 }
@@ -245,12 +258,15 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
               asName:(NSString *)name
             colorHex:(NSString *)colorHex
           symbolName:(NSString *)symbolName
+         showsSymbol:(BOOL)showsSymbol
           addingItem:(NSString *)fullName {
     if (name.length == 0) return;
     ApolloSavedCategoryStore *store = [self sharedStore];
     // The style goes first, so the new name is never seen without one.
     [store updateStyles:^(NSMutableDictionary *styles) {
-        styles[name] = @{ kStyleColorKey: colorHex, kStyleSymbolKey: symbolName };
+        NSMutableDictionary *style = [@{ kStyleColorKey: colorHex, kStyleSymbolKey: symbolName } mutableCopy];
+        if (!showsSymbol) style[kStyleHidesSymbolKey] = @YES;
+        styles[name] = style;
     }];
     if ([category isEqualToString:name] && fullName.length == 0) return;
 
