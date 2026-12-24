@@ -119,7 +119,7 @@ static void TestSpoken(void) {
         @"1 hour": @"1 Stunde", @"Image post.": @"Bildbeitrag.", @"Spoiler": @"Spoiler!", @"Crosspost": @"Querbeitrag",
         @"upvoted": @"hochgewählt", @"Settings": @"Einstellungen", @"General": @"Allgemein", @"Discussion so far": @"Diskussion bisher",
         @", collapsed": @", eingeklappt", @"Post Karma": @"Beitrags-Karma",
-        @"Toolbar preview": @"Vorschau der Leiste", @"Photo": @"Foto", @"Bold": @"Fett",
+        @"Toolbar preview": @"Vorschau der Leiste", @"Photo": @"Foto", @"GIF": @"GIF", @"Bold": @"Fett",
     }];
 #define CHECK_SPOKEN(input, expected) CHECK([([catalog spokenTranslationForText:(input)] ?: @"(nil)") isEqualToString:(expected)], \
     @"spoken \"%@\" -> \"%@\"", (input), [catalog spokenTranslationForText:(input)])
@@ -134,7 +134,7 @@ static void TestSpoken(void) {
     CHECK_SPOKEN(@"Discussion so far, collapsed", @"Diskussion bisher, eingeklappt");
     CHECK_SPOKEN(@"Post Karma: 2.3k", @"Beitrags-Karma: 2.3k");
     CHECK_SPOKEN(@"Toolbar preview: Photo, GIF, Bold", @"Vorschau der Leiste: Foto, GIF, Fett");
-    CHECK_SPOKEN(@"Post Karma: someone, Bold", @"Beitrags-Karma: someone, Bold");
+    CHECK_SPOKEN(@"Toolbar preview: Bold, someone", @"Vorschau der Leiste: Bold, someone"); // not all the app's
     CHECK_SPOKEN(@"someone, Settings", @"(nil)");
     CHECK_SPOKEN(@"", @"(nil)");
 }

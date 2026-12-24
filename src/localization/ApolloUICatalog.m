@@ -583,6 +583,17 @@ static NSCharacterSet *ApolloEdgeCharacters(void) {
 
 #pragma mark Spoken text
 
+// "Photo, Link, Bold" after "Toolbar preview: ". nil unless every one of them is the app's.
+- (NSString *)spokenNames:(NSString *)text {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSString *name in [text componentsSeparatedByString:@", "]) {
+        NSString *known = [self exactTranslation:name];
+        if (!known) return nil;
+        [names addObject:known];
+    }
+    return [names componentsJoinedByString:@", "];
+}
+
 // "a, b, c" with every part translated that can be. nil when the first part isn't the app's.
 - (NSString *)spokenList:(NSString *)text separator:(NSString *)separator until:(BOOL (^)(NSString *part))isLast {
     NSMutableArray<NSString *> *parts = [[text componentsSeparatedByString:separator] mutableCopy];
@@ -593,8 +604,7 @@ static NSCharacterSet *ApolloEdgeCharacters(void) {
             translated = [self translationForText:[separator stringByAppendingString:part]];
             translated = [translated stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ,、，"]];
         }
-        // "Toolbar preview: Photo, Link, Bold"
-        if (!translated && i > 0 && [separator isEqualToString:@": "]) translated = [self spokenList:part separator:@", " until:nil];
+        if (!translated && i > 0 && [separator isEqualToString:@": "]) translated = [self spokenNames:part];
         if (!translated && isLast) break; // someone's own words from here on
         if (!translated && i == 0) return nil;
         if (translated) parts[i] = translated;
