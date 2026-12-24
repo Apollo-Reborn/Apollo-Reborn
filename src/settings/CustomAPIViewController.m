@@ -88,6 +88,7 @@
 #import "settings/ApolloSubredditSectionsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloFollowingSection.h"
 #import "settings/TranslationSettingsViewController.h"
 #import "PictureInPictureViewController.h"
@@ -2188,7 +2189,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     ApolloSettingsRow *floatingTabs =
         [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabs"
-                                     title:@"Floating Post Tabs"
+                                     title:@"Floating Tabs"
                                       isOn:^BOOL { return sFloatingPostTabs; }
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsSwitchToggled:sender]; }];
 
@@ -2206,9 +2207,21 @@ typedef NS_ENUM(NSInteger, Tag) {
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsPreviewSwitchToggled:sender]; }];
     preview.visible = ^BOOL { return sFloatingPostTabs; };
 
-    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs"
-                                            footer:@"Keep up to 5 posts open as floating bubbles. In a post, choose Keep in Floating Tab from the ••• menu. Tap a bubble to jump back to the post, or drag it onto the ✕ to close it. Magnetic Stacking piles bubbles together when you drop one on another. Hold to Preview shows the post while you hold a bubble down, and opens it when you let go."
-                                              rows:@[ floatingTabs, magnet, preview ]];
+    NSString *footer = @"Keep up to 8 posts and subreddits open as bubbles: choose Keep in Floating Tab from the ••• menu. Tap a bubble to go back, hold it to preview, or drop it on another to pile them up. Drag it onto the ✕ to close it.";
+    if (!ApolloFloatingTabsOutsideSupported()) {
+        return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview ]];
+    }
+
+    ApolloSettingsRow *outside =
+        [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabsOutside"
+                                     title:@"Show Outside Apollo"
+                                      isOn:^BOOL { return sFloatingPostTabsOutside; }
+                                  onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsOutsideSwitchToggled:sender]; }];
+    outside.visible = ^BOOL { return sFloatingPostTabs; };
+    footer = [footer stringByAppendingFormat:@" Show Outside Apollo lists them %@ while you're in other apps.",
+              UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+                  ? @"on the Lock Screen" : @"in the Dynamic Island or on the Lock Screen"];
+    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview, outside ]];
 }
 
 // Interface group screen (ApolloInterfaceSettingsViewController) — appearance,
@@ -2430,6 +2443,22 @@ typedef NS_ENUM(NSInteger, Tag) {
         sectionWithTitle:@"Menus"
         footer:@"Reorder or hide items in feed, post, comment, and moderator menus."
         rows:@[ actionMenus ]];
+}
+
+// Interface → Text Editor: the formatting toolbar's buttons live on their own
+// screen (ApolloEditorToolbarSettingsViewController).
+- (ApolloSettingsSection *)buildInterfaceTextEditorSection {
+    ApolloSettingsRow *toolbar =
+        [self hubDisclosureRowWithID:@"interface.editorToolbar"
+                               title:@"Customize Editor Toolbar"
+                            subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloEditorToolbarSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Text Editor"
+        footer:@"Reorder or hide the buttons above the keyboard."
+        rows:@[ toolbar ]];
 }
 
 - (ApolloSettingsSection *)buildUserProfilesLayoutSection {
@@ -5591,6 +5620,22 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     // Read live at gesture time — nothing to tear down.
 }
 
+- (void)floatingPostTabsOutsideSwitchToggled:(UISwitch *)sender {
+    sFloatingPostTabsOutside = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sFloatingPostTabsOutside forKey:UDKeyFloatingPostTabsOutside];
+    ApolloFloatingTabsOutsideSettingChanged();
+    if (!sFloatingPostTabsOutside || ApolloFloatingTabsOutsideAllowed()) return;
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"Live Activities Are Off"
+                                            message:@"Turn on Live Activities for Apollo in iOS Settings to see your tabs there."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)devvitPostsSwitchToggled:(UISwitch *)sender {
     sDevvitInteractivePosts = sender.isOn;
     [[NSUserDefaults standardUserDefaults] setBool:sDevvitInteractivePosts forKey:UDKeyDevvitInteractivePosts];
@@ -6417,7 +6462,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceTextEditorSection] ];
 }
 @end
 

@@ -9,6 +9,7 @@
 // (to the gating overlay when a subreddit blocks images); ••• rows capture a
 // fresh ••• sheet without presenting it and select the row by Action kind, so
 // they see the current text and follow-up sheets open from the strip button.
+// Which buttons show, and in what order, is the user's (ApolloEditorToolbarLayout).
 // Apollo's subreddit/user suggestions and add-link-title rows still slide in,
 // but inside the capsule: they lose their fills and are centered on it, and
 // the bar is masked to the capsule.
@@ -25,14 +26,15 @@
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloDuoRail.h"
+#import "ApolloEditorToolbar.h"
+#import "ApolloEditorToolbarLayout.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloSwiftRuntime.h"
 
 NSString *const ApolloComposerGlassToolbarIdentifier = @"apollo-composer-glass-toolbar";
 
-// Identifiers ApolloMarkdownToolbarGif gives its GIF chip and its image-gating overlay.
+// Identifier ApolloMarkdownToolbarGif gives its GIF chip.
 static NSString *const kApolloComposerGlassGifIdentifier = @"apollo-tweak-gif-button";
-static NSString *const kApolloComposerGlassImageGateIdentifier = @"apollo-tweak-image-gate";
 
 static const CGFloat kApolloComposerGlassCapsuleHeight = 44.0;
 // Space between the capsule and the keyboard. Apollo's bar sits flush on the
@@ -61,6 +63,8 @@ static const uint8_t kApolloComposerGlassAddLinkTitle = 3;
 @interface ApolloComposerGlassItem : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, strong) UIImage *image;
+// Its ID in the saved layout.
+@property (nonatomic, copy) NSString *itemID;
 // Set for Apollo's own buttons and the GIF chip.
 @property (nonatomic, weak) UIControl *nativeControl;
 // The ••• sheet's Action kind for its rows, NSNotFound otherwise.
@@ -71,7 +75,7 @@ static const uint8_t kApolloComposerGlassAddLinkTitle = 3;
 @end
 
 // Fit an icon into the 24pt box the glass menus use for Apollo's option-* art.
-static UIImage *ApolloComposerGlassFittedIcon(UIImage *image) {
+UIImage *ApolloComposerGlassFittedIcon(UIImage *image) {
     if (!image) return nil;
     CGSize size = image.size;
     CGFloat side = ApolloActionMenuIconBoxSide;
@@ -89,7 +93,7 @@ static UIImage *ApolloComposerGlassFittedIcon(UIImage *image) {
 
 // The GIF chip draws a bordered label instead of an image; this is the same
 // shape as a template icon.
-static UIImage *ApolloComposerGlassGIFIcon(void) {
+UIImage *ApolloComposerGlassGIFIcon(void) {
     static UIImage *icon;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -144,19 +148,6 @@ static UIControl *ApolloComposerGlassFindGifChip(UIView *view, NSUInteger depth)
     return nil;
 }
 
-// When a subreddit blocks images, ApolloMarkdownToolbarGif pins a transparent
-// button over the photo button that explains why instead of opening the picker.
-static UIControl *ApolloComposerGlassGateOverlay(UIControl *control) {
-    for (UIView *sibling in control.superview.subviews) {
-        if ([sibling isKindOfClass:[UIControl class]] &&
-            [sibling.accessibilityIdentifier isEqualToString:kApolloComposerGlassImageGateIdentifier] &&
-            CGRectIntersectsRect(sibling.frame, control.frame)) {
-            return (UIControl *)sibling;
-        }
-    }
-    return nil;
-}
-
 static uint8_t ApolloComposerGlassVisibleViewType(UIView *bar) {
     static ptrdiff_t offset = -2;
     if (offset == -2) offset = ApolloIvarOffset(object_getClass(bar), "currentlyVisibleView");
@@ -183,6 +174,7 @@ static void ApolloComposerGlassCollectMenuItems(NSArray<UIMenuElement *> *elemen
         item.title = element.title;
         item.image = [element.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         item.menuKind = kind;
+        item.itemID = ApolloEditorToolbarItemIDForActionKind(kind) ?: [NSString stringWithFormat:@"kind.%lu", (unsigned long)kind];
         [items addObject:item];
     }
 }
@@ -204,10 +196,21 @@ static void ApolloComposerGlassCollectMenuItems(NSArray<UIMenuElement *> *elemen
 // swipes" below). Weak: the note never keeps a bar alive or outlives it.
 @interface ApolloComposerGlassBarNote : NSObject
 @property (nonatomic, weak) UIView *bar;
+// The settings preview's copy of the strip.
+@property (nonatomic, weak) UIScrollView *previewStrip;
 @end
 
 @implementation ApolloComposerGlassBarNote
 @end
+
+static ApolloComposerGlassBarNote *ApolloComposerGlassNoteOfController(UIResponder *controller) {
+    ApolloComposerGlassBarNote *note = objc_getAssociatedObject(controller, &kApolloComposerGlassBarNoteKey);
+    if (!note) {
+        note = [ApolloComposerGlassBarNote new];
+        objc_setAssociatedObject(controller, &kApolloComposerGlassBarNoteKey, note, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return note;
+}
 
 static UICollectionView *ApolloComposerGlassSuggestionsView(UIView *bar);
 static void ApolloComposerGlassStyleSuggestionCell(UICollectionViewCell *cell);
@@ -294,12 +297,7 @@ API_AVAILABLE(ios(26.0))
     if (!self.window || !bar || !ApolloClassApolloNavigationController) return;
     for (UIResponder *responder = bar.nextResponder; responder; responder = responder.nextResponder) {
         if (![responder isKindOfClass:ApolloClassApolloNavigationController]) continue;
-        ApolloComposerGlassBarNote *note = objc_getAssociatedObject(responder, &kApolloComposerGlassBarNoteKey);
-        if (!note) {
-            note = [ApolloComposerGlassBarNote new];
-            objc_setAssociatedObject(responder, &kApolloComposerGlassBarNoteKey, note, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        note.bar = bar;
+        ApolloComposerGlassNoteOfController(responder).bar = bar;
         ApolloLog(@"[ComposerGlassToolbar] bar noted on %@ (its Back/Forward swipes leave the bar's drags alone)",
                   NSStringFromClass([responder class]));
     }
@@ -373,7 +371,7 @@ API_AVAILABLE(ios(26.0))
 
 // Only the capsule takes touches; it may overhang the bar's top edge.
 - (BOOL)pointInside:(CGPoint)point withEvent:(__unused UIEvent *)event {
-    return CGRectContainsPoint(self.glass.frame, point);
+    return !self.glass.hidden && CGRectContainsPoint(self.glass.frame, point);
 }
 
 // Apollo slides its (invisible) button row out when another row slides in.
@@ -428,6 +426,7 @@ API_AVAILABLE(ios(26.0))
     NSMutableArray<ApolloComposerGlassItem *> *items = [NSMutableArray array];
     for (UIControl *control in controls) {
         ApolloComposerGlassItem *item = [ApolloComposerGlassItem new];
+        item.itemID = ApolloEditorToolbarItemIDForControl(self.quickBar, control);
         item.nativeControl = control;
         item.menuKind = NSNotFound;
         item.title = control.accessibilityLabel ?: @"";
@@ -440,18 +439,6 @@ API_AVAILABLE(ios(26.0))
     [self rebuildButtons];
 }
 
-// Apollo's ••• handler builds its sheet synchronously; capture it without
-// presenting it. `source` anchors any follow-up sheet a row opens.
-- (id)captureMoreSheetFromSource:(UIView *)source {
-    UIView *bar = self.quickBar;
-    SEL tapped = @selector(moreButtonTapped:);
-    if (!bar.window || ![bar respondsToSelector:tapped]) return nil;
-    id moreButton = ApolloSendObject(bar, @selector(moreButton)) ?: source;
-    return ApolloNativeActionMenuCaptureController(source, ^{
-        ((void (*)(id, SEL, id))objc_msgSend)(bar, tapped, moreButton);
-    });
-}
-
 - (void)captureMenuItemsIfNeeded {
     if (self.menuItems || self.menuCapturePending || self.menuCaptureAttempts >= 3 || !self.window) return;
     self.menuCapturePending = YES;
@@ -462,7 +449,7 @@ API_AVAILABLE(ios(26.0))
         if (!strip) return;
         strip.menuCapturePending = NO;
         strip.menuCaptureAttempts++;
-        id controller = [strip captureMoreSheetFromSource:strip];
+        id controller = strip.quickBar ? ApolloEditorToolbarCaptureMoreSheet(strip.quickBar, strip) : nil;
         UIMenu *menu = controller ? ApolloNativeActionMenuBuildCaptured(controller) : nil;
         NSMutableArray<ApolloComposerGlassItem *> *items = [NSMutableArray array];
         NSMutableArray<NSString *> *skipped = [NSMutableArray array];
@@ -484,11 +471,32 @@ API_AVAILABLE(ios(26.0))
     });
 }
 
+// The ••• rows arrive a moment after the bar shows. By default they only add to
+// the end of the strip, but with a saved layout they'd push its first buttons
+// around, so until then the catalogue's stand in for them.
+- (NSArray<ApolloComposerGlassItem *> *)menuItemsToShow {
+    if (self.menuItems) return self.menuItems;
+    if (self.menuCaptureAttempts >= 3 || !ApolloEditorToolbarIsCustomized()) return @[];
+    NSMutableArray<ApolloComposerGlassItem *> *items = [NSMutableArray array];
+    for (ApolloEditorToolbarItem *known in ApolloEditorToolbarCatalog()) {
+        if (known.actionKind == NSNotFound) continue;
+        ApolloComposerGlassItem *item = [ApolloComposerGlassItem new];
+        item.itemID = known.itemID;
+        item.title = known.title;
+        item.image = ApolloEditorToolbarIcon(known.itemID);
+        item.menuKind = known.actionKind;
+        [items addObject:item];
+    }
+    return items;
+}
+
 - (void)rebuildButtons {
     for (UIButton *button in self.buttons) [button removeFromSuperview];
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
-    NSArray<ApolloComposerGlassItem *> *items = [(self.nativeItems ?: @[]) arrayByAddingObjectsFromArray:self.menuItems ?: @[]];
-    for (ApolloComposerGlassItem *item in items) {
+    NSArray<ApolloComposerGlassItem *> *offered = [(self.nativeItems ?: @[]) arrayByAddingObjectsFromArray:[self menuItemsToShow]];
+    NSArray<NSString *> *offeredIDs = [offered valueForKey:@"itemID"];
+    for (NSString *itemID in ApolloEditorToolbarArrange(offeredIDs)) {
+        ApolloComposerGlassItem *item = offered[[offeredIDs indexOfObject:itemID]];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setImage:item.image forState:UIControlStateNormal];
         button.accessibilityLabel = item.title;
@@ -524,27 +532,12 @@ API_AVAILABLE(ios(26.0))
 
 - (void)nativeItemTapped:(UIButton *)button {
     ApolloComposerGlassItem *item = objc_getAssociatedObject(button, &kApolloComposerGlassItemKey);
-    UIControl *control = item.nativeControl;
-    if (!control) return;
-    UIControl *target = ApolloComposerGlassGateOverlay(control) ?: control;
-    [target sendActionsForControlEvents:UIControlEventTouchUpInside];
+    if (item.nativeControl) ApolloEditorToolbarPressControl(self.quickBar, item.nativeControl);
 }
 
 - (void)menuItemTapped:(UIButton *)button {
     ApolloComposerGlassItem *item = objc_getAssociatedObject(button, &kApolloComposerGlassItemKey);
-    if (!item || item.menuKind == NSNotFound) return;
-    uint16_t kind = (uint16_t)item.menuKind;
-    id controller = [self captureMoreSheetFromSource:button];
-    if (controller && ApolloNativeActionMenuHasAction(controller, kind)) {
-        ApolloNativeActionMenuInvokeAction(controller, kind);
-        return;
-    }
-    // Apollo stopped offering the row in this state: open the whole sheet.
-    ApolloLog(@"[ComposerGlassToolbar] %@ (kind %u) unavailable, opening the ••• sheet", item.title, kind);
-    UIView *bar = self.quickBar;
-    if ([bar respondsToSelector:@selector(moreButtonTapped:)]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(bar, @selector(moreButtonTapped:), ApolloSendObject(bar, @selector(moreButton)));
-    }
+    if (item) ApolloEditorToolbarPerformMoreAction(self.quickBar, button, item.menuKind);
 }
 
 @end
@@ -714,6 +707,9 @@ static void ApolloComposerGlassSync(UIView *bar) {
     bar.clipsToBounds = NO;
 
     [strip syncWithQuickBar];
+    // Every button can be turned off; an empty capsule only shows for Apollo's
+    // other rows.
+    strip.glass.hidden = showingButtons && strip.buttons.count == 0;
 }
 
 void ApolloComposerGlassToolbarSetNeedsSync(UIView *view) {
@@ -802,11 +798,20 @@ static BOOL ApolloComposerGlassRowHoldsTouchOfGesture(UIScrollView *row, UIGestu
     return gestureView && [row isDescendantOfView:gestureView];
 }
 
+void ApolloComposerGlassToolbarKeepPreviewDrags(UIScrollView *previewStrip) {
+    if (!ApolloClassApolloNavigationController) return;
+    for (UIResponder *responder = previewStrip; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:ApolloClassApolloNavigationController]) continue;
+        ApolloComposerGlassNoteOfController(responder).previewStrip = previewStrip;
+    }
+}
+
 // The bar's two sideways scrollers: the strip, and Apollo's suggestions while
 // they show inside the capsule (parked, they are faded out and get no touch).
 static BOOL ApolloComposerGlassBarHoldsTouchOfGesture(UINavigationController *navigationController,
                                                       UIGestureRecognizer *gesture) {
     ApolloComposerGlassBarNote *note = objc_getAssociatedObject(navigationController, &kApolloComposerGlassBarNoteKey);
+    if (ApolloComposerGlassRowHoldsTouchOfGesture(note.previewStrip, gesture)) return YES;
     UIView *bar = note.bar;
     if (!bar.window) return NO;
     if (@available(iOS 26.0, *)) {

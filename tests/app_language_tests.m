@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <time.h>
 #import "localization/ApolloUICatalog.h"
 
 static int sFailures = 0;
@@ -118,6 +119,7 @@ static void TestSpoken(void) {
         @"1 hour": @"1 Stunde", @"Image post.": @"Bildbeitrag.", @"Spoiler": @"Spoiler!", @"Crosspost": @"Querbeitrag",
         @"upvoted": @"hochgewählt", @"Settings": @"Einstellungen", @"General": @"Allgemein", @"Discussion so far": @"Diskussion bisher",
         @", collapsed": @", eingeklappt", @"Post Karma": @"Beitrags-Karma",
+        @"Toolbar preview": @"Vorschau der Leiste", @"Photo": @"Foto", @"Bold": @"Fett",
     }];
 #define CHECK_SPOKEN(input, expected) CHECK([([catalog spokenTranslationForText:(input)] ?: @"(nil)") isEqualToString:(expected)], \
     @"spoken \"%@\" -> \"%@\"", (input), [catalog spokenTranslationForText:(input)])
@@ -131,6 +133,8 @@ static void TestSpoken(void) {
                  @"Settings. General.Odd post. r/pics, 103 Punkte, 40 Kommentare, 1 Stunde alt");
     CHECK_SPOKEN(@"Discussion so far, collapsed", @"Diskussion bisher, eingeklappt");
     CHECK_SPOKEN(@"Post Karma: 2.3k", @"Beitrags-Karma: 2.3k");
+    CHECK_SPOKEN(@"Toolbar preview: Photo, GIF, Bold", @"Vorschau der Leiste: Foto, GIF, Fett");
+    CHECK_SPOKEN(@"Post Karma: someone, Bold", @"Beitrags-Karma: someone, Bold");
     CHECK_SPOKEN(@"someone, Settings", @"(nil)");
     CHECK_SPOKEN(@"", @"(nil)");
 }
@@ -225,11 +229,12 @@ static void TestSpeed(void) {
     for (int i = 0; i < 4000; i++) many[[NSString stringWithFormat:@"Setting number %c%d", 'a' + i % 26, i]] = @"x";
     for (int i = 0; i < 700; i++) many[[NSString stringWithFormat:@"Remove {0} from word%c%c list", 'a' + i % 26, 'a' + i / 26]] = @"{0} x";
     ApolloUICatalog *catalog = [[ApolloUICatalog alloc] initWithLanguage:@"de" translations:many];
-    NSDate *start = NSDate.date;
+    // Processor time: a Mac busy with other work doesn't make the matching slow.
+    uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     for (int i = 0; i < 5000; i++) {
         [catalog translationForText:[NSString stringWithFormat:@"Remove everything I said about %d things from my list, please, and thanks for reading all of this", i]];
     }
-    NSTimeInterval each = -start.timeIntervalSinceNow / 5000 * 1e6;
+    double each = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 5000.0 / 1000.0;
     printf("a new unknown sentence: %.0f us\n", each);
     CHECK(each < 400, @"matching is slow: %.0f us", each);
 }

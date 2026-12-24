@@ -593,6 +593,8 @@ static NSCharacterSet *ApolloEdgeCharacters(void) {
             translated = [self translationForText:[separator stringByAppendingString:part]];
             translated = [translated stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ,、，"]];
         }
+        // "Toolbar preview: Photo, Link, Bold"
+        if (!translated && i > 0 && [separator isEqualToString:@": "]) translated = [self spokenList:part separator:@", " until:nil];
         if (!translated && isLast) break; // someone's own words from here on
         if (!translated && i == 0) return nil;
         if (translated) parts[i] = translated;

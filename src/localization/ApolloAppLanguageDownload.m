@@ -26,6 +26,7 @@ static NSDictionary<NSString *, NSString *> *ApolloMeanings(void) {
             @"Compact": @"layout", @"Large": @"size", @"Small": @"size", @"Medium": @"size", @"Left": @"side", @"Right": @"side", @"Center": @"position",
             @"Award": @"prize", @"Awards": @"prizes", @"Mod": @"moderator", @"Mods": @"moderators", @"Flair": @"label", @"Flairs": @"labels",
             @"Lock": @"make read-only", @"Pin": @"to the top", @"Sort": @"order", @"Cards": @"layout", @"Rows": @"layout", @"Overlay": @"on the screen",
+            @"Bold": @"text style", @"Italic": @"text style",
         };
     });
     return meanings;
