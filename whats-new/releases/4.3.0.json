@@ -7,7 +7,7 @@
     { "icon": "pip.fill", "title": "More Picture in Picture", "subtitle": "With In-App PiP on, hold any feed video to keep it playing while you browse. YouTube can use PiP too." },
     { "icon": "square.stack.fill", "title": "Subreddits in Floating Tabs", "subtitle": "Keep a subreddit, Popular or a multireddit in a Floating Tab, with up to 8 tabs at once." },
     { "icon": "hand.tap.fill", "title": "Press, Hold and Slide", "subtitle": "Hold •••, Sort or the feed title and slide to an option before letting go, like iOS menus." },
-    { "icon": "keyboard.fill", "title": "Your Editor Toolbar", "subtitle": "Put the buttons above the keyboard in any order and hide the ones you never use." },
+    { "icon": "keyboard", "title": "Your Editor Toolbar", "subtitle": "Put the buttons above the keyboard in any order and hide the ones you never use." },
     { "icon": "magnifyingglass", "title": "Search Bars Your Way", "subtitle": "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
     { "icon": "speedometer", "title": "A Smoother Feed", "subtitle": "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
     { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." }
