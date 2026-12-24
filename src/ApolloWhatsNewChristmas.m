@@ -1,4 +1,4 @@
-// ApolloWhatsNewChristmas — Christmas look for the 4.2.1 What's New sheet
+// ApolloWhatsNewChristmas — Christmas look for the 4.2.1 and 4.3.0 What's New sheets
 // (North Pole icon, red and green accents, twinkling lights, Santa's sleigh).
 // See ApolloWhatsNewChristmas.h for when it applies and how to remove it.
 //
@@ -24,9 +24,9 @@
 
 #import "ApolloCommon.h"
 
-// The Christmas release (December 2026).
+// The Christmas releases (December 2026).
 static NSArray<NSString *> *ApolloWhatsNewChristmasVersions(void) {
-    return @[ @"4.2.1" ];
+    return @[ @"4.2.1", @"4.3.0" ];
 }
 
 BOOL ApolloWhatsNewChristmasWantedForVersion(NSString *version) {

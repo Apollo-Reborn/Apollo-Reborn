@@ -27,6 +27,7 @@ static const ApolloWhatsNewReleaseEntry kWhatsNewReleases[] = {
     { "4.1.0", "What's New in Apollo Reborn" },
     { "4.2.0", "What's New in Apollo Reborn" },
     { "4.2.1", "What's New in Apollo Reborn" },
+    { "4.3.0", "What's New in Apollo Reborn" },
 };
 
 static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
@@ -122,6 +123,16 @@ static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
     { "4.2.1", "chart.bar.fill", "Vote in Polls Right Away", "Tap a poll with Polls off and Apollo offers to turn them on, so you vote in the app instead of the browser." },
     { "4.2.1", "ipad", "iPad Tabs Catch Up", "Profile picture and Icon-Only tabs on iPad, tabs that hide on scroll, and GIFs and videos that play in iPad Layout." },
     { "4.2.1", "wrench.and.screwdriver.fill", "Fixes Across the App", "Comment videos autoplay, volume buttons unmute, and fixes for crashes, GraphQL feeds, Gallery View and the Duo." },
+    { "4.3.0", "gift.fill", "Holiday in One Place", "The holiday extras, six new ones included, now sit in Theme Manager \342\206\222 Reborn Themes with one switch for all." },
+    { "4.3.0", "globe", "Apollo in Your Language", "Apollo now follows your iPhone's language. You can pick another one in Apollo Reborn \342\206\222 Language." },
+    { "4.3.0", "pip.fill", "YouTube and Picture in Picture", "YouTube can play right in the post, and with In-App PiP on, hold any feed video to keep it playing as you browse." },
+    { "4.3.0", "tv.fill", "Anime Lookup", "Turn it on to find the series a post is about and add it to your AniList, MyAnimeList or Kitsu list." },
+    { "4.3.0", "square.stack.fill", "Subreddits in Floating Tabs", "Keep a subreddit, Popular or a multireddit in a Floating Tab, with up to 8 tabs at once." },
+    { "4.3.0", "hand.tap.fill", "Press, Hold and Slide", "Hold \342\200\242\342\200\242\342\200\242, Sort or the feed title and slide to an option before letting go, like iOS menus." },
+    { "4.3.0", "keyboard", "Your Editor Toolbar", "Translate what you wrote before you post it, and arrange or hide the buttons above the keyboard." },
+    { "4.3.0", "magnifyingglass", "Search Bars Your Way", "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
+    { "4.3.0", "speedometer", "A Smoother Feed", "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
+    { "4.3.0", "wrench.and.screwdriver.fill", "Fixes Across the App", "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." },
 };
 
 static NSString *S(const char *value) { return [NSString stringWithUTF8String:value]; }

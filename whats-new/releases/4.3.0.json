@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "version": "4.3.0",
+  "headline": "What's New in Apollo Reborn",
+  "items": [
+    { "icon": "gift.fill", "title": "Holiday in One Place", "subtitle": "The holiday extras, six new ones included, now sit in Theme Manager → Reborn Themes with one switch for all." },
+    { "icon": "globe", "title": "Apollo in Your Language", "subtitle": "Apollo now follows your iPhone's language. You can pick another one in Apollo Reborn → Language." },
+    { "icon": "pip.fill", "title": "YouTube and Picture in Picture", "subtitle": "YouTube can play right in the post, and with In-App PiP on, hold any feed video to keep it playing as you browse." },
+    { "icon": "tv.fill", "title": "Anime Lookup", "subtitle": "Turn it on to find the series a post is about and add it to your AniList, MyAnimeList or Kitsu list." },
+    { "icon": "square.stack.fill", "title": "Subreddits in Floating Tabs", "subtitle": "Keep a subreddit, Popular or a multireddit in a Floating Tab, with up to 8 tabs at once." },
+    { "icon": "hand.tap.fill", "title": "Press, Hold and Slide", "subtitle": "Hold •••, Sort or the feed title and slide to an option before letting go, like iOS menus." },
+    { "icon": "keyboard", "title": "Your Editor Toolbar", "subtitle": "Translate what you wrote before you post it, and arrange or hide the buttons above the keyboard." },
+    { "icon": "magnifyingglass", "title": "Search Bars Your Way", "subtitle": "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
+    { "icon": "speedometer", "title": "A Smoother Feed", "subtitle": "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
+    { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." }
+  ]
+}

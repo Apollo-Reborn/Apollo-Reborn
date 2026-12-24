@@ -1,16 +1,16 @@
 #import <UIKit/UIKit.h>
 
-// Christmas look for the 4.2.1 What's New sheet (December 2026): the header
+// Christmas look for the 4.2.1 and 4.3.0 What's New sheets (December 2026): the header
 // shows North Pole (IllI's Apollo in a Santa hat from #1893, with its dark
 // version in Dark Mode), the accent turns Christmas red with the row icons
 // alternating red and green, a string of twinkling lights hangs across the top
 // of the sheet, snow falls behind the text and caps the icon and the Continue
 // button (ApolloWhatsNewSnow), and once the header lands Santa's sleigh and
 // reindeer swoop around the sheet, trailing sparkles, and fly off the far edge.
-// Only that version's sheet gets it: once after updating, and again whenever
+// Only those versions' sheets get it: once after updating, and again whenever
 // it's reopened from Settings → What's New. Delete this file,
 // ApolloWhatsNewChristmas.m, Resources/WhatsNewNorthPole{,Dark}.png, the
-// Makefile line and the calls in ApolloWhatsNew.xm once 4.2.1 is no longer the
+// Makefile line and the calls in ApolloWhatsNew.xm once 4.3.0 is no longer the
 // current release.
 //
 // Same shape as ApolloWhatsNewHalloween (3.9.0 / 4.0.1) and ApolloWhatsNewSnow
@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-// YES only for the Christmas release ("4.2.1").
+// YES only for the Christmas releases ("4.2.1" and "4.3.0").
 BOOL ApolloWhatsNewChristmasWantedForVersion(NSString *version);
 
 // North Pole, from the tweak's bundle (Resources/WhatsNewNorthPole{,Dark}.png:
