@@ -9,7 +9,7 @@
     { "icon": "hand.tap.fill", "title": "Press, Hold and Slide", "subtitle": "Hold •••, Sort or the feed title and slide to an option before letting go, like iOS menus." },
     { "icon": "keyboard.fill", "title": "Your Editor Toolbar", "subtitle": "Put the buttons above the keyboard in any order and hide the ones you never use." },
     { "icon": "magnifyingglass", "title": "Search Bars Your Way", "subtitle": "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
-    { "icon": "speedometer", "title": "A Smoother Feed", "subtitle": "No more freeze each time more posts load, smoother scrolling with profile pictures, and videos that start without a stall." },
+    { "icon": "speedometer", "title": "A Smoother Feed", "subtitle": "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
     { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." }
   ]
 }

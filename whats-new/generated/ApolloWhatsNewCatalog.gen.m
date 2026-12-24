@@ -129,7 +129,7 @@ static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
     { "4.3.0", "hand.tap.fill", "Press, Hold and Slide", "Hold \342\200\242\342\200\242\342\200\242, Sort or the feed title and slide to an option before letting go, like iOS menus." },
     { "4.3.0", "keyboard.fill", "Your Editor Toolbar", "Put the buttons above the keyboard in any order and hide the ones you never use." },
     { "4.3.0", "magnifyingglass", "Search Bars Your Way", "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
-    { "4.3.0", "speedometer", "A Smoother Feed", "No more freeze each time more posts load, smoother scrolling with profile pictures, and videos that start without a stall." },
+    { "4.3.0", "speedometer", "A Smoother Feed", "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
     { "4.3.0", "wrench.and.screwdriver.fill", "Fixes Across the App", "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." },
 };
 
