@@ -6,6 +6,7 @@
 #import "ApolloEditorToolbar.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloProfileMoreMenu.h"
+#import "ApolloSavedCategoryIcon.h"
 #import "ApolloNavigationActions.h"
 #import "ApolloNativeActionMetadata.h"
 #import "ApolloSwiftRuntime.h"
@@ -1733,7 +1734,9 @@ static UIMenu *ApolloNativeActionMenuBuildMenu(id actionController, BOOL moderat
         if (title.length == 0) {
             title = ApolloNativeActionDefaultTitle(actionKind);
         }
-        UIImage *image = ApolloNativeActionDefaultImage(actionKind);
+        UIImage *image = actionKind == ApolloActionMenuKindSavedCategory
+            ? ApolloSavedCategoryMenuIcon(title, ApolloActionMenuIconBoxSide) : nil;
+        if (!image) image = ApolloNativeActionDefaultImage(actionKind);
         BOOL opensModeratorMenu = ApolloNativeActionKindOpensModeratorMenu(actionKind);
         UIColor *actionTintColor = opensModeratorMenu ? moderatorTintColor : menuTintColor;
         BOOL destructive = ApolloNativeActionMenuTitleIsDestructive(title);

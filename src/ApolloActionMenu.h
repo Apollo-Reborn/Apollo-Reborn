@@ -204,6 +204,9 @@ NSUInteger ApolloActionMenuNativeKindForElement(UIMenuElement *element);
 // (#985 review).
 static const CGFloat ApolloActionMenuIconBoxSide = 24.0;
 
+// Apollo's Action kind for a saved category's row, titled with its name.
+static const uint16_t ApolloActionMenuKindSavedCategory = 8;
+
 // An SF Symbol rendered as a plain template raster carrying the same visual
 // weight as Apollo's option-* assets in the glass menu. UIMenu renders symbol
 // images through its own (smaller, text-derived) symbol configuration no

@@ -16,9 +16,11 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+#import "ApolloActionMenu.h"
 #import "ApolloCommon.h"
 #import "ApolloGallerySource.h"
 #import "ApolloGalleryViewController.h"
+#import "ApolloSavedCategoryIcon.h"
 #import "ApolloSavedItemsDeduplicator.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloThemeRuntime.h"
@@ -218,13 +220,38 @@ static void ApolloPrepareVisibleSavedGallery(UIViewController *controller) {
 
 %end
 
+// MARK: - Category icons in the classic sheet
+// Without Liquid Glass the Saved screen's categories are rows of Apollo's own
+// sheet, all with the same icon. Give each its category's. (With Liquid Glass
+// the sheet is never shown; ApolloNativeActionMenus.xm builds a menu from it.)
+
+%hook _TtC6Apollo16ActionController
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = %orig;
+    void *actions = ApolloReadRawIvar(self, "actions");
+    if (indexPath.section != 0 || indexPath.row >= ApolloSwiftArrayCount(actions)) return cell;
+    uint8_t *action = (uint8_t *)actions + 0x20 + indexPath.row * 0x30;
+    if (*(uint16_t *)action != ApolloActionMenuKindSavedCategory) return cell;
+
+    // Apollo sets the image again whenever it reuses a cell for another row.
+    NSString *title = ApolloDecodeSwiftString(*(uint64_t *)(action + 0x08), *(uint64_t *)(action + 0x10));
+    UIImageView *iconView = ApolloObjectIvar(cell, "iconImageView");
+    if (![iconView isKindOfClass:UIImageView.class] || !iconView.image) return cell;
+    UIImage *icon = ApolloSavedCategoryMenuIcon(title, MAX(iconView.image.size.width, iconView.image.size.height));
+    if (icon) iconView.image = icon;
+    return cell;
+}
+
+%end
+
 // MARK: - Set Saved Category Context Menu
 // The "Set Category" button on the saved-post toast uses a UIContextMenu built
 // from the same non-deterministic Swift Dictionary iteration, with "Add
 // Category" last. Fix: intercept the UIContextMenuConfiguration creation and
-// wrap its actionProvider block with one that sorts the categories and points
-// "Add Category" at the tweak's own page, where Apollo only asks for a
-// name (0x10051d69c).
+// wrap its actionProvider block with one that sorts the categories, gives each
+// its own icon and points "Add Category" at the tweak's own page, where Apollo
+// only asks for a name (0x10051d69c).
 
 // Set while Apollo creates the configuration.
 static UIView *sSavedCategoryMenuButton = nil;
@@ -278,6 +305,10 @@ static UIAction *ApolloAddSavedCategoryAction(UIView *button, UIMenuElement *ori
             [children sortUsingComparator:^NSComparisonResult(UIMenuElement *a, UIMenuElement *b) {
                 return [a.title localizedCaseInsensitiveCompare:b.title];
             }];
+            for (UIMenuElement *child in children) {
+                UIImage *icon = ApolloSavedCategoryMenuIcon(child.title, ApolloActionMenuIconBoxSide);
+                if (icon && [child isKindOfClass:UIAction.class]) ((UIAction *)child).image = icon;
+            }
             [children addObject:ApolloAddSavedCategoryAction(button, add) ?: add];
 
             return [UIMenu menuWithTitle:menu.title image:menu.image identifier:menu.identifier options:menu.options children:children];

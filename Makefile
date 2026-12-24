@@ -346,6 +346,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloSavedItemsDeduplicator.m \
     $(SRC_DIR)/ApolloSavedCategories.xm \
     $(SRC_DIR)/ApolloSavedCategoryStore.m \
+    $(SRC_DIR)/ApolloSavedCategoryIcon.m \
     $(SRC_DIR)/ApolloSavedCategoryIndicator.xm \
     $(SRC_DIR)/ApolloSwiftIvarBridge.swift \
     $(SRC_DIR)/ApolloCommentSnapshots.swift \
