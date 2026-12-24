@@ -21,7 +21,7 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
 
-        // v4.2.2
+        // v4.3.0
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
                               available:^BOOL {
                                   if (@available(iOS 26.0, *)) return IsLiquidGlass();

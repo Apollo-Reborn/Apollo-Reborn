@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [v4.2.2] - 2026-12-??
+## [v4.3.0] - 2026-12-??
 
 ### Features
 
@@ -16,17 +16,31 @@ All notable changes to this project will be documented in this file.
   - The card keeps playing while you scroll and open other posts, and goes back into its own post when you scroll to it
   - Settings → General → Picture-in-Picture gets **Return Video to Post**, **When Another Video Gets Sound** and **Unmute When Opened**
   - With **Enable PiP When Leaving App** on, **YouTube** videos can play in the system's PiP window too
-- Cap the **iPhone Duo** side rail's Back button and its trophy and ••• pill with **Snow on Tab Bar** too; the caps follow the buttons through presses, menus and folds (#1905: @IllIIllIllIllII)
+- Keep **subreddits** in **Floating Tabs**: pick Keep in Floating Tab in a feed's ••• menu, for Popular, All, Moderator Posts and multireddits too, and it comes back at the same spot and sort. Up to 8 tabs instead of 5 (#1959: @icpryde)
+  - Match threads in football club subreddits show both teams' crests, split on a diagonal in the clubs' colors
+  - **Show Outside Apollo**, off by default, lists your tabs in the Dynamic Island and on the Lock Screen while you're in another app (iOS 17 and a build with extensions)
 - Press and hold **•••**, **Sort** and the other menu buttons in the navigation bar, or the **feed title**, and slide to an option before letting go, the way iOS menus work, instead of the menu opening only once you lift your finger (#1921: @icpryde)
   - Works on Liquid Glass, with both subreddit switcher styles. With Collapse Navigation Actions on, a tap on ••• still expands the buttons and a hold opens its menu
 - Add a **Search Bars** setting under Settings → Apollo Reborn → Interface → Display & Navigation on Liquid Glass: keep the search field under feed titles and Find in Comments in threads (**On**), hide them until you pull down (**Hidden**), or turn them **Off** (#1899: @IllIIllIllIllII, @Dragooon)
   - With Off, ••• → Find in Comments still opens a search bar for that one search, and Settings' own search field hides like Hidden instead
+- Add **Customize Editor Toolbar** under Settings → Apollo Reborn → Interface: put the buttons above the keyboard in any order and hide the ones you never use (#1952: @icpryde)
+  - With Liquid Glass off, choose which buttons sit in the row and which go in the ••• menu
+- Cap the **iPhone Duo** side rail's Back button and its trophy and ••• pill with **Snow on Tab Bar** too; the caps follow the buttons through presses, menus and folds (#1905: @IllIIllIllIllII)
 
 ### Fixes
 
+- Fix a crash when **tapping a comment** to collapse it, which could happen with the same post open twice (#1964: @icpryde)
 - Attach photos in the **comment composer** again, instead of "Error Uploading Album … Reddit did not provide upload fields", on API-key and API-Key-Free accounts (#1934: @EricKirschenmann, @icpryde)
+- Show the GIF in a **comment** you just posted right away, instead of only its caption until a pull to refresh (#1938: @icpryde)
+- Look up **deleted comments** only in the posts you ask for: the setting is now Off or On, and On adds Show Deleted Comments to a post's ••• menu. Always Show is gone, and anyone using it moves to On (#1955: @icpryde)
+  - When the archive behind it is down, Apollo says so. With Tap to Show on, one tap opens a hidden comment instead of two, and reopening a post no longer leaves blank rows
+- Keep a **spoiler** you've revealed showing in Share as Image, the hold preview and Select Text, instead of it coming back as a SPOILER pill there (#1890: @Thetromboneman1)
 - Stop the **feed** freezing for a moment each time more posts load, a freeze that grew the further you scrolled and could make a tap to stop the feed land late (#1926: @icpryde)
+- Smooth out jerky **scrolling** with Profile Picture Tab Icon on: the tab's picture was redrawn for every new author that scrolled by (#1957: @icpryde)
+- Stop the picture **freezing** for a second or two at the start of a video on very fast connections (#1963: @icpryde)
+- Keep a **video** playing after you scrub it when the controls appear mid-slide, instead of it staying paused (#1954: @icpryde)
 - Bring back **Download Video…** in the hold menu of feed videos and the video at the top of a post, between Save Video and Share (#1917: @Thetromboneman1)
+- Play **streamain** goal clips from r/soccer in the feed again, and add streamff.top (#1968: @icpryde)
 - Unmute the video in **Gallery View**'s viewer and in the **iPhone Duo**'s post column with a **volume button**, as the feed and the fullscreen viewer already do (#1932: @icpryde)
 - Leave subreddits on your **Filtered Subreddits** list out of **For You**, as on All Posts and Popular, and move on to the next page when a whole page is filtered (#1924: @icpryde)
 - Keep the **subreddits you moderate** when Reddit fails to answer one of the requests for them after a launch or sign-in, instead of the Moderator section, Moderator Posts and mod tools disappearing until a refresh (#1928: @icpryde)
@@ -36,12 +50,16 @@ All notable changes to this project will be documented in this file.
 - Animate opening and closing a **multireddit** in the Subreddits list again: the arrow flips and its subreddits slide in and out instead of popping (#1914: @icpryde, @ayelvs)
 - Keep the **favorite star** on the right in the Subreddits list when Hide Bars on Scroll hides the bars with Liquid Glass off, instead of one landing on top of a subreddit's name (#1909: @icpryde)
 - Dim read post titles in every **Theme Gallery** theme, so you can tell read posts from unread ones; in 65 of the 100 theme modes they looked almost the same (#1900: @icpryde)
+- Clear the blue dots on new **app icons** once you've opened their pack, and stop iOS's "You have changed the icon" message after every update on some sideloaded installs (#1948: @icpryde)
+- Wrap long limit titles in **Settings** clear of their value on narrow screens or with larger text, and close the keyboard on a tap outside the field (#1940: @icpryde, @AcornElf)
 - Forget a post's comment count when you remove it from **Recently Read** or clear the list, instead of the post still showing a "+N" new comments bubble in feeds and "N New" in its thread (#1945: @IllIIllIllIllII)
 - Pause **Snowfall** while the photo picker, the Files picker or the share sheet is open, so taps work in them again on a device, such as picking a photo, saving a backup or sending from Messages (#1902, #1915, #1944: @IllIIllIllIllII, @EricKirschenmann)
   - It pauses over Gallery View too, and over a photo opened full screen from the iPhone Duo's Post & Comments
 - With **Use GraphQL (Beta)** on, show a subreddit's banner and its sharp icon, draw pictures and videos in post text and comments instead of "[Unknown Image]", and stop a subreddit you left or joined snapping back when you reopen it (#1929, #1937: @DeltAndy123)
   - A "more replies" row that fails to load tries once more instead of staying put until a pull to refresh
 - Hide the tab bar on the first scroll down from the top with **Hide Bars on Scroll** set to Left or Right, instead of it staying up after you go Back (#1920: @IllIIllIllIllII)
+- Stop comments and post text flashing on the **Mac** when Apollo's window gains or loses focus (#1956: @icpryde)
+- Stop blocked analytics from keeping Apollo running after you leave it, and from slowly using more memory while it's open (#1962: @icpryde)
 - Keep your place in a thread's comments when you fold or unfold the **iPhone Duo**, instead of the first fold jumping to the top of the thread and later unfolds moving it a few lines (#1925: @icpryde)
 - Keep your place in the feed on the folded **iPhone Duo** when you leave Apollo and come back, instead of it landing a few posts higher or lower each time (#1942: @Tokahiro)
 - Bring the tab names back when **Icon-Only Tab Bar** is turned off on the **iPhone Duo** after the side rail has shown, even while the bar is minimized (#1919: @IllIIllIllIllII)
@@ -1466,7 +1484,7 @@ There are currently a few limitations:
 ## [v1.0.0] - 2023-10-13
 - Initial release
 
-[v4.2.2]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.1...v1.15.11_4.2.2
+[v4.3.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.1...v1.15.11_4.3.0
 [v4.2.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.0...v1.15.11_4.2.1
 [v4.2.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.1.0...v1.15.11_4.2.0
 [v4.1.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.0.1...v1.15.11_4.1.0
