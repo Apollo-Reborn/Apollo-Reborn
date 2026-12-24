@@ -22,6 +22,7 @@
 #import "ApolloTranslation.h"
 #import "ApolloFindInCommentsGlass.h"
 #import "Tweak.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloSettingsGeneralTable.h"
 #import "ApolloClasses.h"
 
@@ -755,7 +756,7 @@ static NSString *ApolloResolvedTargetLanguageCode(void) {
     NSString *override = ApolloNormalizeLanguageCode(sTranslationTargetLanguage);
     if (override.length > 0) return override;
 
-    NSString *preferred = [NSLocale preferredLanguages].firstObject;
+    NSString *preferred = ApolloAppLanguageDeviceLanguages().firstObject;
     NSString *normalized = ApolloNormalizeLanguageCode(preferred);
     return normalized ?: @"en";
 }
@@ -4922,6 +4923,123 @@ static void ApolloTranslateChunksSequentially(NSArray<NSString *> *chunks,
     step();
 }
 
+// The network providers with their cross-provider fallback: the preferred one
+// first, then whichever other can succeed. `chunks`/`separators` come from
+// ApolloSplitTranslationText. The completion also names the provider that
+// produced the translation ("google", "microsoft", "libre").
+typedef void (^ApolloTranslationNetworkCompletion)(NSString *translated, NSString *sourceLanguage,
+                                                   NSString *provider, NSError *error);
+
+static void ApolloTranslateTextViaNetwork(NSString *text,
+                                          NSString *targetLanguage,
+                                          NSString *preferredProvider,
+                                          NSArray<NSString *> *chunks,
+                                          NSArray<NSString *> *separators,
+                                          ApolloTranslationNetworkCompletion completion) {
+    // Network providers: "google", "libre", "microsoft". Anything unrecognized
+    // (including "apple") defaults to Google. Primary = the caller's choice.
+    NSString *primaryProvider = preferredProvider;
+    if (![primaryProvider isEqualToString:@"libre"] &&
+        ![primaryProvider isEqualToString:@"microsoft"] &&
+        ![primaryProvider isEqualToString:@"google"]) {
+        primaryProvider = @"google";
+    }
+
+    // Run one whole (possibly multi-chunk) translation through the named provider.
+    void (^runProvider)(NSString *, ApolloTranslationLegCompletion) = ^(NSString *provider, ApolloTranslationLegCompletion done) {
+        void (^one)(NSString *, NSString *, ApolloTranslationLegCompletion) = ^(NSString *chunk, NSString *target, ApolloTranslationLegCompletion cb) {
+            if ([provider isEqualToString:@"libre"]) {
+                ApolloTranslateViaLibre(chunk, target, cb);
+            } else if ([provider isEqualToString:@"microsoft"]) {
+                ApolloTranslateViaMicrosoft(chunk, target, cb);
+            } else {
+                ApolloTranslateViaGoogle(chunk, target, cb);
+            }
+        };
+        if (chunks.count <= 1) {
+            one(text, targetLanguage, done);
+        } else {
+            ApolloTranslateChunksSequentially(chunks, separators, targetLanguage, one, done);
+        }
+    };
+
+    // If the primary provider fails (including a mid-chunk failure), fall back to the other.
+    runProvider(primaryProvider, ^(NSString *translated, NSString *sourceLanguage, NSError *primaryError) {
+        if ([translated isKindOfClass:[NSString class]] && translated.length > 0) {
+            completion(translated, sourceLanguage, primaryProvider, nil);
+            return;
+        }
+        // Pick the fallback that can actually succeed. A configured Microsoft
+        // key is the most reliable option (official API, 2M chars/month), so it
+        // wins when the user has one; otherwise the free legs cover each other.
+        // LibreTranslate qualifies whenever its configuration is usable — a
+        // keyed public instance OR a keyless self-hosted one (the same
+        // predicate the request leg's fail-fast uses, so the chooser can never
+        // rule out a configuration the leg itself would accept).
+        NSString *other = nil;
+        if (![primaryProvider isEqualToString:@"microsoft"] && sMicrosoftTranslateAPIKey.length > 0) {
+            other = @"microsoft";
+        } else if (![primaryProvider isEqualToString:@"google"]) {
+            other = @"google";
+        } else if (!ApolloLibreTranslateNeedsAPIKey()) {
+            other = @"libre";
+        }
+        if (!other) {
+            completion(nil, nil, nil, primaryError);
+            return;
+        }
+        runProvider(other, ^(NSString *fallbackTranslated, NSString *fallbackSourceLanguage, NSError *fallbackError) {
+            if ([fallbackTranslated isKindOfClass:[NSString class]] && fallbackTranslated.length > 0) {
+                completion(fallbackTranslated, fallbackSourceLanguage, other, nil);
+                return;
+            }
+            // Both providers failed. Surface BOTH legs' reasons: a Google-primary
+            // user otherwise only ever sees the LibreTranslate fallback's error,
+            // which reads like a provider they never chose broke (issue #995).
+            NSString *primaryDescription = primaryError.localizedDescription ?: @"unknown error";
+            NSString *fallbackDescription = fallbackError.localizedDescription ?: @"unknown error";
+            NSString *message = [NSString stringWithFormat:@"%@ · %@", primaryDescription, fallbackDescription];
+            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+            NSError *underlying = fallbackError ?: primaryError;
+            if (underlying) info[NSUnderlyingErrorKey] = underlying;
+            // Quota is the headline cause whenever EITHER leg was throttled —
+            // that's the case the user most needs explained (issue #995).
+            if ([primaryError.userInfo[kApolloTranslationQuotaErrorKey] boolValue] ||
+                [fallbackError.userInfo[kApolloTranslationQuotaErrorKey] boolValue]) {
+                info[kApolloTranslationQuotaErrorKey] = @YES;
+            }
+            completion(nil, nil, nil, [NSError errorWithDomain:@"ApolloTranslation" code:110 userInfo:info]);
+        });
+    });
+}
+
+// The composer Translate button's online leg (ApolloComposerTranslate.xm). Unlike
+// ApolloTranslateTextWithFallback it ignores the Don't Translate list: the user
+// is translating their own text, which is usually in a skipped language. The
+// composer runs Apple itself, so it never asks this with Apple as the provider.
+void ApolloTranslationTranslateUserText(NSString *text, NSString *targetLanguage,
+                                        void (^completion)(NSString *translated, NSString *provider, NSError *error)) {
+    if (!completion) return;
+    if (![text isKindOfClass:[NSString class]] || text.length == 0 || targetLanguage.length == 0) {
+        NSError *error = [NSError errorWithDomain:@"ApolloTranslation" code:120
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Nothing to translate"}];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, nil, error); });
+        return;
+    }
+    NSArray<NSString *> *separators = nil;
+    NSArray<NSString *> *chunks = ApolloSplitTranslationText(text, kApolloTranslationChunkByteBudget, &separators);
+    ApolloTranslateTextViaNetwork(text, targetLanguage, sTranslationProvider, chunks, separators,
+        ^(NSString *translated, __unused NSString *sourceLanguage, NSString *provider, NSError *error) {
+            // The composer edits a text view with the answer: always on main,
+            // whichever queue the provider leg finished on.
+            if (NSThread.isMainThread) {
+                completion(translated, provider, error);
+            } else {
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(translated, provider, error); });
+            }
+        });
+}
+
 static void ApolloTranslateTextWithFallback(NSString *text,
                                             NSString *targetLanguage,
                                             ApolloTranslationLegCompletion completion) {
@@ -4965,81 +5083,10 @@ static void ApolloTranslateTextWithFallback(NSString *text,
         return;
     }
 
-    // Network providers: "google", "libre", "microsoft". Anything unrecognized
-    // defaults to Google. Primary = user's choice.
-    NSString *primaryProvider = sTranslationProvider;
-    if (![primaryProvider isEqualToString:@"libre"] &&
-        ![primaryProvider isEqualToString:@"microsoft"] &&
-        ![primaryProvider isEqualToString:@"google"]) {
-        primaryProvider = @"google";
-    }
-
-    // Run one whole (possibly multi-chunk) translation through the named provider.
-    void (^runProvider)(NSString *, ApolloTranslationLegCompletion) = ^(NSString *provider, ApolloTranslationLegCompletion done) {
-        void (^one)(NSString *, NSString *, ApolloTranslationLegCompletion) = ^(NSString *chunk, NSString *target, ApolloTranslationLegCompletion cb) {
-            if ([provider isEqualToString:@"libre"]) {
-                ApolloTranslateViaLibre(chunk, target, cb);
-            } else if ([provider isEqualToString:@"microsoft"]) {
-                ApolloTranslateViaMicrosoft(chunk, target, cb);
-            } else {
-                ApolloTranslateViaGoogle(chunk, target, cb);
-            }
-        };
-        if (chunks.count <= 1) {
-            one(text, targetLanguage, done);
-        } else {
-            ApolloTranslateChunksSequentially(chunks, separators, targetLanguage, one, done);
-        }
-    };
-
-    // If the primary provider fails (including a mid-chunk failure), fall back to the other.
-    runProvider(primaryProvider, ^(NSString *translated, NSString *sourceLanguage, NSError *primaryError) {
-        if ([translated isKindOfClass:[NSString class]] && translated.length > 0) {
-            completion(translated, sourceLanguage, nil);
-            return;
-        }
-        // Pick the fallback that can actually succeed. A configured Microsoft
-        // key is the most reliable option (official API, 2M chars/month), so it
-        // wins when the user has one; otherwise the free legs cover each other.
-        // LibreTranslate qualifies whenever its configuration is usable — a
-        // keyed public instance OR a keyless self-hosted one (the same
-        // predicate the request leg's fail-fast uses, so the chooser can never
-        // rule out a configuration the leg itself would accept).
-        NSString *other = nil;
-        if (![primaryProvider isEqualToString:@"microsoft"] && sMicrosoftTranslateAPIKey.length > 0) {
-            other = @"microsoft";
-        } else if (![primaryProvider isEqualToString:@"google"]) {
-            other = @"google";
-        } else if (!ApolloLibreTranslateNeedsAPIKey()) {
-            other = @"libre";
-        }
-        if (!other) {
-            completion(nil, nil, primaryError);
-            return;
-        }
-        runProvider(other, ^(NSString *fallbackTranslated, NSString *fallbackSourceLanguage, NSError *fallbackError) {
-            if ([fallbackTranslated isKindOfClass:[NSString class]] && fallbackTranslated.length > 0) {
-                completion(fallbackTranslated, fallbackSourceLanguage, nil);
-                return;
-            }
-            // Both providers failed. Surface BOTH legs' reasons: a Google-primary
-            // user otherwise only ever sees the LibreTranslate fallback's error,
-            // which reads like a provider they never chose broke (issue #995).
-            NSString *primaryDescription = primaryError.localizedDescription ?: @"unknown error";
-            NSString *fallbackDescription = fallbackError.localizedDescription ?: @"unknown error";
-            NSString *message = [NSString stringWithFormat:@"%@ · %@", primaryDescription, fallbackDescription];
-            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
-            NSError *underlying = fallbackError ?: primaryError;
-            if (underlying) info[NSUnderlyingErrorKey] = underlying;
-            // Quota is the headline cause whenever EITHER leg was throttled —
-            // that's the case the user most needs explained (issue #995).
-            if ([primaryError.userInfo[kApolloTranslationQuotaErrorKey] boolValue] ||
-                [fallbackError.userInfo[kApolloTranslationQuotaErrorKey] boolValue]) {
-                info[kApolloTranslationQuotaErrorKey] = @YES;
-            }
-            completion(nil, nil, [NSError errorWithDomain:@"ApolloTranslation" code:110 userInfo:info]);
+    ApolloTranslateTextViaNetwork(text, targetLanguage, sTranslationProvider, chunks, separators,
+        ^(NSString *translated, NSString *sourceLanguage, __unused NSString *provider, NSError *error) {
+            completion(translated, sourceLanguage, error);
         });
-    });
 }
 
 static NSString *ApolloTranslationFailureCooldownKey(NSString *cacheKey) {

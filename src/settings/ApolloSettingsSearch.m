@@ -4,6 +4,7 @@
 #import <string.h>
 
 #import "ApolloCommon.h"
+#import "localization/ApolloAppLanguage.h"
 #import "ApolloState.h"
 #import "ApolloDuoRail.h"
 #import "ApolloSpelling.h"
@@ -416,9 +417,9 @@ static NSString *ApolloSearchStraightApostrophes(NSString *string) {
     return [string stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
 }
 
-static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *query) {
+static NSInteger ApolloSearchScoreText(ApolloSettingsSearchEntry *entry, NSString *title, NSString *breadcrumb, NSString *query) {
     static NSStringCompareOptions const opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
-    NSString *title = ApolloSearchStraightApostrophes(entry.title);
+    title = ApolloSearchStraightApostrophes(title);
 
     NSInteger score = -1;
     if ([title rangeOfString:query options:opts | NSAnchoredSearch].location != NSNotFound) {
@@ -429,12 +430,12 @@ static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *q
             // Word-boundary prefix ranks above a mid-word hit.
             unichar before = [title characterAtIndex:inTitle.location - 1];
             score = [NSCharacterSet.alphanumericCharacterSet characterIsMember:before] ? 55 : 80;
-        } else if ([entry.breadcrumb rangeOfString:query options:opts].location != NSNotFound) {
+        } else if ([breadcrumb rangeOfString:query options:opts].location != NSNotFound) {
             score = 25;
         } else {
             // Multi-word query: every token must land somewhere in title+crumb.
             NSArray<NSString *> *tokens = [query componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-            NSString *haystack = [NSString stringWithFormat:@"%@ %@", title, entry.breadcrumb];
+            NSString *haystack = [NSString stringWithFormat:@"%@ %@", title, breadcrumb];
             BOOL allLiteral = tokens.count >= 2;
             for (NSString *token in tokens) {
                 if (token.length > 0 && [haystack rangeOfString:token options:opts].location == NSNotFound) {
@@ -483,6 +484,13 @@ static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *q
     if (entry.routeId) score += 2;
     if (!entry.rowTitle || entry.pushesFinalRow) score += 1;
     return score;
+}
+
+// Rows are found by the name they show, and still by their English one.
+static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *query) {
+    NSInteger score = ApolloSearchScoreText(entry, entry.title, entry.breadcrumb, query);
+    if (ApolloAppLanguageIsEnglish()) return score;
+    return MAX(score, ApolloSearchScoreText(entry, ApolloLocalizedUIText(entry.title), ApolloLocalizedUIText(entry.breadcrumb), query));
 }
 
 #pragma mark - Navigation

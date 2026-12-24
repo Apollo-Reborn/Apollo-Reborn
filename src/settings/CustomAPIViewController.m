@@ -73,6 +73,8 @@
 #import "settings/ApolloBackupDocument.h"
 #import "settings/ApolloAutomaticBackup.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
+#import "settings/ApolloLanguageViewController.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloLocalBackupsViewController.h"
 #import "settings/ApolloThanksToViewController.h"
 #import "settings/ApolloBuyUsACoffeeViewController.h"
@@ -81,6 +83,7 @@
 #import "crash/ApolloCrashReportsViewController.h"
 #import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
+#import "settings/ApolloAnimeLookupSettingsViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
 #import "settings/ApolloSubredditSectionsViewController.h"
@@ -1306,9 +1309,18 @@ typedef NS_ENUM(NSInteger, Tag) {
         }];
     apiKeys.iconSystemName = @"key.fill";
     apiKeys.iconTileColor = [UIColor systemGrayColor];
+    ApolloSettingsRow *language =
+        [self hubDisclosureRowWithID:@"setup.language"
+                               title:@"Language"
+                            subtitle:^NSString * { return ApolloAppLanguageNativeName(ApolloAppLanguage()); }
+                                push:^UIViewController * {
+            return [[ApolloLanguageViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    language.iconSystemName = @"globe";
+    language.iconTileColor = UIColor.systemBlueColor;
     return [ApolloSettingsSection sectionWithTitle:@"Setup"
                                             footer:@"Your Reddit sign-in credentials, plus optional Imgur, Giphy and Image Chest keys for uploads and GIFs, and a Kagi Session Link for searching Reddit with Kagi."
-                                              rows:@[ assistant, apiKeys ]];
+                                              rows:@[ assistant, apiKeys, language ]];
 }
 
 - (ApolloSettingsSection *)buildFeaturesSection {
@@ -1356,6 +1368,14 @@ typedef NS_ENUM(NSInteger, Tag) {
     ApolloSettingsRow *linkPreviews = [self buildLinkPreviewsRow];
     ApolloSettingsRow *polls = [self buildPollsRow];
     ApolloSettingsRow *apolloAI = [self buildApolloAIRow];
+    ApolloSettingsRow *animeLookup =
+        [self hubDisclosureRowWithID:@"feat.animeLookup" title:@"Anime Lookup" subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloAnimeLookupSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    // tv.fill is in every SF Symbols release the tweak runs on; a sky blue no other tile uses.
+    animeLookup.iconSystemName = @"tv.fill";
+    animeLookup.iconTileColor = [UIColor colorWithRed:0.24 green:0.71 blue:0.95 alpha:1.0];
 
     posts.iconSystemName        = @"newspaper.fill";              posts.iconTileColor        = [UIColor systemOrangeColor];
     comments.iconSystemName     = @"text.bubble.fill";            comments.iconTileColor     = [UIColor systemGreenColor];
@@ -1373,7 +1393,7 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Features"
                                             footer:@"Fine-tune posts, comments, media, subreddits, profile layout and the interface."
                                               rows:@[ posts, comments, media, subreddits, profileLayout, interface_, duo,
-                                                      linkPreviews, polls, apolloAI ]];
+                                                      linkPreviews, polls, apolloAI, animeLookup ]];
 }
 
 - (ApolloSettingsSection *)buildAdvancedSection {
@@ -2040,9 +2060,9 @@ typedef NS_ENUM(NSInteger, Tag) {
 
 // The "Open in App" screen now lives in native General → Open Links — see
 // ApolloSettingsNativeInjections.xm. Besides the Bluesky / GitHub / Steam
-// toggles it mirrors Apollo's own YouTube switch and "Open Links in" browser
-// picker against their native keys; the native General → Other rows are
-// hidden (registration in the same file).
+// toggles it has the YouTube choice and mirrors Apollo's own "Open Links in"
+// browser picker, against their native keys; the native General → Other rows
+// are hidden (registration in the same file).
 
 // Compact state shown below the Info Row disclosure. This is derived from the
 // same globals as the destination form, so returning from that screen only
@@ -2647,6 +2667,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     // Feed title tap and Posts tab long press open the tweak's Modern search
     // sheet or Apollo's Classic inline popup. Read live, so no relaunch is needed.
@@ -2713,7 +2734,10 @@ typedef NS_ENUM(NSInteger, Tag) {
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
-    NSString *footer = @"Spelling applies to screens as they open; reopen Apollo to update everything. Return Button restores your scroll position after a status bar tap.";
+    NSString *footer = @"Return Button restores your scroll position after a status bar tap.";
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        footer = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:footer];
+    }
     if (IsLiquidGlass()) {
         footer = [footer stringByAppendingString:@" Group navigation buttons under •••. Tap to expand."];
     }

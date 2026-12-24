@@ -3,6 +3,7 @@
 #import "ApolloDuoSplitView.h"
 #import "ApolloDuoRail.h"
 #import "ApolloSearchLandingPreferences.h"
+#import "ApolloSpelling.h"
 #import "ApolloState.h"
 #include <math.h>
 
@@ -334,6 +335,7 @@
     for (NSString *name in names) {
         ApolloSearchLandingRow *row = [[ApolloSearchLandingRow alloc] initWithTitle:name image:image];
         row.subredditName = name;
+        ApolloSpellingSetExcluded(row.primaryLabel, YES); // a subreddit's name, not our text
         row.accessibilityIdentifier = [@"ApolloSearchLanding.Subreddit." stringByAppendingString:name];
         [row addTarget:self action:@selector(selectRow:) forControlEvents:UIControlEventTouchUpInside];
         [rows addObject:row];

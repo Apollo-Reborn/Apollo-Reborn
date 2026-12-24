@@ -20,9 +20,11 @@
 #import "settings/ApolloDeletedCommentsSettingsViewController.h"
 #import "settings/ApolloLinkPreviewSettingsViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
+#import "settings/ApolloAnimeLookupSettingsViewController.h"
 #import "settings/ApolloLinkCompanionViewController.h"
 #import "settings/CustomAPIViewController.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloLanguageViewController.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "settings/ApolloHoustonSettingsViewController.h"
 #import "settings/InfoRowSettingsViewController.h"
@@ -72,6 +74,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
 
         add(@"reborn", @"Apollo Reborn", @"Settings", ApolloSettingsInsetGrouped([CustomAPIViewController class]));
         add(@"setup-assistant", @"Setup Assistant", @"Apollo Reborn → Setup", ^UIViewController *{ return [ApolloSetupAssistantViewController new]; });
+        add(@"language", @"Language", @"Apollo Reborn → Setup", ApolloSettingsInsetGrouped([ApolloLanguageViewController class]));
         if (NSClassFromString(@"ApolloContentBridge")) {
             add(@"siri-spotlight", @"Siri & Spotlight", @"Apollo Reborn", ApolloSettingsInsetGrouped([ApolloSiriSettingsViewController class]));
         }
@@ -118,6 +121,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         add(@"rich-link-previews", @"Rich Link Previews", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloLinkPreviewSettingsViewController class]));
         add(@"inline-media", @"Inline Media", @"Apollo Reborn → Media", ApolloSettingsInsetGrouped([InlineMediaSettingsViewController class]));
         add(@"open-in-app", @"Open in App", @"General → Open Links", ApolloSettingsInsetGrouped([ApolloOpenInAppViewController class]));
+        add(@"anime-lookup", @"Anime Lookup", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloAnimeLookupSettingsViewController class]));
         add(@"link-companion", @"Link Companion", @"General → Open Links → Open in App", ^UIViewController *{
             return [[ApolloLinkCompanionViewController alloc] init]; // hero page, not a table
         });

@@ -15,6 +15,7 @@
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
 #import "ApolloSwiftRuntime.h"
+#import "localization/ApolloAppLanguage.h"
 
 static ApolloSpellingStyle sSpellingStyle = ApolloSpellingStyleAmerican;
 
@@ -192,7 +193,7 @@ static char kApolloSpellingExcludedKey;
 // opt-out can put the original back.
 static char kApolloSpellingRewriteKey;
 
-static BOOL SpellingIsExcluded(id object) {
+BOOL ApolloSpellingIsExcluded(id object) {
     return objc_getAssociatedObject(object, &kApolloSpellingExcludedKey) != nil;
 }
 
@@ -222,12 +223,15 @@ void ApolloSpellingSetExcluded(id object, BOOL excluded) {
     objc_setAssociatedObject(object, &kApolloSpellingExcludedKey, excluded ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // A button passes its title on to its own label, so that label has to opt out too.
     if ([object isKindOfClass:UIButton.class]) ApolloSpellingSetExcluded(((UIButton *)object).titleLabel, excluded);
-    if (excluded) SpellingRestoreOriginal(object);
+    if (excluded) {
+        SpellingRestoreOriginal(object);
+        ApolloAppLanguageUserContentMarked(object);
+    }
 }
 
 // The style check comes first so American mode never reaches the associated-object lookup.
 static BOOL SpellingSkips(id owner) {
-    return sSpellingStyle != ApolloSpellingStyleBritish || SpellingIsExcluded(owner);
+    return sSpellingStyle != ApolloSpellingStyleBritish || ApolloSpellingIsExcluded(owner);
 }
 
 // Replaces word by word so each keeps the attributes of the run it sits in.
@@ -268,6 +272,7 @@ ApolloSpellingStyle ApolloSpellingCurrentStyle(void) {
 }
 
 void ApolloSpellingSetStyle(ApolloSpellingStyle style) {
+    if (!ApolloAppLanguageIsEnglish()) return; // see %ctor; the setting is hidden there too
     sSpellingStyle = style == ApolloSpellingStyleBritish ? ApolloSpellingStyleBritish : ApolloSpellingStyleAmerican;
     [NSUserDefaults.standardUserDefaults setInteger:sSpellingStyle forKey:UDKeySpellingStyle];
     ApolloLog(@"[Spelling] style -> %@", sSpellingStyle == ApolloSpellingStyleBritish ? @"British" : @"American");
@@ -346,11 +351,15 @@ static void SpellingExcludeLabels(UIView *view, int depth) {
     if (depth > 4) return;
     for (UIView *sub in view.subviews) {
         if ([sub isKindOfClass:UILabel.class]) {
-            if (!SpellingIsExcluded(sub)) ApolloSpellingSetExcluded(sub, YES);
+            if (!ApolloSpellingIsExcluded(sub)) ApolloSpellingSetExcluded(sub, YES);
         } else {
             SpellingExcludeLabels(sub, depth + 1);
         }
     }
+}
+
+void ApolloSpellingExcludeLabels(UIView *view) {
+    SpellingExcludeLabels(view, 0);
 }
 
 %group SpellingFeedTitle
@@ -359,7 +368,7 @@ static void SpellingExcludeLabels(UIView *view, int depth) {
 // sets; a title respelled before the first access is put back.
 - (UINavigationItem *)navigationItem {
     UINavigationItem *item = %orig;
-    if (sSpellingStyle == ApolloSpellingStyleBritish && item && !SpellingIsExcluded(item)) {
+    if (sSpellingStyle == ApolloSpellingStyleBritish && item && !ApolloSpellingIsExcluded(item)) {
         ApolloSpellingSetExcluded(item, YES);
     }
     return item;
@@ -387,13 +396,15 @@ static void SpellingExcludeLabels(UIView *view, int depth) {
     UIView *cell = (UIView *)self;
     if (!cell.window) return;
     UILabel *title = ApolloObjectIvar(cell, "redditTitleLabel");
-    if ([title isKindOfClass:UILabel.class] && !SpellingIsExcluded(title)) ApolloSpellingSetExcluded(title, YES);
+    if ([title isKindOfClass:UILabel.class] && !ApolloSpellingIsExcluded(title)) ApolloSpellingSetExcluded(title, YES);
 }
 %end
 %end
 
 %ctor {
-    sSpellingStyle = [NSUserDefaults.standardUserDefaults integerForKey:UDKeySpellingStyle] == ApolloSpellingStyleBritish
+    // A translated app is looked up by its American text, which British spelling would hide.
+    sSpellingStyle = ApolloAppLanguageIsEnglish()
+        && [NSUserDefaults.standardUserDefaults integerForKey:UDKeySpellingStyle] == ApolloSpellingStyleBritish
         ? ApolloSpellingStyleBritish : ApolloSpellingStyleAmerican;
     %init;
     if (ApolloClassPostsViewController) %init(SpellingFeedTitle, ApolloSpellingPostsController = ApolloClassPostsViewController);

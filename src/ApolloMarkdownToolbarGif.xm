@@ -1,5 +1,6 @@
 #import "ApolloMarkdownToolbarGif.h"
 #import "ApolloComposerGlassToolbar.h"
+#import "ApolloComposerTranslate.h"
 #import "ApolloEditorToolbar.h"
 #import "ApolloCommon.h"
 #import "ApolloThemeRuntime.h"
@@ -669,104 +670,127 @@ static CGFloat ApolloMarkdownGifMeasureSlotsSpan(UIView *container, NSArray<UIVi
     return maxX > minX ? (maxX - minX) : 0.0;
 }
 
-static NSUInteger ApolloMarkdownGifCompressToolbarRow(UIView *container,
-                                                      UIView *imageView,
-                                                      UIView *gifButton,
-                                                      NSArray<UIView *> *toolbarViews,
-                                                      CGFloat preferredSlot,
-                                                      CGFloat *outGap,
-                                                      CGFloat *outSpanBefore,
-                                                      CGFloat *outSpanAfter,
-                                                      CGFloat *outSlotWidth,
-                                                      NSUInteger *outSkipped) {
+// Where a slot sits in `container` as Auto Layout (or the code that added it)
+// placed it, leaving out the translation a previous fit applied. Fitting from
+// this, rather than from where the slot is drawn now, is what makes the fit
+// safe to run again: a second pass lands every slot where the first did.
+static CGRect ApolloMarkdownGifNaturalSlotFrame(UIView *slot, UIView *container) {
+    CGRect frame = [container convertRect:slot.bounds fromView:slot];
+    return CGRectOffset(frame, -slot.transform.tx, -slot.transform.ty);
+}
+
+static void ApolloMarkdownGifCollectRowControls(UIView *view, NSUInteger depth, NSMutableArray<UIControl *> *out) {
+    for (UIView *subview in view.subviews) {
+        if (subview.hidden || subview.alpha < 0.01) continue;
+        // The gate's tap-catcher sits on the photo button, not in a slot of its own.
+        if ([subview.accessibilityIdentifier isEqualToString:kApolloMarkdownGifImageGateIdentifier]) continue;
+        if ([subview isKindOfClass:[UIControl class]]) {
+            [out addObject:(UIControl *)subview];
+            continue;
+        }
+        if (depth > 0) ApolloMarkdownGifCollectRowControls(subview, depth - 1, out);
+    }
+}
+
+// Spaces a fallback-path toolbar row (Apollo's own row is a plain view, not a
+// stack): every visible control's slot, the photo button first, the GIF chip
+// right after it, the Translate button right before ••• and the rest in the
+// order Auto Layout put them, evenly from the photo button's spot to 4pt short
+// of the trailing edge. Slots move by a translation transform only, so
+// Apollo's constraints stay untouched, and a pass over a row that is already
+// fitted changes nothing. Leaves rows with neither added button alone.
+static NSUInteger ApolloMarkdownGifFitToolbarRow(UIView *container,
+                                                 CGFloat preferredSlot,
+                                                 CGFloat *outGap,
+                                                 CGFloat *outSpanBefore,
+                                                 CGFloat *outSpanAfter,
+                                                 CGFloat *outSlotWidth,
+                                                 NSUInteger *outSkipped) {
     if (outGap) *outGap = 0.0;
     if (outSpanBefore) *outSpanBefore = 0.0;
     if (outSpanAfter) *outSpanAfter = 0.0;
     if (outSlotWidth) *outSlotWidth = 0.0;
     if (outSkipped) *outSkipped = 0;
-    if (!container || !gifButton || !imageView) return 0;
+    if (!container || [container isKindOfClass:[UIStackView class]]) return 0;
     // A saved toolbar layout spaces the row itself, in the bar's layout pass.
     // Don't ask for a new pass here: a caller already in one would never finish.
     if (ApolloEditorToolbarOwnsRow(container)) return 0;
 
-    __block NSUInteger skipped = 0;
-    UIView *imageSlot = ApolloMarkdownGifResolveToolbarSlot(imageView, container);
-    NSMutableSet<NSValue *> *seen = [NSMutableSet set];
-    NSMutableArray<UIView *> *validSlots = [NSMutableArray array];
+    NSMutableArray<UIControl *> *controls = [NSMutableArray array];
+    ApolloMarkdownGifCollectRowControls(container, 2, controls);
 
-    void (^tryAddSlot)(UIView *) = ^(UIView *candidate) {
-        if (!candidate) return;
-        NSValue *key = [NSValue valueWithNonretainedObject:candidate];
-        if ([seen containsObject:key]) return;
-
-        CGRect frame = [container convertRect:candidate.bounds fromView:candidate];
-        if (!ApolloMarkdownGifFrameLooksLikeSlot(frame)) {
+    NSUInteger skipped = 0;
+    NSMutableArray<UIView *> *slots = [NSMutableArray array];
+    UIView *imageSlot = nil, *gifSlot = nil, *translateSlot = nil, *moreSlot = nil;
+    for (UIControl *control in controls) {
+        UIView *slot = ApolloMarkdownGifResolveToolbarSlot((UIView *)control, container);
+        if (!slot || [slots containsObject:slot]) continue;
+        if (!ApolloMarkdownGifFrameLooksLikeSlot(ApolloMarkdownGifNaturalSlotFrame(slot, container))) {
             skipped++;
-            return;
+            continue;
         }
-
-        [seen addObject:key];
-        [validSlots addObject:candidate];
-    };
-
-    tryAddSlot(imageSlot);
-    tryAddSlot(gifButton);
-    for (UIView *view in toolbarViews) {
-        UIControl *control = ApolloMarkdownGifResolveControl(view);
-        if (!control) continue;
-        tryAddSlot(ApolloMarkdownGifResolveToolbarSlot((UIView *)control, container));
+        [slots addObject:slot];
+        NSString *identifier = control.accessibilityIdentifier;
+        NSString *label = ApolloMarkdownGifAccessibilityLabelForView(control);
+        if ([identifier isEqualToString:kApolloMarkdownGifButtonIdentifier]) gifSlot = slot;
+        else if ([identifier isEqualToString:ApolloComposerTranslateButtonIdentifier]) translateSlot = slot;
+        else if (!imageSlot && ApolloMarkdownGifLabelIsImageSlot(label)) imageSlot = slot;
+        else if ([label isEqualToString:@"More actions"]) moreSlot = slot;
     }
-
     if (outSkipped) *outSkipped = skipped;
-    if (validSlots.count < 2) return 0;
+    if ((!gifSlot && !translateSlot) || slots.count < 2) return 0;
 
-    [validSlots sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-        CGRect fa = [container convertRect:a.bounds fromView:a];
-        CGRect fb = [container convertRect:b.bounds fromView:b];
-        if (fa.origin.x < fb.origin.x) return NSOrderedAscending;
-        if (fa.origin.x > fb.origin.x) return NSOrderedDescending;
+    [slots sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = CGRectGetMinX(ApolloMarkdownGifNaturalSlotFrame(a, container));
+        CGFloat bx = CGRectGetMinX(ApolloMarkdownGifNaturalSlotFrame(b, container));
+        if (ax < bx) return NSOrderedAscending;
+        if (ax > bx) return NSOrderedDescending;
         return NSOrderedSame;
     }];
-
-    NSMutableArray<UIView *> *slots = [NSMutableArray arrayWithObject:imageSlot];
-    if (gifButton && gifButton != imageSlot && [validSlots containsObject:gifButton]) {
-        [slots addObject:gifButton];
+    if (imageSlot) {
+        [slots removeObject:imageSlot];
+        [slots insertObject:imageSlot atIndex:0];
     }
-    for (UIView *slot in validSlots) {
-        if (slot == imageSlot || slot == gifButton) continue;
-        [slots addObject:slot];
+    if (gifSlot) {
+        [slots removeObject:gifSlot];
+        [slots insertObject:gifSlot atIndex:imageSlot ? 1 : 0];
+    }
+    if (translateSlot) {
+        [slots removeObject:translateSlot];
+        NSUInteger moreIndex = moreSlot ? [slots indexOfObject:moreSlot] : NSNotFound;
+        [slots insertObject:translateSlot atIndex:moreIndex != NSNotFound ? moreIndex : slots.count];
     }
 
-    CGFloat slotWidth = preferredSlot > 8.0 ? preferredSlot : 34.0;
-    slotWidth = MIN(MAX(slotWidth, 30.0), 44.0);
+    CGRect firstFrame = ApolloMarkdownGifNaturalSlotFrame(slots.firstObject, container);
+    CGFloat slotWidth = preferredSlot > 8.0 ? preferredSlot : MAX(firstFrame.size.width, firstFrame.size.height);
+    slotWidth = MIN(MAX(slotWidth > 8.0 ? slotWidth : 34.0, 30.0), 44.0);
     if (outSlotWidth) *outSlotWidth = slotWidth;
 
-    CGRect imageFrame = [container convertRect:imageSlot.bounds fromView:imageSlot];
-    CGFloat leftInset = imageFrame.origin.x;
+    CGFloat leftInset = CGRectGetMinX(firstFrame);
     CGFloat rightInset = 4.0;
     CGFloat availableWidth = container.bounds.size.width - leftInset - rightInset;
     if (availableWidth <= 0.0) return 0;
 
     NSUInteger slotCount = slots.count;
     if (outSpanBefore) *outSpanBefore = ApolloMarkdownGifMeasureSlotsSpan(container, slots);
-
     CGFloat gap = ApolloMarkdownGifComputeFitGap(slotCount, slotWidth, availableWidth);
     if (outGap) *outGap = gap;
-    if (outSpanAfter) {
-        *outSpanAfter = (CGFloat)slotCount * slotWidth + (CGFloat)(slotCount - 1) * gap;
-    }
+    if (outSpanAfter) *outSpanAfter = (CGFloat)slotCount * slotWidth + (CGFloat)(slotCount - 1) * gap;
 
-    NSUInteger repositioned = 0;
+    NSUInteger moved = 0;
     for (NSUInteger i = 0; i < slotCount; i++) {
         UIView *slot = slots[i];
-        CGRect currentFrame = [container convertRect:slot.bounds fromView:slot];
         CGFloat targetX = leftInset + (CGFloat)i * (slotWidth + gap);
-        CGFloat dx = targetX - currentFrame.origin.x;
+        CGFloat dx = targetX - CGRectGetMinX(ApolloMarkdownGifNaturalSlotFrame(slot, container));
+        if (fabs(slot.transform.tx - dx) < 0.25 && fabs(slot.transform.ty) < 0.25) continue;
         slot.transform = CGAffineTransformMakeTranslation(dx, 0.0);
-        repositioned++;
+        moved++;
     }
+    return moved;
+}
 
-    return repositioned;
+void ApolloMarkdownToolbarRefitRow(UIView *container) {
+    ApolloMarkdownGifFitToolbarRow(container, 0.0, NULL, NULL, NULL, NULL, NULL);
 }
 
 static CGFloat ApolloMarkdownGifMeasureStackContentWidth(UIStackView *stack, CGFloat slotWidth) {
@@ -845,7 +869,7 @@ static ApolloMarkdownGifInsertResult ApolloMarkdownGifInsertFallback(UIView *con
                                                                     UIView *imageView,
                                                                     UIButton *gifButton,
                                                                     UIControl *imageControl,
-                                                                    NSArray<UIView *> *toolbarViews,
+                                                                    __unused NSArray<UIView *> *toolbarViews,
                                                                     NSUInteger *outReflowed,
                                                                     CGFloat *outGap,
                                                                     CGFloat *outSpanBefore,
@@ -879,16 +903,13 @@ static ApolloMarkdownGifInsertResult ApolloMarkdownGifInsertFallback(UIView *con
                                  slot);
 
     [container layoutIfNeeded];
-    NSUInteger reflowed = ApolloMarkdownGifCompressToolbarRow(container,
-                                                              imageView,
-                                                              gifButton,
-                                                              toolbarViews,
-                                                              slot,
-                                                              outGap,
-                                                              outSpanBefore,
-                                                              outSpanAfter,
-                                                              outSlotWidth,
-                                                              outSkipped);
+    NSUInteger reflowed = ApolloMarkdownGifFitToolbarRow(container,
+                                                         slot,
+                                                         outGap,
+                                                         outSpanBefore,
+                                                         outSpanAfter,
+                                                         outSlotWidth,
+                                                         outSkipped);
     if (outReflowed) *outReflowed = reflowed;
     return ApolloMarkdownGifInsertResultFreshInsert;
 }

@@ -17,6 +17,8 @@
 
 #import "ApolloAccountCredentials.h"
 #import "ApolloAccountSuspension.h"
+#import "ApolloAnimeLookupViewController.h"
+#import "ApolloAnimeTrackerMenu.h"
 #import "ApolloAutoHideTabBar.h"
 #import "ApolloAsyncDisplayGuard.h"
 #import "ApolloTiledText.h"
@@ -2830,6 +2832,38 @@ static BOOL ApolloSimDebugHandleIntegratedMainCommand(NSString *contents) {
         NSString *payload = [[contents substringFromIndex:9]
             stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         ApolloFloatingTabsDebugCommand(payload);
+        return YES;
+    }
+    // "animetap <url>": the link as if it had been tapped in a post or comment
+    // (Anime Lookup's Tracker Links). Logs whether the tap was taken over.
+    if ([contents hasPrefix:@"animetap "]) {
+        NSURL *url = [NSURL URLWithString:[[contents substringFromIndex:9]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+        BOOL taken = ApolloAnimeTrackerHandleTappedURL(url);
+        ApolloLog(@"[SimDebugTap] animetap %@ -> %@", url.host ?: @"(no url)", taken ? @"shown on the tracker" : @"left to open as a page");
+        return YES;
+    }
+    // "anime <subreddit>|<title>[|<link url>]": the Anime Lookup sheet for a
+    // made-up post, as its "Look Up Anime" menu row would open it. Logs what
+    // the post was read as, so title conventions can be checked from a script.
+    // Trailer titles are full of bars ("Name | Official Trailer"), so only a
+    // last part that is a web address is the link; the rest is the title.
+    if ([contents hasPrefix:@"anime "]) {
+        NSMutableArray<NSString *> *parts = [[[[contents substringFromIndex:6]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@"|"] mutableCopy];
+        NSString *subreddit = parts.count > 0 ? parts[0] : nil;
+        if (parts.count) [parts removeObjectAtIndex:0];
+        NSURL *link = nil;
+        if (parts.count > 1 && [parts.lastObject.lowercaseString hasPrefix:@"http"]) {
+            link = [NSURL URLWithString:parts.lastObject];
+            [parts removeLastObject];
+        }
+        NSString *title = parts.count ? [parts componentsJoinedByString:@"|"] : nil;
+        ApolloAnimeDetection *detection = ApolloAnimeDetect(title, subreddit, link, nil);
+        ApolloLog(@"[SimDebugTap] anime: %lu link(s), candidates=[%@], kind=%ld, season=%ld",
+                  (unsigned long)detection.references.count, [detection.titleCandidates componentsJoinedByString:@" | "],
+                  (long)detection.preferredKind, (long)detection.seasonHint);
+        ApolloAnimeLookupPresent(detection, nil);
         return YES;
     }
     return NO;

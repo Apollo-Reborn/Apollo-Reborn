@@ -2272,6 +2272,8 @@ static NSDictionary *ApolloLPNodeBundleForHostUnlocked(ASDisplayNode *hostNode, 
     ASTextNode *siteNode = [[textNodeClass alloc] init];
     ASTextNode *titleNode = [[textNodeClass alloc] init];
     ASTextNode *descriptionNode = [[textNodeClass alloc] init];
+    ApolloSpellingSetExcluded(titleNode, YES); // the page's own words
+    ApolloSpellingSetExcluded(descriptionNode, YES);
     siteNode.maximumNumberOfLines = 1;
     titleNode.maximumNumberOfLines = 3;
     descriptionNode.maximumNumberOfLines = 4;
@@ -3396,6 +3398,7 @@ static id ApolloLPBuildRedditUserCardSpec(ASDisplayNode *hostNode, NSURL *url, A
     BOOL isBannedUser = ApolloLPShouldUseBannedUserPresentation(url, preview);
     NSString *aboutText = isBannedUser ? ApolloBannedProfileBannedDescriptionText() : (preview.desc.length > 0 ? preview.desc : handleText);
     NSURL *avatarURL = isBannedUser ? nil : (preview.avatarURL ?: preview.imageURL);
+    ApolloSpellingSetExcluded(descriptionNode, !isBannedUser); // our words for a banned account
 
     ApolloLPApplyCardBackgroundColor(hostNode, backgroundNode, url, NO);
     backgroundNode.cornerRadius = 10.0;

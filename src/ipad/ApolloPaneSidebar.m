@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #import "../UserDefaultConstants.h"
 #import "../ApolloFavoritesSorting.h"
+#import "../ApolloSpelling.h"
 #import "../ApolloSubredditInfoCache.h"
 #import "../ApolloSubredditCustomIconCache.h"
 #import "../ApolloUserProfileCache.h"
@@ -466,6 +467,7 @@ API_AVAILABLE(ios(18.0))
     content.imageProperties.tintColor = ApolloThemeAccentColor() ?: UIColor.systemBlueColor;
     content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(8, 8, 8, 8);
     cell.contentConfiguration = content;
+    ApolloSpellingExcludeLabels(cell.contentView); // a subreddit's name, not our text
 }
 - (void)loadIconForCell:(ApolloPaneFavoriteCell *)cell {
     NSString *name = cell.subredditName;

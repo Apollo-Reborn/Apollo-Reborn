@@ -225,6 +225,9 @@ static NSString *const UDKeyOpenLinksInSteamApp = @"OpenLinksInSteamApp";
 // be gathered in one place and hidden from Apollo's own General settings. We
 // read/write the same key Apollo uses, so the two stay in sync.
 static NSString *const UDKeyOpenVideosInYouTubeApp = @"OpenVideosInYouTubeApp";
+// What plays a YouTube video while the switch above is off (ApolloYouTubeOpenMode:
+// 0 or missing = classic player, 1 = in the post, 2 = off, an ordinary link).
+static NSString *const UDKeyYouTubePlayer = @"ApolloYouTubePlayer";
 // Apollo NATIVE key backing its "Open Links in" browser picker (String token;
 // missing = the in-app default). Verified tokens, recovered by driving the
 // native picker in the sim and reading back the persisted value:
@@ -404,6 +407,9 @@ static NSString *const ApolloIPadTabBarBottomChangedNotification = @"ApolloIPadT
 static NSString *const UDKeyTrueBlackKeyboardMode = @"TrueBlackKeyboardMode";
 // Spelling of interface text: 0 American (default, Apollo's own), 1 British. See ApolloSpelling.xm.
 static NSString *const UDKeySpellingStyle = @"SpellingStyle";
+// Language of the app's own text: absent follows the iPhone, otherwise a language code ("en",
+// "zh-Hans", "ca"). Latched at launch; see localization/ApolloAppLanguage.h.
+static NSString *const UDKeyAppLanguage = @"ApolloAppLanguage";
 // Settings icons: 0 = System, 1 = Light (default), 2 = Dark.
 static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
@@ -641,6 +647,16 @@ static NSString *const UDKeyTranslationSkipLanguages = @"TranslationSkipLanguage
 // has no effect while Bulk Translation is on, since that already removes the
 // native Translate action from the sheet. Default OFF via registerDefaults.
 static NSString *const UDKeyAppleTranslateSheet = @"AppleTranslateSheet";
+// Composer Translate button (ApolloComposerTranslate.xm): translates the text
+// being written into another language. Default ON via registerDefaults.
+static NSString *const UDKeyComposerTranslateButton = @"ComposerTranslateButton";
+// Which engine it uses: "auto" (default: Apple Intelligence, then Apple
+// Translate when the language is on the phone, then the Translation provider),
+// "ai", "apple" or "online" (the Translation provider, with its fallback).
+static NSString *const UDKeyComposerTranslateEngine = @"ComposerTranslateEngine";
+// Array<String>: the languages last picked from the button, newest first. Not a
+// setting; the button's menu offers them again.
+static NSString *const UDKeyComposerTranslateRecentLanguages = @"ComposerTranslateRecentLanguages";
 
 // On-device AI summaries (Apple FoundationModels, iOS 26+). Off by default.
 static NSString *const UDKeyEnableAISummaries = @"EnableAISummaries";
@@ -1057,3 +1073,40 @@ static NSString *const UDKeyAllPlusNSFWBoost = @"AllPlusNSFWBoost";
 // audience for the release this ships in. See the gating doc in
 // ApolloWhatsNew.xm.
 static NSString *const UDKeyLastSeenWhatsNewVersion = @"LastSeenWhatsNewVersion";
+
+// Anime Lookup (Apollo Reborn → Anime Lookup; ApolloAnimeTrackerMenu.xm and
+// ApolloAnimeTracker.m). Opt-in, default OFF: adds "Look Up Anime" to a post's
+// ••• menu, which finds the series the post is about on the user's tracker.
+static NSString *const UDKeyAnimeLookupEnabled = @"AnimeLookupEnabled";
+// Sub-toggle, default ON, only consulted while the master is on: a tapped
+// AniList / MyAnimeList / Kitsu / AniDB link shows that series on the user's
+// own tracker instead of loading the page.
+static NSString *const UDKeyAnimeTrackerLinks = @"AnimeTrackerLinks";
+// ApolloAnimeTrackerService raw value: 0 = AniList (default), 1 = MyAnimeList,
+// 2 = Kitsu.
+static NSString *const UDKeyAnimeTrackerService = @"AnimeTrackerService";
+// ApolloAnimeTitleLanguage raw value: 0 = English (default), 1 = Romaji, 2 = Native.
+static NSString *const UDKeyAnimeTrackerTitleLanguage = @"AnimeTrackerTitleLanguage";
+// ApolloAnimeOpenDestination raw value, where "Open in <tracker>" takes a
+// series: 0 = an app for that tracker when one is installed (default),
+// 1 = Apollo's in-app browser, 2 = the phone's own browser.
+static NSString *const UDKeyAnimeTrackerOpenIn = @"AnimeTrackerOpenIn";
+// The user's own API client ids and what signing in with them returned
+// (ApolloAnimeTrackerAuth.m). None has a registered default: absent = not set.
+// The expiry keys hold seconds since 1970 as a double.
+static NSString *const UDKeyAniListClientID = @"AniListClientID";
+static NSString *const UDKeyAniListAccessToken = @"AniListAccessToken";
+static NSString *const UDKeyAniListTokenExpiry = @"AniListTokenExpiry";
+static NSString *const UDKeyAniListUserName = @"AniListUserName";
+static NSString *const UDKeyMyAnimeListClientID = @"MyAnimeListClientID";
+static NSString *const UDKeyMyAnimeListAccessToken = @"MyAnimeListAccessToken";
+static NSString *const UDKeyMyAnimeListRefreshToken = @"MyAnimeListRefreshToken";
+static NSString *const UDKeyMyAnimeListTokenExpiry = @"MyAnimeListTokenExpiry";
+static NSString *const UDKeyMyAnimeListUserName = @"MyAnimeListUserName";
+// Kitsu has no API clients to register: only the sign-in it returned, and the
+// account's id (its library calls are addressed by user id).
+static NSString *const UDKeyKitsuAccessToken = @"KitsuAccessToken";
+static NSString *const UDKeyKitsuRefreshToken = @"KitsuRefreshToken";
+static NSString *const UDKeyKitsuTokenExpiry = @"KitsuTokenExpiry";
+static NSString *const UDKeyKitsuUserName = @"KitsuUserName";
+static NSString *const UDKeyKitsuUserID = @"KitsuUserID";

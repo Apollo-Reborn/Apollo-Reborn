@@ -22,6 +22,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloComposerGlassToolbar.h"
+#import "ApolloComposerTranslate.h"
 #import "ApolloActionMenu.h"
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
@@ -131,17 +132,22 @@ static UIImage *ApolloComposerGlassNativeIcon(UIControl *control) {
             }
         }
     }
+    // Already sized to sit next to Apollo's icons (ApolloComposerTranslateMakeButton).
+    // The square box would shrink it, being wide, to 15pt tall.
+    if ([control.accessibilityIdentifier isEqualToString:ApolloComposerTranslateButtonIdentifier]) {
+        return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
     return ApolloComposerGlassFittedIcon(image);
 }
 
-static UIControl *ApolloComposerGlassFindGifChip(UIView *view, NSUInteger depth) {
+// A control the tweak added to Apollo's row: the GIF chip, the Translate button.
+static UIControl *ApolloComposerGlassFindAddedControl(UIView *view, NSString *identifier, NSUInteger depth) {
     for (UIView *subview in view.subviews) {
-        if ([subview isKindOfClass:[UIControl class]] &&
-            [subview.accessibilityIdentifier isEqualToString:kApolloComposerGlassGifIdentifier]) {
+        if ([subview isKindOfClass:[UIControl class]] && [subview.accessibilityIdentifier isEqualToString:identifier]) {
             return (UIControl *)subview;
         }
         if (depth > 0) {
-            UIControl *found = ApolloComposerGlassFindGifChip(subview, depth - 1);
+            UIControl *found = ApolloComposerGlassFindAddedControl(subview, identifier, depth - 1);
             if (found) return found;
         }
     }
@@ -405,12 +411,13 @@ API_AVAILABLE(ios(26.0))
         if ([control isKindOfClass:[UIControl class]] && !((UIControl *)control).hidden) [controls addObject:control];
     };
     add(ApolloSendObject(bar, @selector(cameraButton)));
-    add(ApolloComposerGlassFindGifChip(mainButtons, 2));
+    add(ApolloComposerGlassFindAddedControl(mainButtons, kApolloComposerGlassGifIdentifier, 2));
     add(ApolloSendObject(bar, @selector(linkButton)));
     add(ApolloSendObject(bar, @selector(boldButton)));
     add(ApolloSendObject(bar, @selector(italicsButton)));
     add(ApolloSendObject(bar, @selector(subredditButton)));
     add(ApolloSendObject(bar, @selector(userButton)));
+    add(ApolloComposerGlassFindAddedControl(mainButtons, ApolloComposerTranslateButtonIdentifier, 2));
     // The ••• rows come from capturing Apollo's sheet. If that never worked,
     // keep its ••• button so those options stay reachable.
     if (!self.menuItems && self.menuCaptureAttempts >= 3) add(ApolloSendObject(bar, @selector(moreButton)));
@@ -500,8 +507,16 @@ API_AVAILABLE(ios(26.0))
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setImage:item.image forState:UIControlStateNormal];
         button.accessibilityLabel = item.title;
-        SEL action = item.nativeControl ? @selector(nativeItemTapped:) : @selector(menuItemTapped:);
-        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        // A native button that opens a menu (Translate) opens the same menu here;
+        // sending it a tap wouldn't.
+        UIButton *nativeButton = [item.nativeControl isKindOfClass:[UIButton class]] ? (UIButton *)item.nativeControl : nil;
+        if (nativeButton.menu && nativeButton.showsMenuAsPrimaryAction) {
+            button.menu = nativeButton.menu;
+            button.showsMenuAsPrimaryAction = YES;
+        } else {
+            SEL action = item.nativeControl ? @selector(nativeItemTapped:) : @selector(menuItemTapped:);
+            [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        }
         objc_setAssociatedObject(button, &kApolloComposerGlassItemKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self.scrollView addSubview:button];
         [buttons addObject:button];

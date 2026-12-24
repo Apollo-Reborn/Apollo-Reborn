@@ -9,6 +9,7 @@
 #import "ApolloCommon.h"
 #import "ApolloFollowingSection.h"
 #import "ApolloMultiredditEdit.h"
+#import "ApolloSpelling.h"
 #import "ApolloState.h"
 
 // The panel sits 12pt in from the display's top and bottom, like the
@@ -254,6 +255,7 @@ static UIImage *ApolloDuoFeedRailGlyph(UIImage *source) {
     // and the spoken label still say it is a user.
     NSString *username = ApolloDuoFeedRailUsername(subreddit);
     if (!(self = [self initWithTitle:username ?: subreddit])) return nil;
+    ApolloSpellingSetExcluded(self.label, YES); // a name, not our text
     self.avatar = YES;
     self.subreddit = subreddit;
     self.accessibilityLabel = username ? subreddit : [@"r/" stringByAppendingString:subreddit];

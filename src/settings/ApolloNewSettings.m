@@ -28,9 +28,12 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                                   return NO;
                               }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Language" ]],
         [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
+        [ApolloNewSetting settingAtPath:@[ @"General", @"Translation", @"Translate Button" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
                               available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Anime Lookup" ]],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],

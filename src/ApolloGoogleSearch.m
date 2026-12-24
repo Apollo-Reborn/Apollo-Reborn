@@ -162,8 +162,9 @@ NSString *ApolloGoogleSearchComposeQuery(NSString *rawQuery) {
     return query.length ? [NSString stringWithFormat:@"%@ %@", query, site] : site;
 }
 
-// Google UI language: the device's first preferred language (Google localizes
-// the "30+ comments · 2 weeks ago" line, which we show verbatim).
+// Google UI language: the app's language when one is picked, else the device's
+// first preferred language (Google localizes the "30+ comments · 2 weeks ago"
+// line, which we show verbatim).
 static NSString *ApolloGoogleSearchLanguageCode(void) {
     NSString *preferred = NSLocale.preferredLanguages.firstObject ?: @"en";
     // "zh-Hant-TW" → "zh-TW" is what Google expects for Chinese; others take the bare code.

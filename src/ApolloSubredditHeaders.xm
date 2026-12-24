@@ -26,6 +26,7 @@
 #import "ipad/ApolloPaneChrome.h"
 #import "ApolloClasses.h"
 #import "ApolloSpelling.h"
+#import "localization/ApolloAppLanguage.h"
 
 // Mirrors the profile-banner pattern in ApolloUserAvatars.xm exactly:
 // - Only hooks `_TtC6Apollo19PostsViewController`.
@@ -943,12 +944,14 @@ static UIImage *ApolloSubredditSizedActionIcon(UIImage *image) {
         ? [@"r/" stringByAppendingString:self.subredditName] : nil;
     NSString *subtitle = self.subredditInfoLoaded ? self.communityTitle : canonicalName;
     if (ApolloSubredditNamesEqual(subtitle, self.subredditName)) subtitle = nil;
-    if (subtitle.length > 0 && self.memberCountText.length > 0) {
-        self.nameLabel.text = [NSString stringWithFormat:@"%@  ·  %@", subtitle, self.memberCountText];
+    // The label holds the community's own title, so our half is translated here.
+    NSString *members = ApolloLocalizedUIText(self.memberCountText);
+    if (subtitle.length > 0 && members.length > 0) {
+        self.nameLabel.text = [NSString stringWithFormat:@"%@  ·  %@", subtitle, members];
     } else if (subtitle.length > 0) {
         self.nameLabel.text = subtitle;
     } else {
-        self.nameLabel.text = self.memberCountText;
+        self.nameLabel.text = members;
     }
     self.nameLabel.hidden = ![self apollo_subtitleShown];
 }

@@ -1,4 +1,5 @@
 #import "ApolloHolidayArt.h"
+#import "localization/ApolloAppLanguage.h"
 
 // Art for the Holiday page's effects. Path data and colors come from the
 // design board ("Holiday effects options"). Every icon lives in a
@@ -699,12 +700,20 @@ UIImage *ApolloHolidayPeppermintImage(CGFloat side, BOOL newComments) {
         [chevron addLineToPoint:CGPointMake(22 + w, base - w / 2)];
         ApolloHolidayStroke(ctx, chevron, red, 2.6, kCGLineCapRound, kCGLineJoinRound);
         if (newComments) {
-            NSDictionary *attributes = @{
+            // Drawn into the picture, so it's translated here instead of by a
+            // label. A longer word gets smaller to stay on the white center.
+            NSString *text = ApolloLocalizedUIText(@"NEW");
+            const CGFloat widest = 19;
+            NSMutableDictionary *attributes = [@{
                 NSFontAttributeName: [UIFont systemFontOfSize:6.6 weight:UIFontWeightBold],
                 NSForegroundColorAttributeName: red,
                 NSKernAttributeName: @.3,
-            };
-            NSAttributedString *label = [[NSAttributedString alloc] initWithString:@"NEW" attributes:attributes];
+            } mutableCopy];
+            CGFloat width = [text sizeWithAttributes:attributes].width;
+            if (width > widest) {
+                attributes[NSFontAttributeName] = [UIFont systemFontOfSize:6.6 * widest / width weight:UIFontWeightBold];
+            }
+            NSAttributedString *label = [[NSAttributedString alloc] initWithString:text attributes:attributes];
             CGSize size = label.size;
             // The board puts the text's baseline at 29.2.
             UIFont *font = attributes[NSFontAttributeName];

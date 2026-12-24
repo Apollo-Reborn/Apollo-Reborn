@@ -3,6 +3,7 @@
 #import "ApolloTranslation.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
+#import "localization/ApolloAppLanguage.h"
 
 // Generated Swift umbrella header — exposes @objc ApolloAppleTranslator (bulk download).
 #if __has_include("ApolloReborn-Swift.h")
@@ -289,6 +290,32 @@ NSArray<NSDictionary<NSString *, NSString *> *> *ApolloTranslationLanguageOption
                                          footer:@"Translates comments, inbox items and post titles in place.\n\nAutomatic translates on open. Tap to Translate adds a per-item tap. Manual waits for the globe (in the inbox, a per-item tap).\n\nDetails rows add \"Translated from …\" labels.\n\nGoogle is free but rate-limits heavy use. Apple is offline and unlimited (iOS 18+). Microsoft and LibreTranslate need their own keys, set up below."
                                            rows:@[ enableBulk, translationMode, translateTitles, showDetails, titleDetails, markerColor, targetLanguage, provider ]]];
 
+    // The composer's Translate button (ApolloComposerTranslate.xm) translates
+    // what the user writes, so it doesn't depend on Bulk Translation.
+    ApolloSettingsRow *composerButton =
+        [ApolloSettingsRow switchRowWithID:@"composerButton"
+                                     title:@"Translate Button"
+                                      isOn:^BOOL { return sComposerTranslateButton; }
+                                  onToggle:^(UISwitch *sender) { [weakSelf composerTranslateButtonToggled:sender]; }];
+    ApolloSettingsRow *composerEngine =
+        [ApolloSettingsRow valueRowWithID:@"composerEngine"
+                                    title:@"Engine"
+                                   detail:^NSString * { return [weakSelf composerEngineTitle:sComposerTranslateEngine]; }
+                                 onSelect:^{
+            if (!sComposerTranslateButton) return;
+            [weakSelf presentComposerEnginePicker];
+        }];
+    composerEngine.configure = ^(UITableViewCell *cell) {
+        cell.textLabel.enabled = sComposerTranslateButton;
+        cell.detailTextLabel.textColor = sComposerTranslateButton ? [UIColor secondaryLabelColor] : [UIColor tertiaryLabelColor];
+        cell.accessoryType = sComposerTranslateButton ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+        cell.selectionStyle = sComposerTranslateButton ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    };
+    [sections addObject:
+        [ApolloSettingsSection sectionWithTitle:@"Composer"
+                                         footer:@"Adds a Translate button to the comment and post editor, and Translate To… to a post title’s menu. Automatic tries Apple Intelligence, then Apple Translate, then the Primary Provider."
+                                           rows:@[ composerButton, composerEngine ]]];
+
     // Apollo's own Translate button (the native action-sheet item on comment/post
     // long-press) is unrelated to the bulk pipeline above, so it gets its own
     // section rather than a row gated on sEnableBulkTranslation. Only built at
@@ -347,7 +374,7 @@ NSArray<NSDictionary<NSString *, NSString *> *> *ApolloTranslationLanguageOption
 }
 
 - (NSString *)deviceLanguageCode {
-    NSString *preferred = [NSLocale preferredLanguages].firstObject;
+    NSString *preferred = ApolloAppLanguageDeviceLanguages().firstObject;
     NSString *normalized = [self normalizedLanguageCodeFromIdentifier:preferred];
     return normalized ?: @"en";
 }
@@ -887,6 +914,44 @@ NSArray<NSDictionary<NSString *, NSString *> *> *ApolloTranslationLanguageOption
     [[NSUserDefaults standardUserDefaults] setBool:sTranslationMarkerUseThemeColor forKey:UDKeyTranslationMarkerUseThemeColor];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"ApolloShowTranslationDetailsChanged" object:nil];
     [[NSNotificationCenter defaultCenter] postNotificationName:ApolloRichPreviewTranslationDidUpdateNotification object:nil userInfo:ApolloRichPreviewSettingsChangeUserInfo()];
+}
+
+#pragma mark - Composer
+
+- (void)composerTranslateButtonToggled:(UISwitch *)sender {
+    sComposerTranslateButton = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sComposerTranslateButton forKey:UDKeyComposerTranslateButton];
+    // An open composer picks it up on its next layout (ApolloComposerTranslate.xm).
+    [self reloadRowWithID:@"composerEngine"];
+}
+
+- (NSString *)composerEngineTitle:(NSString *)engine {
+    if ([engine isEqualToString:@"ai"]) return @"Apple Intelligence";
+    if ([engine isEqualToString:@"apple"]) return @"Apple Translate";
+    if ([engine isEqualToString:@"online"]) return @"Primary Provider";
+    return @"Automatic";
+}
+
+- (void)presentComposerEnginePicker {
+    NSString *current = sComposerTranslateEngine.length > 0 ? sComposerTranslateEngine : @"auto";
+    NSMutableArray<NSString *> *engines = [NSMutableArray arrayWithObject:@"auto"];
+#if APOLLO_HAS_APPLE_TRANSLATE
+    // Hidden where it can never run: ineligible hardware (3) or no iOS 26 (4).
+    NSInteger modelStatus = [ApolloComposerTranslator modelStatus];
+    if (modelStatus == 0 || modelStatus == 1 || modelStatus == 2 || [current isEqualToString:@"ai"]) [engines addObject:@"ai"];
+#endif
+    if (IsAppleTranslationSupported() || [current isEqualToString:@"apple"]) [engines addObject:@"apple"];
+    [engines addObject:@"online"];
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (NSString *engine in engines) [titles addObject:[self composerEngineTitle:engine]];
+    NSUInteger index = [engines indexOfObject:current];
+    __weak __typeof(self) weakSelf = self;
+    ApolloSettingsPresentPicker(self, [self cellForRowID:@"composerEngine"], @"Engine", titles,
+                                index == NSNotFound ? 0 : (NSInteger)index, ^(NSInteger pickedIndex) {
+        sComposerTranslateEngine = engines[(NSUInteger)pickedIndex];
+        [[NSUserDefaults standardUserDefaults] setObject:sComposerTranslateEngine forKey:UDKeyComposerTranslateEngine];
+        [weakSelf reloadRowWithID:@"composerEngine"];
+    });
 }
 
 - (void)appleTranslateSheetSwitchToggled:(UISwitch *)sender {
