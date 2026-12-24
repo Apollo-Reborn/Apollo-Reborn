@@ -36,6 +36,23 @@ static void ApolloJumpBarRemoveTitleArrow(UIView *jumpBar) {
         }
     }
 
+    // Apollo also caps the second line ("Multireddit") at 90% of the control's
+    // width. The triangle's space covered the other 10%; without it Liquid
+    // Glass fits the control to the text itself, so the cap cut the line to
+    // "Multire…". Let it use the full width (a multiplier can't be changed).
+    for (NSLayoutConstraint *constraint in jumpBar.constraints) {
+        if (constraint.firstAttribute == NSLayoutAttributeWidth &&
+            constraint.secondAttribute == NSLayoutAttributeWidth &&
+            constraint.secondItem == jumpBar && constraint.multiplier < 1.0 &&
+            constraint.relation == NSLayoutRelationLessThanOrEqual &&
+            [constraint.firstItem isKindOfClass:UILabel.class]) {
+            UILabel *secondLine = constraint.firstItem;
+            constraint.active = NO;
+            [secondLine.widthAnchor constraintLessThanOrEqualToAnchor:jumpBar.widthAnchor].active = YES;
+            break;
+        }
+    }
+
     // Detach rather than hide: native quick-switcher state changes toggle the
     // arrow's hidden/alpha properties. Apollo keeps its own reference, so those
     // updates remain safe, but cannot show it or reserve space in the capsule.
