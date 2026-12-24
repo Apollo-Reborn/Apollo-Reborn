@@ -12,10 +12,18 @@ All notable changes to this project will be documented in this file.
   - The slider's middle is today's amount and the right end is four times that; dragging it all the way left turns Snowfall off
   - **Subreddit List Icons** replaces the Holiday choice in Feed Shortcuts → Icon Style, and your holiday settings carry over
 - Add six more options to the **Holiday** page, all off by default: holiday art on the **Post Action Buttons**, a **Crystal Loader** snowflake for loading spinners, **Candy Cane Threads**, a **Peppermint Jump Button**, **Holly Flairs**, and **Lights & Ornaments** on the Subreddits list (#1941: @IllIIllIllIllII)
+- Show **Apollo in your iPhone's language**, or in another one you pick under Settings → Apollo Reborn → **Language**: its own screens, the Apollo Reborn settings, menus, alerts and what VoiceOver reads (#1961: @icpryde)
+  - Simplified and Traditional Chinese, Japanese, Korean, German, Spanish, French, Italian, Dutch, Polish, Portuguese (Brazil) and Russian are included, and Google translates 34 more when you pick one
+  - Posts, comments and names stay as they are; translating posts is still under Settings → General → Translation
+- Play **YouTube** videos right in the post: Settings → General → Open in App → **YouTube** is now a choice of Off, YouTube App, Classic Player or **Play in Post**, and yours stays as it was until you change it (#1965: @icpryde)
+  - The video moves to the top of the page when you open the comments, and to the Picture in Picture card when you scroll past it there with In-App PiP on
+  - **Open in YouTube**, on the post, the card and in the fullscreen player's menu, carries on from the same second
 - Open the **Picture in Picture** card from any feed video with **In-App PiP** on: hold the video and pick Picture in Picture, or tap the PiP button in the fullscreen player, which now also shows with autoplay on and in compact feeds (#1927: @cachrisman, @icpryde)
   - The card keeps playing while you scroll and open other posts, and goes back into its own post when you scroll to it
   - Settings → General → Picture-in-Picture gets **Return Video to Post**, **When Another Video Gets Sound** and **Unmute When Opened**
   - With **Enable PiP When Leaving App** on, **YouTube** videos can play in the system's PiP window too
+- Add **Anime Lookup** under Settings → Apollo Reborn → Anime Lookup, off by default: **Look Up Anime** in a post's ••• menu finds the series the post is about, so you can add it to your AniList, MyAnimeList or Kitsu list or open it there (#1939: @icpryde)
+  - Links to a series on AniList, MyAnimeList, Kitsu or AniDB open the same sheet, whichever of the trackers your list is on. Looking a series up needs no account
 - Keep **subreddits** in **Floating Tabs**: pick Keep in Floating Tab in a feed's ••• menu, for Popular, All, Moderator Posts and multireddits too, and it comes back at the same spot and sort. Up to 8 tabs instead of 5 (#1959: @icpryde)
   - Match threads in football club subreddits show both teams' crests, split on a diagonal in the clubs' colors
   - **Show Outside Apollo**, off by default, lists your tabs in the Dynamic Island and on the Lock Screen while you're in another app (iOS 17 and a build with extensions)
@@ -25,6 +33,7 @@ All notable changes to this project will be documented in this file.
   - With Off, ••• → Find in Comments still opens a search bar for that one search, and Settings' own search field hides like Hidden instead
 - Add **Customize Editor Toolbar** under Settings → Apollo Reborn → Interface: put the buttons above the keyboard in any order and hide the ones you never use (#1952: @icpryde)
   - With Liquid Glass off, choose which buttons sit in the row and which go in the ••• menu
+- Translate your own comment or post title before posting, with a **Translate** button above the keyboard and **Translate To…** in the title's edit menu (iOS 16 and later); turn it off or pick the engine under Settings → General → Translation → Composer (#1949: @icpryde)
 - Cap the **iPhone Duo** side rail's Back button and its trophy and ••• pill with **Snow on Tab Bar** too; the caps follow the buttons through presses, menus and folds (#1905: @IllIIllIllIllII)
 
 ### Fixes
@@ -41,6 +50,7 @@ All notable changes to this project will be documented in this file.
 - Keep a **video** playing after you scrub it when the controls appear mid-slide, instead of it staying paused (#1954: @icpryde)
 - Bring back **Download Video…** in the hold menu of feed videos and the video at the top of a post, between Save Video and Share (#1917: @Thetromboneman1)
 - Play **streamain** goal clips from r/soccer in the feed again, and add streamff.top (#1968: @icpryde)
+- Stop the feed showing through for a moment while a **YouTube** video opens in the classic player, and mark a post read when its X link opens through Nitter or in another app (#1965: @icpryde)
 - Unmute the video in **Gallery View**'s viewer and in the **iPhone Duo**'s post column with a **volume button**, as the feed and the fullscreen viewer already do (#1932: @icpryde)
 - Leave subreddits on your **Filtered Subreddits** list out of **For You**, as on All Posts and Popular, and move on to the next page when a whole page is filtered (#1924: @icpryde)
 - Keep the **subreddits you moderate** when Reddit fails to answer one of the requests for them after a launch or sign-in, instead of the Moderator section, Moderator Posts and mod tools disappearing until a refresh (#1928: @icpryde)
@@ -65,6 +75,7 @@ All notable changes to this project will be documented in this file.
 - Bring the tab names back when **Icon-Only Tab Bar** is turned off on the **iPhone Duo** after the side rail has shown, even while the bar is minimized (#1919: @IllIIllIllIllII)
 - Keep **Back**'s glass bubble in the **iPhone Duo**'s side rail after a menu or a scroll with Collapse Navigation Actions on (#1918: @IllIIllIllIllII)
 - Center the **loading spinners** in the list on the folded **iPhone Duo**, Chat's "Opening Messages" included, instead of them sitting too close to the side rail (#1943: @IllIIllIllIllII)
+- Show the whole word **Multireddit** under a multireddit's name in the title on the **iPhone Duo**, instead of "Multire…" (#1973: @icpryde)
 - Fix **Icon-Only Tab Bar** on the iPad with Liquid Glass off or on iPadOS 18: the icons are whole and evenly spaced, and turning it off brings the tab names back (#1922: @icpryde)
 
 ## [v4.2.1] - 2026-12-14
