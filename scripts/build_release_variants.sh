@@ -257,6 +257,7 @@ cyan -i "$IPA_PATH" -f "$DEB_PATH" -o "$STANDARD_IPA" -c 0
 apply_patches_in_place "$STANDARD_IPA" \
     --module backup-document \
     --module enable-promotion \
+    --module declare-languages \
     --module strip-substrate-arm64e \
     --module fix-safari-extension \
     --module fix-openin-extension \
@@ -273,6 +274,7 @@ cyan -i "$IPA_PATH" -f "$DEB_PATH" -o "$NOEXT_IPA" -e -c 0
 apply_patches_in_place "$NOEXT_IPA" \
     --module backup-document \
     --module enable-promotion \
+    --module declare-languages \
     --module strip-substrate-arm64e \
     --module "$VERSIONS_MODULE" \
     --module "$SCHEMES_MODULE"

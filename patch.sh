@@ -20,6 +20,8 @@ source "${MODULES_DIR}/fix-safari-extension.sh"
 source "${MODULES_DIR}/fix-openin-extension.sh"
 # shellcheck source=scripts/modules/enable-promotion.sh
 source "${MODULES_DIR}/enable-promotion.sh"
+# shellcheck source=scripts/modules/declare-languages.sh
+source "${MODULES_DIR}/declare-languages.sh"
 
 # Cleanup on exit (success or failure)
 cleanup() {
@@ -184,6 +186,7 @@ echo "Applying modifications..."
 # Every patched Apollo build should expose the device's full adaptive refresh
 # range, regardless of whether Liquid Glass is also enabled.
 enable_promotion_in_app "$APP_BUNDLE"
+declare_languages_in_app "$APP_BUNDLE"
 
 # 2a. Liquid Glass (binary + assets)
 if [ "${LIQUID_GLASS}" == "true" ]; then

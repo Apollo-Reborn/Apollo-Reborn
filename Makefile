@@ -73,8 +73,14 @@ KSCRASH_FILES := \
 # ApolloHolidayButtons.xm and ApolloHolidayEffects.xm must stay before
 # ApolloThemeRuntime.xm and ApolloFlairColors.xm: those modules' ASImageNode and
 # flair hooks are outermost and step aside for the holiday art.
+# ApolloAppLanguageReading.m must stay the last source with hooks (added below).
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloClasses.m \
+    $(SRC_DIR)/localization/ApolloUICatalog.m \
+    $(SRC_DIR)/localization/ApolloAppLanguage.m \
+    $(SRC_DIR)/localization/ApolloAppLanguageHooks.xm \
+    $(SRC_DIR)/localization/ApolloAppLanguageDownload.m \
+    $(SRC_DIR)/settings/ApolloLanguageViewController.m \
     $(SRC_DIR)/ApolloFoundationModels.swift \
     $(SRC_DIR)/ApolloAISummary.xm \
     $(SRC_DIR)/ApolloAICloudBridge.m \
@@ -632,6 +638,9 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
+# Last, so its hooks are outermost: they tell the app's own reads of a text (the
+# English original) from iOS's (what is on screen) by their direct caller.
+ApolloReborn_FILES += $(SRC_DIR)/localization/ApolloAppLanguageReading.m
 
 # Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
 # project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its

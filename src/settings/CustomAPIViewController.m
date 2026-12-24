@@ -73,6 +73,8 @@
 #import "settings/ApolloBackupDocument.h"
 #import "settings/ApolloAutomaticBackup.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
+#import "settings/ApolloLanguageViewController.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloLocalBackupsViewController.h"
 #import "settings/ApolloThanksToViewController.h"
 #import "settings/ApolloBuyUsACoffeeViewController.h"
@@ -1307,9 +1309,18 @@ typedef NS_ENUM(NSInteger, Tag) {
         }];
     apiKeys.iconSystemName = @"key.fill";
     apiKeys.iconTileColor = [UIColor systemGrayColor];
+    ApolloSettingsRow *language =
+        [self hubDisclosureRowWithID:@"setup.language"
+                               title:@"Language"
+                            subtitle:^NSString * { return ApolloAppLanguageNativeName(ApolloAppLanguage()); }
+                                push:^UIViewController * {
+            return [[ApolloLanguageViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    language.iconSystemName = @"globe";
+    language.iconTileColor = UIColor.systemBlueColor;
     return [ApolloSettingsSection sectionWithTitle:@"Setup"
                                             footer:@"Your Reddit sign-in credentials, plus optional Imgur, Giphy and Image Chest keys for uploads and GIFs, and a Kagi Session Link for searching Reddit with Kagi."
-                                              rows:@[ assistant, apiKeys ]];
+                                              rows:@[ assistant, apiKeys, language ]];
 }
 
 - (ApolloSettingsSection *)buildFeaturesSection {
@@ -2656,6 +2667,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     // Feed title tap and Posts tab long press open the tweak's Modern search
     // sheet or Apollo's Classic inline popup. Read live, so no relaunch is needed.
@@ -2722,7 +2734,10 @@ typedef NS_ENUM(NSInteger, Tag) {
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
-    NSString *footer = @"Spelling applies to screens as they open; reopen Apollo to update everything. Return Button restores your scroll position after a status bar tap.";
+    NSString *footer = @"Return Button restores your scroll position after a status bar tap.";
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        footer = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:footer];
+    }
     if (IsLiquidGlass()) {
         footer = [footer stringByAppendingString:@" Group navigation buttons under •••. Tap to expand."];
     }

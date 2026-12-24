@@ -1,4 +1,5 @@
 #import "settings/ApolloSubredditLayoutPreview.h"
+#import "localization/ApolloAppLanguage.h"
 
 #import "ApolloCommon.h"
 #import "ApolloDuoRail.h"
@@ -75,16 +76,16 @@ static NSString *const ApolloPinnedPostsPreviewMessage =
 }
 
 - (NSString *)accessibilityLabel {
-    return self.preview.accessibilityLabel;
+    return ApolloLocalizedUIText(self.preview.accessibilityLabel);
 }
 
 - (NSString *)accessibilityValue {
-    return self.pinned ? @"Pinned" : @"Unpinned";
+    return ApolloLocalizedUIText(self.pinned ? @"Pinned" : @"Unpinned");
 }
 
 - (NSString *)accessibilityHint {
-    return self.pinned ? @"Unpin to scroll the preview with settings."
-                       : @"Pin to keep the preview visible while scrolling.";
+    return ApolloLocalizedUIText(self.pinned ? @"Unpin to scroll the preview with settings."
+                       : @"Pin to keep the preview visible while scrolling.");
 }
 
 - (BOOL)accessibilityActivate {

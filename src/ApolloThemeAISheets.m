@@ -1,5 +1,6 @@
 #import "ApolloThemeAISheets.h"
 #import "ApolloThemeTokens.h"
+#import "localization/ApolloAppLanguage.h"
 
 #pragma mark - Shared helpers
 
@@ -467,6 +468,8 @@ static UIButton *ATBChipButton(NSString *title, UIColor *accent) {
 
     UILabel *name = [UILabel new];
     NSString *nameText = [variant[@"name"] isKindOfClass:NSString.class] ? variant[@"name"] : intensity.capitalizedString;
+    // "Bold" on its own is the text style, which is another word in most languages.
+    if (!ApolloAppLanguageIsEnglish() && [intensity isEqualToString:@"bold"]) nameText = @"Bold colors";
     NSArray *allVariants = [self.themeSet[@"variants"] isKindOfClass:NSArray.class] ? self.themeSet[@"variants"] : @[];
     if (allVariants.count > 1 && [intensity isEqualToString:@"balanced"]) nameText = [nameText stringByAppendingString:@"  ·  Recommended"];
     name.text = nameText;

@@ -22,6 +22,23 @@ Other native screens have their own single owners: the Settings root and About i
 5. **Consume** — read the `s*` global from your feature module.
 6. **New dot** — list a brand-new row in `ApolloNewSettingsListed()` (`ApolloNewSettings.m`) under `// Next release`, as the row titles tapped from Settings: `[ApolloNewSetting settingAtPath:@[@"Apollo Reborn", @"iPhone Duo", @"Landscape Layout"]]`. Pass `available:` when the row only shows on some devices or builds.
 
+7. **Other languages** — add the row's text to `Resources/AppLanguage-en.json` (see "Text in other languages").
+
+### Text in other languages
+
+Settings → Apollo Reborn → Language shows the whole app in another language, or follows the iPhone. The code stays in plain English: `src/localization/ApolloAppLanguageHooks.xm` swaps each piece of UI text for its translation as it reaches a label, button, menu or Texture node, and code that reads a label back still gets the English. So **never** wrap text in a lookup, and never compare a title with anything but its English.
+
+`Resources/AppLanguage-en.json` lists the app's text (the value is a hint for translators, or `""`), and `Resources/AppLanguage-<code>.json` maps the same keys to a translation. When you add or change text people can see:
+
+1. `python3 scripts/localization/new_strings.py apollo-reborn/main` lists what your branch adds. Add the ones that show on screen to `AppLanguage-en.json`, and drop keys whose text is gone.
+2. Text that changes is a placeholder: `{0}` for words, `{#0}` for a number (`"{#0} comments in r/{1}"` for `%lu comments in r/%@`). A sentence built from two strings is found piece by piece.
+3. Add translations if you can. A key a language doesn't have stays in English, so a missing one never blocks a PR. A number that changes the noun takes plural forms: `{"one": "{#0} Kommentar", "other": "{#0} Kommentare"}` (Russian and Polish also need `few` and `many`).
+4. `tests/run_app_language_tests.sh` checks every file: known keys, the same placeholders, the plural forms.
+
+A label that shows Reddit's words (a title, a username, a subreddit) must not be translated: mark it with `ApolloSpellingSetExcluded(label, YES)`, or list a Texture node in `ApolloUserContentNodes()`. To find gaps in the simulator, launch with `SIMCTL_CHILD_APOLLO_APP_LANGUAGE=pseudo`, which puts `[brackets]` around everything that is translated.
+
+To add a language to the app, add its JSON file and its code to `ApolloAppLanguagesIncluded()`. Every other iPhone language is made on the phone when someone picks it, by translating the English list with Google once.
+
 ### New-setting dots
 
 A listed setting gets a dot in the leading margin of its own row and of every row leading to it, until its row is tapped once (the row itself, its switch or its menu). A new app icon (`@[@"App Icon", <pack>, <icon>]`) clears once its pack has been opened and left instead, since tapping an icon changes the app icon; the pack opens at its first new icon. The dots are matched by row title, so a listed path must use the rows' exact titles. They work on the tweak's form screens, the Settings root, General and its Mark Read / Hiding Posts sub-screen, Appearance, and Filters & Blocks. A screen titled differently from the row that opens it needs an entry in `ApolloNewSettingsScreenRows()`. Only brand-new rows are listed, not settings that changed or were fixed. `available:` can follow other settings (the row only shows with another switch on); a form's `-visibilityDidChange` redraws the dots. A new install counts every listed setting as seen; an update shows them all. The release skill relabels the `// Next release` group and drops groups two releases old.

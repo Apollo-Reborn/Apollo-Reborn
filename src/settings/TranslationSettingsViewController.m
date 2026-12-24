@@ -3,6 +3,7 @@
 #import "ApolloTranslation.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
+#import "localization/ApolloAppLanguage.h"
 
 // Generated Swift umbrella header — exposes @objc ApolloAppleTranslator (bulk download).
 #if __has_include("ApolloReborn-Swift.h")
@@ -373,7 +374,7 @@ NSArray<NSDictionary<NSString *, NSString *> *> *ApolloTranslationLanguageOption
 }
 
 - (NSString *)deviceLanguageCode {
-    NSString *preferred = [NSLocale preferredLanguages].firstObject;
+    NSString *preferred = ApolloAppLanguageDeviceLanguages().firstObject;
     NSString *normalized = [self normalizedLanguageCodeFromIdentifier:preferred];
     return normalized ?: @"en";
 }

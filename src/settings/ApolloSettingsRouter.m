@@ -24,6 +24,7 @@
 #import "settings/ApolloLinkCompanionViewController.h"
 #import "settings/CustomAPIViewController.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloLanguageViewController.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "settings/ApolloHoustonSettingsViewController.h"
 #import "settings/InfoRowSettingsViewController.h"
@@ -73,6 +74,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
 
         add(@"reborn", @"Apollo Reborn", @"Settings", ApolloSettingsInsetGrouped([CustomAPIViewController class]));
         add(@"setup-assistant", @"Setup Assistant", @"Apollo Reborn → Setup", ^UIViewController *{ return [ApolloSetupAssistantViewController new]; });
+        add(@"language", @"Language", @"Apollo Reborn → Setup", ApolloSettingsInsetGrouped([ApolloLanguageViewController class]));
         if (NSClassFromString(@"ApolloContentBridge")) {
             add(@"siri-spotlight", @"Siri & Spotlight", @"Apollo Reborn", ApolloSettingsInsetGrouped([ApolloSiriSettingsViewController class]));
         }

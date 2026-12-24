@@ -1,4 +1,5 @@
 #import "settings/ApolloLayoutPreviewCard.h"
+#import "localization/ApolloAppLanguage.h"
 
 #import "ApolloThemeRuntime.h"
 
@@ -65,22 +66,22 @@
 }
 
 - (NSString *)accessibilityLabel {
-    return self.preview.accessibilityLabel ?: @"Profile preview";
+    return ApolloLocalizedUIText(self.preview.accessibilityLabel ?: @"Profile preview");
 }
 
 - (NSString *)accessibilityValue {
-    if (!self.pinningAvailable) return self.pinned ? @"Pinning paused" : @"Needs room";
-    return self.pinned ? @"Pinned" : @"Unpinned";
+    if (!self.pinningAvailable) return ApolloLocalizedUIText(self.pinned ? @"Pinning paused" : @"Needs room");
+    return ApolloLocalizedUIText(self.pinned ? @"Pinned" : @"Unpinned");
 }
 
 - (NSString *)accessibilityHint {
     if (!self.pinningAvailable) {
-        return self.pinned
+        return ApolloLocalizedUIText(self.pinned
             ? @"Pinning needs more room for settings and resumes when there is enough space. Tap to unpin."
-            : @"Pinning needs more room for settings. Tap to pin automatically when there is enough space.";
+            : @"Pinning needs more room for settings. Tap to pin automatically when there is enough space.");
     }
-    return self.pinned ? @"Unpin to scroll the preview with settings."
-                       : @"Pin to keep the preview visible while scrolling.";
+    return ApolloLocalizedUIText(self.pinned ? @"Unpin to scroll the preview with settings."
+                       : @"Pin to keep the preview visible while scrolling.");
 }
 
 - (BOOL)accessibilityActivate {
