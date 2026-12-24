@@ -22,15 +22,15 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
         // Next release
 
         // v4.2.2
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
-                              available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
                               available:^BOOL {
                                   if (@available(iOS 26.0, *)) return IsLiquidGlass();
                                   return NO;
                               }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
+                              available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
