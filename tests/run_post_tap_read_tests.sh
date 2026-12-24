@@ -1,5 +1,6 @@
 #!/bin/sh
-# A YouTube tap the tweak answers itself has to mark the post read, as Apollo's own does.
+# A tap on a post's media or link that the tweak answers itself (YouTube, X through
+# Nitter, an app of its own) has to mark the post read, as Apollo's own does.
 set -eu
 root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 source="$root/src/ApolloShareLinks.xm"
@@ -8,8 +9,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Every `if` that answers a tap with one of these marks the post before it returns.
 awk '
-    pending { if (/ApolloMarkTappedPostRead\((self|owner)\);/) marked++; else { print "FAIL: line " NR - 1 " answers a YouTube tap without marking the post read"; bad = 1 } pending = 0 }
-    /^ *if .*(ApolloTryOpenYouTubeAsWebLink|ApolloTryOpenYouTubePostThumbnailAsWebLink|ApolloYouTubeInPostPlay)\(/ { pending = 1 }
+    pending { if (/ApolloMarkTappedPostRead\((self|owner)\);/) marked++; else { print "FAIL: line " NR - 1 " answers a tap without marking the post read"; bad = 1 } pending = 0 }
+    /^ *if .*(ApolloTryOpenInDedicatedApp|ApolloTryOpenLinkPostThumbnailViaNitter|ApolloTryOpenYouTubeAsWebLink|ApolloTryOpenYouTubePostThumbnailAsWebLink|ApolloYouTubeInPostPlay)\(/ { pending = 1 }
     END { if (marked != 4) { print "FAIL: " marked + 0 " places mark the post, expected 4"; bad = 1 } else print "ok: all 4 places mark the post"; exit bad }
 ' "$source"
 

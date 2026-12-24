@@ -960,8 +960,7 @@ static void ApolloHandleTappedLinkURL(id owner, NSURL *tappedURL, void (^handler
     NSURL *url = ApolloNormalizeLinkURL(tappedURL) ?: tappedURL;
     void (^openNormalized)(void) = ^{ openURL(url); };
     // Steam store links: deep link to Steam app if enabled, fall back to normal handling
-    if (ApolloTryOpenInDedicatedApp(url, openNormalized)) return;
-    if (ApolloTryOpenYouTubeAsWebLink(url)) {
+    if (ApolloTryOpenInDedicatedApp(url, openNormalized) || ApolloTryOpenYouTubeAsWebLink(url)) {
         ApolloMarkTappedPostRead(owner);
         return;
     }
@@ -972,8 +971,8 @@ static void ApolloHandleTappedLinkURL(id owner, NSURL *tappedURL, void (^handler
 
 static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^handler)(void)) {
     void (^orig)(void) = ^{ (void)owner; handler(); };
-    if (ApolloTryOpenInDedicatedApp([NSURL URLWithString:urlString], orig)) return;
-    if (ApolloTryOpenYouTubeAsWebLink([NSURL URLWithString:urlString])) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (ApolloTryOpenInDedicatedApp(url, orig) || ApolloTryOpenYouTubeAsWebLink(url)) {
         ApolloMarkTappedPostRead(owner);
         return;
     }
@@ -1066,9 +1065,9 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 
 // Large-card link-post thumbnail; see ApolloTryOpenLinkPostThumbnailViaNitter.
 - (void)thumbnailTappedWithSender:(id)sender {
-    if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
-    // YouTube set to Off, or to Play in Post
-    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link")) || ApolloYouTubeInPostPlay(self)) {
+    RDKLink *link = MSHookIvar<RDKLink *>(self, "link");
+    // An X link through Nitter, or YouTube set to Off or to Play in Post
+    if (ApolloTryOpenLinkPostThumbnailViaNitter(link) || ApolloTryOpenYouTubePostThumbnailAsWebLink(link) || ApolloYouTubeInPostPlay(self)) {
         ApolloMarkTappedPostRead(self);
         return;
     }
@@ -1083,8 +1082,8 @@ static void ApolloHandleLinkButtonTap(id owner, NSString *urlString, void (^hand
 %hook _TtC6Apollo19CompactPostCellNode
 
 - (void)thumbnailTappedWithSender:(id)sender {
-    if (ApolloTryOpenLinkPostThumbnailViaNitter(MSHookIvar<RDKLink *>(self, "link"))) return;
-    if (ApolloTryOpenYouTubePostThumbnailAsWebLink(MSHookIvar<RDKLink *>(self, "link"))) {
+    RDKLink *link = MSHookIvar<RDKLink *>(self, "link");
+    if (ApolloTryOpenLinkPostThumbnailViaNitter(link) || ApolloTryOpenYouTubePostThumbnailAsWebLink(link)) {
         ApolloMarkTappedPostRead(self);
         return;
     }
