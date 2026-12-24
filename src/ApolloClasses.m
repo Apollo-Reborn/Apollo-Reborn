@@ -48,6 +48,9 @@ Class ApolloClassCommentsHeaderSectionController;
 Class ApolloClassRichMediaHeaderCellNode;
 Class ApolloClassCommentsViewController;
 Class ApolloClassMoreCommentsCellNode;
+Class ApolloClassAutoThemedSpinner;
+Class ApolloClassSpinnerCellNode;
+Class ApolloClassLoadNextPageCellNode;
 Class ApolloClassCompactPostCellNode;
 Class ApolloClassComposePostViewController;
 Class ApolloClassComposeViewController;
@@ -56,6 +59,7 @@ Class ApolloClassCrosspostPerformViewController;
 Class ApolloClassDualStateButtonNode;
 Class ApolloClassFLAnimatedImage;
 Class ApolloClassFLAnimatedImageView;
+Class ApolloClassFlairNode;
 Class ApolloClassJumpBar;
 Class ApolloClassLGFeaturedStripCell;
 Class ApolloClassLGPackGridRowCell;
@@ -139,6 +143,8 @@ Class ApolloClassUINavigationBarPlatterView;
 Class ApolloClassUINavigationBarTitleControl;
 Class ApolloClassUIScrollEdgeEffectStyle;
 Class ApolloClassUserCommentsViewController;
+Class ApolloClassYouTubePlayerController;
+Class ApolloClassYouTubeWebView;
 
 // Bumped once per image ObjC finishes mapping (and once per image already
 // loaded when the callback is registered). Lazy accessors for classes that may
@@ -198,6 +204,9 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassRichMediaHeaderCellNode = objc_getClass("_TtC6Apollo23RichMediaHeaderCellNode");
     ApolloClassCommentsViewController = objc_getClass("_TtC6Apollo22CommentsViewController");
     ApolloClassMoreCommentsCellNode = objc_getClass("_TtC6Apollo20MoreCommentsCellNode");
+    ApolloClassAutoThemedSpinner = objc_getClass("_TtC6Apollo17AutoThemedSpinner");
+    ApolloClassSpinnerCellNode = objc_getClass("_TtC6Apollo15SpinnerCellNode");
+    ApolloClassLoadNextPageCellNode = objc_getClass("_TtC6Apollo20LoadNextPageCellNode");
     ApolloClassCompactPostCellNode = objc_getClass("_TtC6Apollo19CompactPostCellNode");
     ApolloClassComposePostViewController = objc_getClass("_TtC6Apollo25ComposePostViewController");
     ApolloClassComposeViewController = objc_getClass("_TtC6Apollo21ComposeViewController");
@@ -206,6 +215,7 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassDualStateButtonNode = objc_getClass("_TtC6Apollo19DualStateButtonNode");
     ApolloClassFLAnimatedImage = objc_getClass("FLAnimatedImage");
     ApolloClassFLAnimatedImageView = objc_getClass("FLAnimatedImageView");
+    ApolloClassFlairNode = objc_getClass("_TtC6Apollo9FlairNode");
     ApolloClassJumpBar = objc_getClass("_TtC6Apollo7JumpBar");
     ApolloClassLGFeaturedStripCell = objc_getClass("LGFeaturedStripCell");
     ApolloClassLGPackGridRowCell = objc_getClass("LGPackGridRowCell");
@@ -290,6 +300,8 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassUINavigationBarTitleControl = objc_getClass("_UINavigationBarTitleControl");
     ApolloClassUIScrollEdgeEffectStyle = objc_getClass("UIScrollEdgeEffectStyle");
     ApolloClassUserCommentsViewController = objc_getClass("_TtC6Apollo26UserCommentsViewController");
+    ApolloClassYouTubePlayerController = objc_getClass("_TtC6Apollo23YouTubePlayerController");
+    ApolloClassYouTubeWebView = objc_getClass("_TtC6Apollo14YouTubeWebView");
 }
 
 Class ApolloTUIVariantSelectorViewClass(void) {

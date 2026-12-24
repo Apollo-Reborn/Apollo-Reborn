@@ -43,6 +43,10 @@ NSArray<NSString *> *ApolloNewSettingsIdentifiersAtRow(NSArray<ApolloNewSetting 
                                                        NSSet<NSString *> *seen,
                                                        NSString *screen, NSString *row);
 
+// The identifiers of the unseen settings whose own row is on screen.
+NSArray<NSString *> *ApolloNewSettingsIdentifiersOnScreen(NSArray<ApolloNewSetting *> *settings,
+                                                          NSSet<NSString *> *seen, NSString *screen);
+
 // YES while any available setting is unseen.
 BOOL ApolloNewSettingsHasUnseen(NSArray<ApolloNewSetting *> *settings, NSSet<NSString *> *seen);
 

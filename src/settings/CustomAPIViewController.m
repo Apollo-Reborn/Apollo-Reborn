@@ -87,6 +87,7 @@
 #import "settings/ApolloSubredditSectionsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloFollowingSection.h"
 #import "settings/TranslationSettingsViewController.h"
 #import "PictureInPictureViewController.h"
@@ -2186,7 +2187,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     ApolloSettingsRow *floatingTabs =
         [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabs"
-                                     title:@"Floating Post Tabs"
+                                     title:@"Floating Tabs"
                                       isOn:^BOOL { return sFloatingPostTabs; }
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsSwitchToggled:sender]; }];
 
@@ -2204,9 +2205,21 @@ typedef NS_ENUM(NSInteger, Tag) {
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsPreviewSwitchToggled:sender]; }];
     preview.visible = ^BOOL { return sFloatingPostTabs; };
 
-    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs"
-                                            footer:@"Keep up to 5 posts open as floating bubbles. In a post, choose Keep in Floating Tab from the ••• menu. Tap a bubble to jump back to the post, or drag it onto the ✕ to close it. Magnetic Stacking piles bubbles together when you drop one on another. Hold to Preview shows the post while you hold a bubble down, and opens it when you let go."
-                                              rows:@[ floatingTabs, magnet, preview ]];
+    NSString *footer = @"Keep up to 8 posts and subreddits open as bubbles: choose Keep in Floating Tab from the ••• menu. Tap a bubble to go back, hold it to preview, or drop it on another to pile them up. Drag it onto the ✕ to close it.";
+    if (!ApolloFloatingTabsOutsideSupported()) {
+        return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview ]];
+    }
+
+    ApolloSettingsRow *outside =
+        [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabsOutside"
+                                     title:@"Show Outside Apollo"
+                                      isOn:^BOOL { return sFloatingPostTabsOutside; }
+                                  onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsOutsideSwitchToggled:sender]; }];
+    outside.visible = ^BOOL { return sFloatingPostTabs; };
+    footer = [footer stringByAppendingFormat:@" Show Outside Apollo lists them %@ while you're in other apps.",
+              UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+                  ? @"on the Lock Screen" : @"in the Dynamic Island or on the Lock Screen"];
+    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview, outside ]];
 }
 
 // Interface group screen (ApolloInterfaceSettingsViewController) — appearance,
@@ -2428,6 +2441,22 @@ typedef NS_ENUM(NSInteger, Tag) {
         sectionWithTitle:@"Menus"
         footer:@"Reorder or hide items in feed, post, comment, and moderator menus."
         rows:@[ actionMenus ]];
+}
+
+// Interface → Text Editor: the formatting toolbar's buttons live on their own
+// screen (ApolloEditorToolbarSettingsViewController).
+- (ApolloSettingsSection *)buildInterfaceTextEditorSection {
+    ApolloSettingsRow *toolbar =
+        [self hubDisclosureRowWithID:@"interface.editorToolbar"
+                               title:@"Customize Editor Toolbar"
+                            subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloEditorToolbarSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Text Editor"
+        footer:@"Reorder or hide the buttons above the keyboard."
+        rows:@[ toolbar ]];
 }
 
 - (ApolloSettingsSection *)buildUserProfilesLayoutSection {
@@ -3993,6 +4022,42 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 #pragma mark - Cell Builders
 
+// The limit field lies over the title: the title runs the row's full width and
+// the field's text sits right-aligned at its trailing edge. Where the two don't
+// fit on one line (the 375pt width of the iPhone 13 mini or SE, or a large text
+// size), "(unlimited)" was drawn over the end of the title. Wrap the title short
+// of the value instead: a tail indent as wide as the value keeps every title
+// line clear of it, and the row grows for the extra line. A title that fits
+// beside the value stays on one line, so a wider phone only changes at the
+// largest text sizes, where the two ran together there too.
+// The value is what the field shows: its number, or the placeholder when it's
+// empty. A number counts the clear button too, which shows while editing, so
+// starting an edit doesn't move the title. Returns whether the indent changed.
+static BOOL ApolloWrapLimitTitleClearOfValue(UITableViewCell *cell, UITextField *field, UITraitCollection *traits) {
+    // The size the settings typography pass gives the field (willDisplayCell).
+    NSDictionary *attributes = @{NSFontAttributeName: ApolloSettingsFont(UIFontTextStyleCallout, traits)};
+    CGFloat value = [field.placeholder ?: @"" sizeWithAttributes:attributes].width;
+    if (field.text.length) {
+        CGFloat clearButton = 200.0 - CGRectGetMinX([field clearButtonRectForBounds:CGRectMake(0.0, 0.0, 200.0, 44.0)]);
+        value = [field.text sizeWithAttributes:attributes].width + clearButton;
+    }
+    CGFloat tailIndent = -(ceil(value) + 8.0);
+
+    NSAttributedString *shown = cell.textLabel.attributedText;
+    NSParagraphStyle *current = shown.length ? [shown attribute:NSParagraphStyleAttributeName
+                                                        atIndex:0
+                                                 effectiveRange:NULL] : nil;
+    if (current && fabs(current.tailIndent - tailIndent) < 0.5) return NO;
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.tailIndent = tailIndent;
+    cell.textLabel.numberOfLines = 0;
+    // The label's own font and colour fill in the rest, and the settings
+    // typography pass re-fonts and recolours the whole string, indent kept.
+    cell.textLabel.attributedText = [[NSAttributedString alloc] initWithString:shown.string ?: @""
+                                                                    attributes:@{NSParagraphStyleAttributeName: style}];
+    return YES;
+}
+
 - (UITableViewCell *)textFieldCellWithIdentifier:(NSString *)identifier
                                            label:(NSString *)label
                                      placeholder:(NSString *)placeholder
@@ -4019,6 +4084,9 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         if (numerical) {
             textField.keyboardType = UIKeyboardTypeNumberPad;
         }
+        [textField addTarget:self
+                      action:@selector(apollo_limitFieldEditingChanged:)
+            forControlEvents:UIControlEventEditingChanged];
 
         textField.translatesAutoresizingMaskIntoConstraints = NO;
         [cell.contentView addSubview:textField];
@@ -4040,9 +4108,29 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     textField.text = text;
     textField.accessibilityLabel = label;   // VoiceOver: tie the field to its caption
     cell.textLabel.text = label;
+    ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection);
     [self apollo_applyPrimaryTextColorToCell:cell];
 
     return cell;
+}
+
+// Typing changes the value's width (and an emptied field shows the wider
+// placeholder): wrap the title again, and let the table take the row's new
+// height when that adds or drops a line (an updates pass keeps the keyboard up).
+- (void)apollo_limitFieldEditingChanged:(UITextField *)textField {
+    UIView *view = textField.superview;
+    while (view && ![view isKindOfClass:UITableViewCell.class]) view = view.superview;
+    UITableViewCell *cell = (UITableViewCell *)view;
+    if (!cell) return;
+    UILabel *title = cell.textLabel;
+    CGFloat width = CGRectGetWidth(title.bounds);
+    CGFloat before = [title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
+    if (!ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection) || width < 1.0) return;
+    if (fabs([title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height - before) < 0.5) return;
+    [UIView performWithoutAnimation:^{
+        [self.tableView beginUpdates];
+        [self.tableView endUpdates];
+    }];
 }
 
 - (UITableViewCell *)stackedTextFieldCellWithIdentifier:(NSString *)identifier
@@ -5526,6 +5614,22 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     // Read live at gesture time — nothing to tear down.
 }
 
+- (void)floatingPostTabsOutsideSwitchToggled:(UISwitch *)sender {
+    sFloatingPostTabsOutside = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sFloatingPostTabsOutside forKey:UDKeyFloatingPostTabsOutside];
+    ApolloFloatingTabsOutsideSettingChanged();
+    if (!sFloatingPostTabsOutside || ApolloFloatingTabsOutsideAllowed()) return;
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"Live Activities Are Off"
+                                            message:@"Turn on Live Activities for Apollo in iOS Settings to see your tabs there."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)devvitPostsSwitchToggled:(UISwitch *)sender {
     sDevvitInteractivePosts = sender.isOn;
     [[NSUserDefaults standardUserDefaults] setBool:sDevvitInteractivePosts forKey:UDKeyDevvitInteractivePosts];
@@ -6352,7 +6456,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceTextEditorSection] ];
 }
 @end
 

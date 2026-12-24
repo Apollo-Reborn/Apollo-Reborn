@@ -1,8 +1,8 @@
-// ApolloFloatingTabs — cross-module entry points for the Floating Post Tabs
-// feature (chat-heads-style bubbles that keep up to 5 posts open; see
+// ApolloFloatingTabs — cross-module entry points for the Floating Tabs feature
+// (chat-heads-style bubbles that keep up to 8 posts and subreddits open; see
 // ApolloFloatingTabs.xm for the full feature doc).
 //
-// Both functions are safe to call any time on the main thread, including when
+// These functions are safe to call any time on the main thread, including when
 // the feature was never used this launch (they no-op without side effects).
 
 #import <Foundation/Foundation.h>
@@ -10,7 +10,7 @@
 __BEGIN_DECLS
 
 // Close every floating tab and tear the overlay window down. Called by the
-// settings master toggle when Floating Post Tabs is switched OFF (bubbles must
+// settings master toggle when Floating Tabs is switched OFF (bubbles must
 // not survive the feature being disabled), and usable as a general panic
 // teardown.
 void ApolloFloatingTabsCloseAll(void);
@@ -19,6 +19,17 @@ void ApolloFloatingTabsCloseAll(void);
 // it OFF fans every existing pile apart (bubbles must never be stuck in a
 // stack the user can no longer form), turning it ON does nothing retroactive.
 void ApolloFloatingTabsMagnetSettingChanged(void);
+
+// Show Outside Apollo: whether this device and build can show the tabs in the
+// Dynamic Island and on the Lock Screen, whether iOS Settings lets Apollo, and
+// the toggle's change (off takes them down at once, on starts at the next exit).
+BOOL ApolloFloatingTabsOutsideSupported(void);
+BOOL ApolloFloatingTabsOutsideAllowed(void);
+void ApolloFloatingTabsOutsideSettingChanged(void);
+
+// Opens the tab an apollo://reborn/tab?key=… link names. NO = the app isn't up
+// yet, try again; a key no open tab has counts as done.
+BOOL ApolloFloatingTabsOpenTabWithKey(NSString *key);
 
 // The comment sort (RDKCommentSortingMethod raw, 1-8, Live Update included)
 // a floating tab remembers for the post it is reopening cold through Apollo's

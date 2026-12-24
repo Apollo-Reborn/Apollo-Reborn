@@ -14,6 +14,7 @@
 #import "TagFiltersViewController.h"
 #import "settings/ApolloAISettingsViewController.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
 #import "settings/ApolloDeletedCommentsSettingsViewController.h"
@@ -106,6 +107,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
                 @"Apollo Reborn → Features → Interface → Customize Action Menus",
                 ^UIViewController *{ return [[ApolloActionMenuEditorViewController alloc] initWithContext:context]; });
         }
+        add(@"editor-toolbar", @"Customize Editor Toolbar", @"Apollo Reborn → Features → Interface", ApolloSettingsInsetGrouped([ApolloEditorToolbarSettingsViewController class]));
         add(@"notification-backend", @"Notification Backend", @"Apollo Reborn → Advanced", ApolloSettingsInsetGrouped([ApolloNotificationBackendViewController class]));
         add(@"automatic-backups", @"Automatic Backups", @"Apollo Reborn → Data", ApolloSettingsInsetGrouped([ApolloAutomaticBackupViewController class]));
         add(@"saved-categories", @"Saved Categories", @"General → Other", ApolloSettingsInsetGrouped([SavedCategoriesViewController class]));

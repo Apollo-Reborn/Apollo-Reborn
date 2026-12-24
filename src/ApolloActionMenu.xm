@@ -859,12 +859,15 @@ static UITableViewCell *ApolloActionMenuCaptureDonorSnapshot(UITableViewCell *re
     return snapshot;
 }
 
+// A row whose spec says `dimmed`: as faded as the composer's own blocked buttons.
+static const CGFloat kApolloActionMenuDimmedAlpha = 0.4;
+
 // Capture typography and geometry from Apollo's row 0. Its color belongs to
 // that action: a leading Moderator row is green, and must not turn unrelated
 // injected actions green as well.
 static void ApolloActionMenuConfigureRowCell(ApolloActionMenuRowCell *cell, NSString *title,
                                              UIImage *image, UITableViewCell *donor, ApolloActionMenuSpec *spec,
-                                             BOOL checked) {
+                                             BOOL checked, BOOL dimmed) {
     UIFont *titleFont = nil;
     NSTextAlignment alignment = NSTextAlignmentLeft;
     CGRect titleFrame = CGRectZero;
@@ -894,6 +897,7 @@ static void ApolloActionMenuConfigureRowCell(ApolloActionMenuRowCell *cell, NSSt
     cell.apolloTitleLabel.textAlignment = alignment;
     cell.apolloIconView.image = image;
     cell.apolloIconView.tintColor = tint;
+    cell.apolloTitleLabel.alpha = cell.apolloIconView.alpha = dimmed ? kApolloActionMenuDimmedAlpha : 1.0;
     cell.apolloTitleFrame = titleFrame;
     cell.apolloIconFrame = iconFrame;
     cell.accessibilityLabel = title;
@@ -921,7 +925,7 @@ static void ApolloActionMenuConfigureRowCell(ApolloActionMenuRowCell *cell, NSSt
 // the new image; no frame writes or new layout hooks are necessary here.
 static void ApolloActionMenuConfigureNativeReplacementCell(UITableViewCell *cell,
                                                            NSString *title, UIImage *image,
-                                                           BOOL checked, UITableViewCell *donor) {
+                                                           BOOL checked, BOOL dimmed, UITableViewCell *donor) {
     UILabel *label = ApolloReadObjectIvar(cell, "actionTitleLabel");
     UIImageView *icon = ApolloReadObjectIvar(cell, "iconImageView");
     UILabel *donorLabel = (UILabel *)ApolloActionMenuFirstSubviewOfClass(donor, [UILabel class], YES);
@@ -930,10 +934,12 @@ static void ApolloActionMenuConfigureNativeReplacementCell(UITableViewCell *cell
         label.text = title;
         label.textColor = tint;
         if (donorLabel.font) label.font = donorLabel.font;
+        label.alpha = dimmed ? kApolloActionMenuDimmedAlpha : 1.0;
     }
     if ([icon isKindOfClass:[UIImageView class]]) {
         icon.image = image;
         icon.tintColor = tint;
+        icon.alpha = dimmed ? kApolloActionMenuDimmedAlpha : 1.0;
     }
     UILabel *subtitle = ApolloReadObjectIvar(cell, "actionSubtitleLabel");
     if ([subtitle isKindOfClass:[UILabel class]]) {
@@ -1408,7 +1414,8 @@ static void ApolloActionMenuInstallWillSelect(void) {
         NSString *title = spec.title ? spec.title(self, donor) : @"";
         UIImage *image = spec.image ? spec.image(self, donor) : nil;
         BOOL checked = spec.checked ? spec.checked(self) : NO;
-        ApolloActionMenuConfigureNativeReplacementCell(cell, title, image, checked, donor);
+        BOOL dimmed = spec.dimmed ? spec.dimmed(self) : NO;
+        ApolloActionMenuConfigureNativeReplacementCell(cell, title, image, checked, dimmed, donor);
         return cell;
     }
     // nil until row 0 has naturally rendered at least once (e.g. a restored
@@ -1431,7 +1438,8 @@ static void ApolloActionMenuInstallWillSelect(void) {
     ApolloActionMenuRowCell *cell = [[ApolloActionMenuRowCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                                     reuseIdentifier:spec.identifier];
     BOOL checked = spec.checked ? spec.checked(self) : NO;
-    ApolloActionMenuConfigureRowCell(cell, title, image, donor, spec, checked);
+    BOOL dimmed = spec.dimmed ? spec.dimmed(self) : NO;
+    ApolloActionMenuConfigureRowCell(cell, title, image, donor, spec, checked, dimmed);
     return cell;
 }
 
@@ -1496,6 +1504,16 @@ static void ApolloActionMenuInstallWillSelect(void) {
     NSInteger addedRows = (NSInteger)state.specs.count -
         (state.replacesNativeRows ? MAX(0, state.nativeRowCount) : 0);
     CGFloat growth = rowHeight * (CGFloat)addedRows;
+    UIView *container = [(UIPresentationController *)self containerView];
+    if (growth > 0.0 && container) {
+        // Apollo caps its sheet at 80 or 90% of the safe area, by device, and
+        // the table scrolls inside it. %orig applied that cap before these rows
+        // were added, so a long list would run off the top of the screen.
+        UIEdgeInsets safeArea = container.safeAreaInsets;
+        CGFloat usable = CGRectGetHeight(container.bounds) - safeArea.top - safeArea.bottom;
+        CGFloat room = MIN(floor(usable * 0.9) - frame.size.height, CGRectGetMinY(frame) - safeArea.top);
+        growth = MIN(growth, MAX(0.0, room));
+    }
     frame.origin.y -= growth;
     frame.size.height += growth;
     return frame;

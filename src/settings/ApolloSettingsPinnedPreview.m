@@ -117,6 +117,20 @@ static const CGFloat kApolloPinnedPreviewPinSide = 22.0;        // glyph box
     }
 }
 
+- (void)setSlidingView:(UIScrollView *)slidingView {
+    _slidingView = slidingView;
+    self.contentView.userInteractionEnabled = slidingView != nil;
+}
+
+// The pin button lies over the whole mock, so the sliding part has to be picked
+// out from under it.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    UIScrollView *slidingView = self.slidingView;
+    if (hit != self.pinButton || !slidingView) return hit;
+    return [slidingView pointInside:[self convertPoint:point toView:slidingView] withEvent:event] ? slidingView : hit;
+}
+
 - (void)setPinned:(BOOL)pinned {
     _pinned = pinned;
     [self apollo_updatePinIcon];

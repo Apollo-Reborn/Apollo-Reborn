@@ -74,6 +74,19 @@ NSArray<NSString *> *ApolloNewSettingsIdentifiersAtRow(NSArray<ApolloNewSetting 
     return identifiers;
 }
 
+NSArray<NSString *> *ApolloNewSettingsIdentifiersOnScreen(NSArray<ApolloNewSetting *> *settings,
+                                                          NSSet<NSString *> *seen, NSString *screen) {
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray array];
+    if (screen.length == 0) return identifiers;
+    for (ApolloNewSetting *setting in settings) {
+        if (!ApolloNewSettingsIsPending(setting, seen)) continue;
+        NSArray<NSString *> *path = setting.path;
+        NSString *ownScreen = path.count == 1 ? ApolloNewSettingsRootScreen : path[path.count - 2];
+        if (ApolloNewSettingsTitlesMatch(ownScreen, screen)) [identifiers addObject:setting.identifier];
+    }
+    return identifiers;
+}
+
 BOOL ApolloNewSettingsHasUnseen(NSArray<ApolloNewSetting *> *settings, NSSet<NSString *> *seen) {
     for (ApolloNewSetting *setting in settings) {
         if (ApolloNewSettingsIsPending(setting, seen)) return YES;

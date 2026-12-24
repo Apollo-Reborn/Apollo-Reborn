@@ -133,6 +133,10 @@ typedef NS_ENUM(NSInteger, ApolloActionMenuPlacement) {
 // and injected rows.
 @property (nonatomic, copy, nullable) BOOL (^checked)(id actionController);
 
+// Legacy path: YES draws the row faded, for a choice that isn't available right
+// now but says why when tapped. Applies to the same rows as `checked`.
+@property (nonatomic, copy, nullable) BOOL (^dimmed)(id actionController);
+
 // Called before Apollo handles a native row in a matched sheet. Both classic
 // and glass dispatch here. Use observesNativeRows to observe an additional
 // sheet without injecting a row into it.
