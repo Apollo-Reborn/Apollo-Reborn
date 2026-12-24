@@ -31,6 +31,12 @@ NSString *ApolloActiveCommentComposerSubreddit(void);
 /// an identity: camera-roll GIFs kept for an upload belong to the composer they
 /// were picked in (ApolloUploadOriginalGIF.m).
 id ApolloActiveCommentComposer(void);
+/// Re-spaces the composer's own button row (Apollo's mainActionButtonsView)
+/// after this module's GIF chip or ApolloComposerTranslate's button joins it,
+/// or after the row changes width. Safe to call on every layout pass: a row
+/// that already fits, or one with neither button, is left as it is.
+@class UIView;
+void ApolloMarkdownToolbarRefitRow(UIView *container);
 #ifdef __cplusplus
 }
 #endif

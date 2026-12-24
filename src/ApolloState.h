@@ -697,6 +697,10 @@ extern NSArray<NSString *> *sTranslationSkipLanguages;
 // Redirects Apollo's own Translate button to iOS's on-device Translate sheet
 // instead of Apollo's Google Translate web view. See UDKeyAppleTranslateSheet.
 extern BOOL sAppleTranslateSheet;
+// Composer Translate button: shown at all, and its engine ("auto", "ai",
+// "apple", "online"). See UDKeyComposerTranslateButton / UDKeyComposerTranslateEngine.
+extern BOOL sComposerTranslateButton;
+extern NSString *sComposerTranslateEngine;
 
 #ifdef __OBJC__
 // Whether the on-device Apple translation backend (ApolloAppleTranslation.swift,

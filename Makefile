@@ -219,6 +219,9 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloNativeGiphyComment.m \
     $(SRC_DIR)/ApolloComposerToolbarTint.xm \
     $(SRC_DIR)/ApolloComposerGlassToolbar.xm \
+    $(SRC_DIR)/ApolloComposerTranslate.xm \
+    $(SRC_DIR)/ApolloComposerTranslateText.m \
+    $(SRC_DIR)/ApolloComposerTranslation.swift \
     $(SRC_DIR)/ApolloComposerLayout.xm \
     $(SRC_DIR)/ApolloComposerMentionGuard.xm \
     $(SRC_DIR)/ApolloPostComposerStyle.xm \

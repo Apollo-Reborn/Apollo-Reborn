@@ -208,6 +208,8 @@ NSString *sMicrosoftTranslateAPIKey = nil;
 NSString *sMicrosoftTranslateRegion = nil;
 NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
+BOOL sComposerTranslateButton = YES;
+NSString *sComposerTranslateEngine = nil;
 
 BOOL sWebJSONEnabled = NO;
 BOOL sSuspensionBannerEnabled = YES;
