@@ -312,7 +312,8 @@ static void ApolloSavedCategorySetSelected(UIButton *button, BOOL selected) {
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    [ApolloSavedCategoryStore saveCategory:_category asName:name colorHex:_colorHex symbolName:_symbolName];
+    [ApolloSavedCategoryStore saveCategory:_category asName:name colorHex:_colorHex symbolName:_symbolName
+                              addingItem:self.itemFullName];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

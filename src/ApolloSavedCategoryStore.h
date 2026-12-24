@@ -39,11 +39,13 @@ extern NSString *const ApolloSavedCategoryDefaultSymbol;
 + (BOOL)isNameTaken:(NSString *)name exceptByCategory:(nullable NSString *)category;
 
 // Saves `category` under `name` with this look, keeping its items; nil adds a
-// new, empty one. Check -isNameTaken:exceptByCategory: first.
+// new one. `fullName`, if given, is added to its items. Check
+// -isNameTaken:exceptByCategory: first.
 + (void)saveCategory:(nullable NSString *)category
               asName:(NSString *)name
             colorHex:(NSString *)colorHex
-          symbolName:(NSString *)symbolName;
+          symbolName:(NSString *)symbolName
+          addingItem:(nullable NSString *)fullName;
 // The items in it stay saved.
 + (void)deleteCategory:(NSString *)category;
 

@@ -9,7 +9,8 @@
 //    Fix: sort the actions array in-place after Apollo builds the controller.
 //
 // 2. UIContextMenu (SetSavedCategoryButton on the "Saved!" toast)
-//    Fix: wrap the actionProvider block to sort UIMenu children before display.
+//    Fix: wrap the actionProvider block to sort UIMenu children before display
+//    (and open our own page for "Add Category").
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -21,6 +22,7 @@
 #import "ApolloSavedItemsDeduplicator.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloThemeRuntime.h"
+#import "settings/ApolloSavedCategoryEditViewController.h"
 
 @class RDKPagination;
 typedef void (^ApolloSavedItemsCompletion)(NSArray *items, RDKPagination *pagination, NSError *error);
@@ -216,20 +218,45 @@ static void ApolloPrepareVisibleSavedGallery(UIViewController *controller) {
 
 %end
 
-// MARK: - Set Saved Category Context Menu Sort Fix
+// MARK: - Set Saved Category Context Menu
 // The "Set Category" button on the saved-post toast uses a UIContextMenu built
-// from the same non-deterministic Swift Dictionary iteration. Fix: intercept the
-// UIContextMenuConfiguration creation, wrap its actionProvider block with one
-// that sorts the resulting UIMenu children alphabetically before display.
+// from the same non-deterministic Swift Dictionary iteration, with "Add
+// Category" last. Fix: intercept the UIContextMenuConfiguration creation and
+// wrap its actionProvider block with one that sorts the categories and points
+// "Add Category" at the tweak's own page, where Apollo only asks for a
+// name (0x10051d69c).
 
-static BOOL sSortNextContextMenu = NO;
+// Set while Apollo creates the configuration.
+static UIView *sSavedCategoryMenuButton = nil;
+
+// The replacement for Apollo's "Add Category" action, or nil to keep it.
+// The toast leaves on its own, so what the page needs is read from it now.
+static UIAction *ApolloAddSavedCategoryAction(UIView *button, UIMenuElement *original) {
+    UIView *toast = button;
+    Class toastClass = objc_getClass("_TtC6Apollo24HollaSavedItemStatusView");
+    while (toast && toastClass && ![toast isKindOfClass:toastClass]) toast = toast.superview;
+    if (!toast || !toastClass) return nil;
+    NSString *fullName = ApolloReadSwiftStringIvar(toast, "savedItemFullName");
+    UIViewController *source = ApolloReadSwiftWeakObjectIvar(toast, "viewController");
+    if (fullName.length == 0 || !source) {
+        ApolloLog(@"[SavedCategories] toast has no item or screen, keeping Apollo's prompt");
+        return nil;
+    }
+    __weak UIViewController *weakPresenter = source.navigationController ?: source;
+    return [UIAction actionWithTitle:original.title image:original.image identifier:nil handler:^(__unused UIAction *action) {
+        ApolloSavedCategoryEditViewController *editor = [[ApolloSavedCategoryEditViewController alloc] initWithCategory:nil];
+        editor.itemFullName = fullName;
+        [weakPresenter presentViewController:[[UINavigationController alloc] initWithRootViewController:editor]
+                                    animated:YES completion:nil];
+    }];
+}
 
 %hook _TtC6Apollo22SetSavedCategoryButton
 
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-    sSortNextContextMenu = YES;
+    sSavedCategoryMenuButton = (UIView *)self;
     UIContextMenuConfiguration *config = %orig;
-    sSortNextContextMenu = NO;
+    sSavedCategoryMenuButton = nil;
     return config;
 }
 
@@ -238,25 +265,24 @@ static BOOL sSortNextContextMenu = NO;
 %hook UIContextMenuConfiguration
 
 + (instancetype)configurationWithIdentifier:(id)identifier previewProvider:(id)previewProvider actionProvider:(UIMenu *(^)(NSArray<UIMenuElement *> *))actionProvider {
-    if (sSortNextContextMenu && actionProvider) {
-        sSortNextContextMenu = NO;
-        UIMenu *(^sortedProvider)(NSArray<UIMenuElement *> *) = ^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
+    if (sSavedCategoryMenuButton && actionProvider) {
+        UIView *button = sSavedCategoryMenuButton;
+        sSavedCategoryMenuButton = nil;
+        UIMenu *(^wrappedProvider)(NSArray<UIMenuElement *> *) = ^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
             UIMenu *menu = actionProvider(suggestedActions);
-            if (!menu) return menu;
-            NSArray<UIMenuElement *> *children = menu.children;
-            if (children.count < 3) return menu; // Need ≥2 categories + "Add"
+            UIMenuElement *add = menu.children.lastObject;
+            if (!add) return menu;
 
-            // Last child is "Add Saved Category"
-            // Sort all preceding category actions alphabetically.
-            NSMutableArray<UIMenuElement *> *sortable = [[children subarrayWithRange:NSMakeRange(0, children.count - 1)] mutableCopy];
-            [sortable sortUsingComparator:^NSComparisonResult(UIMenuElement *a, UIMenuElement *b) {
+            NSMutableArray<UIMenuElement *> *children = [menu.children mutableCopy];
+            [children removeLastObject];
+            [children sortUsingComparator:^NSComparisonResult(UIMenuElement *a, UIMenuElement *b) {
                 return [a.title localizedCaseInsensitiveCompare:b.title];
             }];
-            [sortable addObject:children.lastObject];
+            [children addObject:ApolloAddSavedCategoryAction(button, add) ?: add];
 
-            return [UIMenu menuWithTitle:menu.title image:menu.image identifier:menu.identifier options:menu.options children:sortable];
+            return [UIMenu menuWithTitle:menu.title image:menu.image identifier:menu.identifier options:menu.options children:children];
         };
-        return %orig(identifier, previewProvider, sortedProvider);
+        return %orig(identifier, previewProvider, wrappedProvider);
     }
     return %orig;
 }

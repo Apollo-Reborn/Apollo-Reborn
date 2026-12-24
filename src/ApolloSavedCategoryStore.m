@@ -10,6 +10,7 @@ NSString *const ApolloSavedCategoryDefaultSymbol = @"bookmark.fill";
 static NSString *const kGroupSuiteName = @"group.com.christianselig.apollo";
 static NSString *const kDatabaseKey = @"SavedItemsCategoriesDatabase";
 static NSString *const kCategoriesKey = @"categories";
+static NSString *const kCreationDateKey = @"creationDate";
 static NSString *const kStyleColorKey = @"color";
 static NSString *const kStyleSymbolKey = @"symbol";
 
@@ -182,7 +183,8 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
 }
 
 // Apollo's database, for editing. It also holds a creationDate, which has to
-// survive a write.
+// survive a write; Apollo sets one when it starts a database (0x1002590c4), so
+// one started here gets it too, in the form Swift's JSONEncoder writes a Date.
 - (NSMutableDictionary *)editableDatabase {
     NSData *data = [self.groupDefaults dataForKey:kDatabaseKey];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:NULL] : nil;
@@ -190,6 +192,7 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
     if (![database[kCategoriesKey] isKindOfClass:NSMutableDictionary.class]) {
         database[kCategoriesKey] = [NSMutableDictionary dictionary];
     }
+    if (!database[kCreationDateKey]) database[kCreationDateKey] = @(NSDate.timeIntervalSinceReferenceDate);
     return database;
 }
 
@@ -241,22 +244,24 @@ static NSString *ApolloSavedCategoryStyleValue(NSDictionary *styles, NSString *c
 + (void)saveCategory:(NSString *)category
               asName:(NSString *)name
             colorHex:(NSString *)colorHex
-          symbolName:(NSString *)symbolName {
+          symbolName:(NSString *)symbolName
+          addingItem:(NSString *)fullName {
     if (name.length == 0) return;
     ApolloSavedCategoryStore *store = [self sharedStore];
     // The style goes first, so the new name is never seen without one.
     [store updateStyles:^(NSMutableDictionary *styles) {
         styles[name] = @{ kStyleColorKey: colorHex, kStyleSymbolKey: symbolName };
     }];
-    if ([category isEqualToString:name]) return;
+    if ([category isEqualToString:name] && fullName.length == 0) return;
 
     NSMutableDictionary *database = [store editableDatabase];
     NSMutableDictionary *categories = database[kCategoriesKey];
-    NSArray *items = category ? categories[category] : nil;
+    NSArray *items = (category ? categories[category] : nil) ?: @[];
     if (category) [categories removeObjectForKey:category];
-    categories[name] = items ?: @[];
+    if (fullName.length > 0 && ![items containsObject:fullName]) items = [items arrayByAddingObject:fullName];
+    categories[name] = items;
     [store writeDatabase:database];
-    if (category) [store updateStyles:^(NSMutableDictionary *styles) { [styles removeObjectForKey:category]; }];
+    if (category && ![category isEqualToString:name]) [store updateStyles:^(NSMutableDictionary *styles) { [styles removeObjectForKey:category]; }];
 }
 
 + (void)deleteCategory:(NSString *)category {
