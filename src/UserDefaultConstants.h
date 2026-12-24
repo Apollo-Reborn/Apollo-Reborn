@@ -1110,3 +1110,7 @@ static NSString *const UDKeyKitsuRefreshToken = @"KitsuRefreshToken";
 static NSString *const UDKeyKitsuTokenExpiry = @"KitsuTokenExpiry";
 static NSString *const UDKeyKitsuUserName = @"KitsuUserName";
 static NSString *const UDKeyKitsuUserID = @"KitsuUserID";
+// Saved categories' looks, category name -> { "color": "RRGGBB", "symbol": SF
+// Symbol name } (ApolloSavedCategoryStore.m). No registered default: a category
+// without an entry is given a color the first time it is seen.
+static NSString *const UDKeySavedCategoryStyles = @"SavedCategoryStyles";

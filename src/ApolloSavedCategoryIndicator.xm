@@ -1,0 +1,146 @@
+// MARK: - Saved triangle in the category's color
+//
+// Apollo marks a saved post or comment with a green triangle in the cell's
+// bottom-right corner (savedIndicatorNode). For an item filed in a saved
+// category it takes that category's color; an item in several takes the first
+// one's, A-Z. An item in none keeps Apollo's green.
+//
+// Apollo tints the triangle with an imageModificationBlock, which it sets again
+// on every theme change (0x100303ed0 large posts, 0x1007df8e4 compact ones)
+// without a layout pass. So a colored node carries its tint, and the setter
+// hook below swaps it in for whatever Apollo sets. Compact posts get a new node
+// each time the post changes (0x1007dc9cc), which is why -layout looks it up.
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+#import "ApolloCommon.h"
+#import "ApolloSavedCategoryStore.h"
+#import "ApolloSwiftRuntime.h"
+
+@interface ASImageNode : NSObject
+@property (nonatomic, copy) id imageModificationBlock;
+- (void)setNeedsDisplay;
+@end
+
+typedef UIImage *(^ApolloSavedTintBlock)(UIImage *image);
+
+@interface ApolloSavedIndicatorTint : NSObject
+@property (atomic, copy) NSString *colorHex;
+@property (atomic, copy) id apolloBlock; // Apollo's latest tint, put back when the item leaves its category
+@property (atomic, copy) ApolloSavedTintBlock block;
+@end
+
+@implementation ApolloSavedIndicatorTint
+@end
+
+static char kSavedIndicatorTintKey;
+// Every image node in the app passes the setter hook; stays NO until one is colored.
+static BOOL sAnyIndicatorTinted = NO;
+// Cells that have laid out, to recolor the ones on screen after a change. Main thread.
+static NSHashTable *sSavedIndicatorCells;
+
+// Drawn, not -imageWithTintColor:, because Texture displays the result's CGImage.
+static ApolloSavedTintBlock ApolloSavedIndicatorTintBlock(UIColor *color) {
+    return ^UIImage *(UIImage *image) {
+        if (!image || image.size.width <= 0 || image.size.height <= 0) return image;
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = image.scale;
+        format.opaque = NO;
+        CGRect bounds = {CGPointZero, image.size};
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:image.size format:format];
+        return [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+            [image drawInRect:bounds];
+            [color setFill];
+            UIRectFillUsingBlendMode(bounds, kCGBlendModeSourceIn);
+        }];
+    };
+}
+
+static void ApolloSavedIndicatorSetColor(ASImageNode *node, NSString *hex) {
+    ApolloSavedIndicatorTint *tint = objc_getAssociatedObject(node, &kSavedIndicatorTintKey);
+    if (tint.colorHex == hex || [tint.colorHex isEqualToString:hex]) return;
+
+    UIColor *color = hex ? ApolloColorFromHexString(hex) : nil;
+    if (!color) {
+        if (!tint) return;
+        objc_setAssociatedObject(node, &kSavedIndicatorTintKey, nil, OBJC_ASSOCIATION_RETAIN);
+        node.imageModificationBlock = tint.apolloBlock;
+    } else {
+        ApolloSavedIndicatorTint *next = [ApolloSavedIndicatorTint new];
+        next.colorHex = hex;
+        next.apolloBlock = tint ? tint.apolloBlock : node.imageModificationBlock;
+        next.block = ApolloSavedIndicatorTintBlock(color);
+        sAnyIndicatorTinted = YES;
+        objc_setAssociatedObject(node, &kSavedIndicatorTintKey, next, OBJC_ASSOCIATION_RETAIN);
+        node.imageModificationBlock = next.apolloBlock; // the hook puts next.block in its place
+    }
+    [node setNeedsDisplay];
+}
+
+static void ApolloSavedIndicatorUpdateCell(id cell) {
+    ASImageNode *node = ApolloObjectIvar(cell, "savedIndicatorNode");
+    if (![node respondsToSelector:@selector(setImageModificationBlock:)]) return;
+    id item = ApolloObjectIvar(cell, "link") ?: ApolloObjectIvar(cell, "comment");
+    // Unsaving leaves an item listed in its category, so ask the item itself.
+    BOOL saved = [item respondsToSelector:@selector(saved)] &&
+        ((BOOL (*)(id, SEL))objc_msgSend)(item, @selector(saved));
+    NSString *category = saved
+        ? [ApolloSavedCategoryStore categoriesForFullName:ApolloSendObject(item, @selector(fullName))].firstObject
+        : nil;
+    ApolloSavedIndicatorSetColor(node, category ? [ApolloSavedCategoryStore colorHexForCategory:category] : nil);
+}
+
+static void ApolloSavedIndicatorCellDidLayout(id cell) {
+    if (![NSThread isMainThread]) return;
+    [sSavedIndicatorCells addObject:cell];
+    ApolloSavedIndicatorUpdateCell(cell);
+}
+
+%hook ASImageNode
+- (void)setImageModificationBlock:(id)block {
+    ApolloSavedIndicatorTint *tint = sAnyIndicatorTinted ? objc_getAssociatedObject(self, &kSavedIndicatorTintKey) : nil;
+    if (!tint) {
+        %orig;
+        return;
+    }
+    tint.apolloBlock = block;
+    %orig(tint.block);
+}
+%end
+
+%hook _TtC6Apollo17LargePostCellNode
+- (void)layout {
+    %orig;
+    ApolloSavedIndicatorCellDidLayout(self);
+}
+%end
+
+%hook _TtC6Apollo19CompactPostCellNode
+- (void)layout {
+    %orig;
+    ApolloSavedIndicatorCellDidLayout(self);
+}
+%end
+
+%hook _TtC6Apollo15CommentCellNode
+- (void)layout {
+    %orig;
+    ApolloSavedIndicatorCellDidLayout(self);
+}
+%end
+
+%ctor {
+    sSavedIndicatorCells = [NSHashTable weakObjectsHashTable];
+    [[NSNotificationCenter defaultCenter] addObserverForName:ApolloSavedCategoriesChangedNotification
+                                                      object:nil
+                                                       queue:nil
+                                                  usingBlock:^(__unused NSNotification *note) {
+        NSArray *cells = sSavedIndicatorCells.allObjects;
+        for (id cell in cells) ApolloSavedIndicatorUpdateCell(cell);
+        ApolloLog(@"[SavedCategories] recolored for %lu loaded cell(s)", (unsigned long)cells.count);
+    }];
+    ApolloLog(@"[SavedCategories] triangle color hook installed");
+}

@@ -1,0 +1,56 @@
+// ApolloSavedCategoryStore
+//
+// Which saved categories a post or comment is in, and each category's color and
+// symbol. Apollo keeps the categories themselves (name -> fullnames) as JSON in
+// its app-group defaults and rewrites that JSON whenever an item is filed, so
+// the colors and symbols live under a key of our own, UDKeySavedCategoryStyles.
+//
+// Reads are safe from any thread. Foundation only; host test:
+// tests/run_saved_category_store_tests.sh.
+
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// Posted on the main thread after a category, its items or its style changes.
+extern NSString *const ApolloSavedCategoriesChangedNotification;
+
+// The symbol a category has until one is picked.
+extern NSString *const ApolloSavedCategoryDefaultSymbol;
+
+@interface ApolloSavedCategoryStore : NSObject
+
+// Names of the categories holding `fullName` (t3_… or t1_…), A-Z. An unsaved
+// item stays listed in its categories, so check that it is still saved first.
++ (NSArray<NSString *> *)categoriesForFullName:(nullable NSString *)fullName;
+
+// "RRGGBB". nil for a name that is not a category.
++ (nullable NSString *)colorHexForCategory:(NSString *)category;
++ (NSString *)symbolNameForCategory:(NSString *)category;
+
+// The colors categories are given automatically, in order.
+@property (class, nonatomic, readonly) NSArray<NSString *> *paletteColorHexes;
+// The one the next new category would get.
++ (NSString *)suggestedColorHex;
+
+// All names, A-Z.
++ (NSArray<NSString *> *)allCategories;
+// Whether another category than `category` has this name, ignoring case.
++ (BOOL)isNameTaken:(NSString *)name exceptByCategory:(nullable NSString *)category;
+
+// Saves `category` under `name` with this look, keeping its items; nil adds a
+// new, empty one. Check -isNameTaken:exceptByCategory: first.
++ (void)saveCategory:(nullable NSString *)category
+              asName:(NSString *)name
+            colorHex:(NSString *)colorHex
+          symbolName:(NSString *)symbolName;
+// The items in it stay saved.
++ (void)deleteCategory:(NSString *)category;
+
+// Re-reads Apollo's database now. Its changes are observed anyway; this is for
+// a caller that needs the result on the next line.
++ (void)reload;
+
+@end
+
+NS_ASSUME_NONNULL_END
