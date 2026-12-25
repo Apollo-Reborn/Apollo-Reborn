@@ -2428,10 +2428,57 @@ static void ApolloExplainMissingRedditAPIKey(UIWindow *window) {
 // by offering Manual Sign-In next to a retry only when the person just closed
 // that same sheet; after the system sheet it's a different page, so it just
 // opens.
+//
+// The same initializer also keeps Apollo's own browser from crashing on a link
+// Safari can't show: see ApolloSafariPageURL below.
+
+// The original link of a Safari page built for a URL Safari can't show.
+static char kARSafariUnsupportedURL;
+
+static BOOL ApolloIsWebScheme(NSString *scheme) {
+    return [scheme caseInsensitiveCompare:@"http"] == NSOrderedSame ||
+           [scheme caseInsensitiveCompare:@"https"] == NSOrderedSame;
+}
+
+// SFSafariViewController throws NSInvalidArgumentException for any scheme but
+// http(s), and Apollo's link menu hands it a comment's link unchecked (#1979).
+// Returns the web address the link stands for: itself when it already is one,
+// a completed one for a link written without a scheme ("example.com/page",
+// "//example.com", "/r/apolloapp"), or the https page behind an app:// link
+// to a website. nil when there is no web page to show
+// (mailto:, app links, a bare "#anchor").
+static NSURL *ApolloSafariPageURL(NSURL *url) {
+    if (![url isKindOfClass:[NSURL class]]) return nil;
+    if (url.scheme.length > 0) return ApolloIsWebScheme(url.scheme) ? url : ApolloWebURLFromAppSchemeURL(url);
+
+    NSString *link = url.absoluteString;
+    if ([link hasPrefix:@"//"]) return [NSURL URLWithString:[@"https:" stringByAppendingString:link]];
+    if ([link hasPrefix:@"/"]) return [NSURL URLWithString:[@"https://www.reddit.com" stringByAppendingString:link]];
+    NSRange hostEnd = [link rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"]];
+    NSString *host = hostEnd.location == NSNotFound ? link : [link substringToIndex:hostEnd.location];
+    if (![host containsString:@"."]) return nil;
+    return [NSURL URLWithString:[@"https://" stringByAppendingString:link]];
+}
+
 %hook SFSafariViewController
 
 - (instancetype)initWithURL:(NSURL *)URL configuration:(SFSafariViewControllerConfiguration *)configuration {
-    id result = %orig;
+    NSURL *pageURL = ApolloSafariPageURL(URL);
+    if (!pageURL) {
+        // Apollo's Swift code expects a page back, never nil. Build one that is
+        // never shown; presentViewController: below hands the link to iOS.
+        // Only the scheme is logged: a mailto:/tel: URL is an address or number.
+        ApolloLog(@"[Browser] Safari can't show this link (scheme \"%@\")", URL.scheme ?: @"");
+        id unshown = %orig([NSURL URLWithString:@"https://www.reddit.com/"], configuration);
+        if (unshown) {
+            objc_setAssociatedObject(unshown, &kARSafariUnsupportedURL, URL ?: (id)[NSNull null],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return unshown;
+    }
+    if (pageURL != URL) ApolloLog(@"[Browser] Turned the link into a web address for Safari");
+
+    id result = %orig(pageURL, configuration);
     if (!result) return result;
     // The system sign-in session draws its own sheet with
     // SFAuthenticationViewController, an SFSafariViewController subclass, on
@@ -2524,6 +2571,22 @@ static BOOL ApolloReopenRedditSignIn(ASWebAuthenticationSession *previous) {
 - (void)presentViewController:(UIViewController *)viewControllerToPresent
                      animated:(BOOL)animated
                    completion:(void (^)(void))completion {
+    // A Safari page built for a link Safari can't show (see the
+    // SFSafariViewController hook above): let iOS open the link instead.
+    id unsupportedURL = [viewControllerToPresent isKindOfClass:[SFSafariViewController class]]
+        ? objc_getAssociatedObject(viewControllerToPresent, &kARSafariUnsupportedURL) : nil;
+    if (unsupportedURL) {
+        if ([unsupportedURL isKindOfClass:[NSURL class]] && ((NSURL *)unsupportedURL).scheme.length > 0) {
+            [[UIApplication sharedApplication] openURL:unsupportedURL options:@{} completionHandler:^(BOOL opened) {
+                ApolloLog(@"[Browser] Handed the link to iOS, opened=%d", opened);
+            }];
+        } else {
+            ApolloLog(@"[Browser] Nothing can open the link; ignoring it");
+        }
+        if (completion) completion();
+        return;
+    }
+
     // The "Why did you cancel?" sheet's " Sign in with Apple/Google/Email"
     // button (handler 0x10083272c) shows this alert, whose "Start Sign In"
     // opens reddit.com/login in Safari (0x10083297c); after Done, "Finish Sign
