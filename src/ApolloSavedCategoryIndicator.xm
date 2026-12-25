@@ -1,4 +1,4 @@
-// MARK: - Saved triangle in the category's color, with its symbol
+// MARK: - Saved triangle in the category's color, with its symbol, and spoken
 //
 // Apollo marks a saved post or comment with a green triangle in the cell's
 // bottom-right corner (savedIndicatorNode). For an item filed in a saved
@@ -11,6 +11,9 @@
 // without a layout pass. So a colored node carries its tint, and the setter
 // hook below swaps it in for whatever Apollo sets. Compact posts get a new node
 // each time the post changes (0x1007dc9cc), which is why -layout looks it up.
+//
+// VoiceOver can't see the color, so where Apollo's label for the cell says
+// "saved", it names the categories too, all of them: "saved in Games and Recipes".
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -115,16 +118,29 @@ static void ApolloSavedIndicatorSetStyle(ASImageNode *node, NSString *hex, NSStr
     [node setNeedsDisplay];
 }
 
-static void ApolloSavedIndicatorUpdateCell(id cell) {
-    ASImageNode *node = ApolloObjectIvar(cell, "savedIndicatorNode");
-    if (![node respondsToSelector:@selector(setImageModificationBlock:)]) return;
+// nil for an item that isn't saved.
+static NSString *ApolloSavedIndicatorFullName(id cell) {
     id item = ApolloObjectIvar(cell, "link") ?: ApolloObjectIvar(cell, "comment");
     // Unsaving leaves an item listed in its category, so ask the item itself.
     BOOL saved = [item respondsToSelector:@selector(saved)] &&
         ((BOOL (*)(id, SEL))objc_msgSend)(item, @selector(saved));
-    NSString *category = saved
-        ? [ApolloSavedCategoryStore categoriesForFullName:ApolloSendObject(item, @selector(fullName))].firstObject
-        : nil;
+    return saved ? ApolloSendObject(item, @selector(fullName)) : nil;
+}
+
+// Apollo ends a post's label with ", saved" (0x100304b40). In a comment's the
+// comment's own text comes after it (0x100505c18), so there it's the first one.
+static NSString *ApolloSavedIndicatorSpokenLabel(id cell, NSString *label, NSStringCompareOptions options) {
+    NSRange said = label ? [label rangeOfString:@", saved" options:options] : NSMakeRange(NSNotFound, 0);
+    if (said.location == NSNotFound) return label;
+    NSString *names = [ApolloSavedCategoryStore spokenCategoriesForFullName:ApolloSavedIndicatorFullName(cell)];
+    if (!names) return label;
+    return [label stringByReplacingCharactersInRange:said withString:[@", saved in " stringByAppendingString:names]];
+}
+
+static void ApolloSavedIndicatorUpdateCell(id cell) {
+    ASImageNode *node = ApolloObjectIvar(cell, "savedIndicatorNode");
+    if (![node respondsToSelector:@selector(setImageModificationBlock:)]) return;
+    NSString *category = [ApolloSavedCategoryStore categoriesForFullName:ApolloSavedIndicatorFullName(cell)].firstObject;
     BOOL showsSymbol = category && [ApolloSavedCategoryStore showsSymbolForCategory:category];
     ApolloSavedIndicatorSetStyle(node, category ? [ApolloSavedCategoryStore colorHexForCategory:category] : nil,
                                  showsSymbol ? [ApolloSavedCategoryStore symbolNameForCategory:category] : nil);
@@ -153,6 +169,9 @@ static void ApolloSavedIndicatorCellDidLayout(id cell) {
     %orig;
     ApolloSavedIndicatorCellDidLayout(self);
 }
+- (NSString *)accessibilityLabel {
+    return ApolloSavedIndicatorSpokenLabel(self, %orig, NSBackwardsSearch | NSAnchoredSearch);
+}
 %end
 
 %hook _TtC6Apollo19CompactPostCellNode
@@ -160,12 +179,18 @@ static void ApolloSavedIndicatorCellDidLayout(id cell) {
     %orig;
     ApolloSavedIndicatorCellDidLayout(self);
 }
+- (NSString *)accessibilityLabel {
+    return ApolloSavedIndicatorSpokenLabel(self, %orig, NSBackwardsSearch | NSAnchoredSearch);
+}
 %end
 
 %hook _TtC6Apollo15CommentCellNode
 - (void)layout {
     %orig;
     ApolloSavedIndicatorCellDidLayout(self);
+}
+- (NSString *)accessibilityLabel {
+    return ApolloSavedIndicatorSpokenLabel(self, %orig, NSLiteralSearch);
 }
 %end
 

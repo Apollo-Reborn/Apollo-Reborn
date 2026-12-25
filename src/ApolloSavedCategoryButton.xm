@@ -12,6 +12,8 @@
 //
 // Holding the button down while the post is saved lists the categories, the ones
 // the post is in checked. Picking one files the post there or takes it out.
+//
+// VoiceOver reads the button as "Unsave", then the categories as its value.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -134,6 +136,16 @@ static void ApolloSavedButtonUpdateFill(ApolloSavedButtonState *state) {
     background.backgroundColor = state.apolloFill; // the hook puts the category's in its place
 }
 
+static void ApolloSavedButtonUpdateSpoken(ApolloSavedButtonState *state) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ApolloSavedButtonUpdateSpoken(state); });
+        return;
+    }
+    BOOL active = state.button && ApolloReadBoolIvar(state.button, "isActive", NO);
+    NSString *names = active ? [ApolloSavedCategoryStore spokenCategoriesForFullName:state.fullName] : nil;
+    ((ASDisplayNode *)state.button).view.accessibilityValue = names ? [NSString stringWithFormat:@"Saved in %@", names] : nil;
+}
+
 static void ApolloSavedButtonTrack(id header) {
     id button = ApolloObjectIvar(ApolloObjectIvar(header, "quickBarNode"), "saveButton");
     ASImageNode *icon = ApolloObjectIvar(button, "iconNode");
@@ -156,6 +168,7 @@ static void ApolloSavedButtonTrack(id header) {
 %hook ASImageNode
 - (void)setImageModificationBlock:(id)block {
     ApolloSavedButtonState *state = sAnyButtonTracked ? objc_getAssociatedObject(self, &kSavedButtonStateKey) : nil;
+    if (state) ApolloSavedButtonUpdateSpoken(state);
     // Post Action Buttons draw this one in their own colors.
     if (!state || ApolloHolidayButtonsOwnsImageNode(self)) {
         %orig;
@@ -197,6 +210,7 @@ static void ApolloSavedButtonTrack(id header) {
                                                   usingBlock:^(__unused NSNotification *note) {
         for (ApolloSavedButtonState *state in sSavedButtonStates.allObjects) {
             if (!state.button || !ApolloReadBoolIvar(state.button, "isActive", NO)) continue;
+            ApolloSavedButtonUpdateSpoken(state);
             ASImageNode *icon = ApolloObjectIvar(state.button, "iconNode");
             if (ApolloHolidayButtonsOwnsImageNode(icon)) continue;
             // Active, so Apollo's own tint is white.

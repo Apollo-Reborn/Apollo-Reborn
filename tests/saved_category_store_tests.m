@@ -37,6 +37,9 @@ int main(void) {
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t1_x"], (@[ @"recipes" ]), "a comment");
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_none"], @[], "an item in none");
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:nil], @[], "no fullname");
+        CHECK_EQ([ApolloSavedCategoryStore spokenCategoriesForFullName:@"t3_abc"], @"Games and recipes", "two, spoken");
+        CHECK_EQ([ApolloSavedCategoryStore spokenCategoriesForFullName:@"t1_x"], @"recipes", "one, spoken");
+        CHECK_EQ([ApolloSavedCategoryStore spokenCategoriesForFullName:@"t3_none"], nil, "none, spoken");
 
         NSString *games = [ApolloSavedCategoryStore colorHexForCategory:@"Games"];
         NSString *recipes = [ApolloSavedCategoryStore colorHexForCategory:@"recipes"];
@@ -77,6 +80,9 @@ int main(void) {
         [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"New" filed:YES];
         [ApolloSavedCategoryStore setItem:@"T3_FILED" inCategory:@"New" filed:YES];
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed", @"New" ]), "filed in a second category");
+        [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"Games" filed:YES];
+        CHECK_EQ([ApolloSavedCategoryStore spokenCategoriesForFullName:@"t3_filed"], @"Filed, Games and New", "three, spoken");
+        [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"Games" filed:NO];
         [ApolloSavedCategoryStore setItem:@"T3_filed" inCategory:@"New" filed:NO];
         CHECK_EQ([ApolloSavedCategoryStore categoriesForFullName:@"t3_filed"], (@[ @"Filed" ]), "taken out of one, ignoring case");
         [ApolloSavedCategoryStore setItem:@"t3_filed" inCategory:@"Gone" filed:YES];

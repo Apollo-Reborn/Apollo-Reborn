@@ -219,6 +219,13 @@ static BOOL ApolloSavedCategoryStyleHidesSymbol(NSDictionary *styles, NSString *
     return [[self sharedStore] snapshot].categoriesByFullName[fullName.lowercaseString] ?: @[];
 }
 
++ (NSString *)spokenCategoriesForFullName:(NSString *)fullName {
+    NSArray<NSString *> *names = [self categoriesForFullName:fullName];
+    if (names.count < 2) return names.firstObject;
+    NSArray<NSString *> *leading = [names subarrayWithRange:NSMakeRange(0, names.count - 1)];
+    return [NSString stringWithFormat:@"%@ and %@", [leading componentsJoinedByString:@", "], names.lastObject];
+}
+
 + (NSString *)colorHexForCategory:(NSString *)category {
     return ApolloSavedCategoryStyleValue([[self sharedStore] snapshot].styles, category, kStyleColorKey);
 }

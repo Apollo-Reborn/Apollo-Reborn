@@ -27,6 +27,8 @@ extern NSString *const ApolloSavedCategoryApolloGreenHex;
 // Names of the categories holding `fullName` (t3_… or t1_…), A-Z. An unsaved
 // item stays listed in its categories, so check that it is still saved first.
 + (NSArray<NSString *> *)categoriesForFullName:(nullable NSString *)fullName;
+// The same names for VoiceOver ("Games, Recipes and Tweaks"), nil for none.
++ (nullable NSString *)spokenCategoriesForFullName:(nullable NSString *)fullName;
 
 // "RRGGBB". nil for a name that is not a category.
 + (nullable NSString *)colorHexForCategory:(NSString *)category;
