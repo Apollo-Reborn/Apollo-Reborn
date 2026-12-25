@@ -14,16 +14,28 @@ static NSArray<NSString *> *ApolloSavedCategorySymbols(void) {
     dispatch_once(&once, ^{
         NSArray<NSString *> *all = @[
             @"bookmark.fill", @"star.fill", @"heart.fill", @"flag.fill", @"tag.fill", @"pin.fill",
+            @"crown.fill", @"trophy.fill", @"medal.fill", @"bell.fill", @"exclamationmark.triangle.fill", @"hand.thumbsup.fill",
             @"folder.fill", @"tray.full.fill", @"archivebox.fill", @"clock.fill", @"calendar", @"checkmark.circle.fill",
+            @"paperclip", @"envelope.fill", @"phone.fill", @"megaphone.fill", @"hourglass", @"key.fill",
             @"book.fill", @"books.vertical.fill", @"newspaper.fill", @"doc.text.fill", @"graduationcap.fill", @"pencil",
             @"lightbulb.fill", @"questionmark.circle.fill", @"quote.bubble.fill", @"face.smiling.fill", @"theatermasks.fill", @"flame.fill",
+            @"atom", @"testtube.2", @"brain.head.profile", @"function", @"percent", @"ruler.fill",
             @"gamecontroller.fill", @"tv.fill", @"film.fill", @"music.note", @"headphones", @"camera.fill",
+            @"puzzlepiece.fill", @"dice.fill", @"suit.spade.fill", @"ticket.fill", @"guitars.fill", @"mic.fill",
+            @"play.rectangle.fill", @"video.fill", @"pianokeys", @"party.popper.fill", @"balloon.fill", @"wand.and.stars",
             @"photo.fill", @"paintbrush.fill", @"paintpalette.fill", @"scissors", @"hammer.fill", @"wrench.fill",
             @"desktopcomputer", @"iphone", @"keyboard", @"terminal.fill", @"cpu", @"gearshape.fill",
+            @"chevron.left.forwardslash.chevron.right", @"server.rack", @"externaldrive.fill", @"wifi", @"printer.fill", @"cube.fill",
             @"house.fill", @"bed.double.fill", @"fork.knife", @"cup.and.saucer.fill", @"cart.fill", @"bag.fill",
+            @"sofa.fill", @"lamp.desk.fill", @"carrot.fill", @"birthday.cake.fill", @"wineglass.fill", @"takeoutbag.and.cup.and.straw.fill",
+            @"tshirt.fill", @"shoe.fill", @"eyeglasses", @"comb.fill", @"umbrella.fill", @"shippingbox.fill",
             @"gift.fill", @"creditcard.fill", @"dollarsign.circle.fill", @"chart.bar.fill", @"briefcase.fill", @"building.2.fill",
+            @"banknote.fill", @"chart.pie.fill", @"chart.line.uptrend.xyaxis", @"building.columns.fill", @"shield.fill", @"binoculars.fill",
             @"car.fill", @"bicycle", @"airplane", @"map.fill", @"globe", @"leaf.fill",
+            @"tram.fill", @"ferry.fill", @"fuelpump.fill", @"suitcase.fill", @"tent.fill", @"mountain.2.fill",
             @"pawprint.fill", @"sun.max.fill", @"moon.fill", @"bolt.fill", @"figure.walk", @"sportscourt.fill",
+            @"dog.fill", @"cat.fill", @"bird.fill", @"fish.fill", @"tortoise.fill", @"ladybug.fill",
+            @"tree.fill", @"drop.fill", @"cloud.fill", @"snowflake", @"dumbbell.fill", @"soccerball",
             @"cross.case.fill", @"person.2.fill", @"lock.fill", @"eye.fill", @"sparkles", @"link",
         ];
         symbols = [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *name, __unused NSDictionary *bindings) {
