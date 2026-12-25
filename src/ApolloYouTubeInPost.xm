@@ -42,6 +42,8 @@
 #import "ApolloYouTubeLinks.h"
 #import "ApolloYouTubePlayback.h"
 
+// ApolloShareLinks.xm.
+extern void ApolloOpenYouTubeLinkInBrowser(NSURL *url);
 // ApolloVideoUnmute.xm / ApolloPictureInPicture.xm / ApolloYouTubePiP.xm.
 extern BOOL ApolloVideoUnmute_IsNavigatingBack(void);
 extern BOOL ApolloVideoUnmute_MediaViewerIsOpen(void);
@@ -682,15 +684,32 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
     [self reportSound];
 }
 
-- (void)handOverToClassicPlayer:(NSString *)why {
-    ApolloLog(@"[YTPost] %@; opening the classic player instead", why);
+// Ends the video so that something else can open it. YES when that may open now:
+// only over the post the user is looking at, waiting for it. A video they paused or
+// scrolled away from must not come back as a fullscreen player or another app.
+- (BOOL)stopToOpenElsewhere:(NSString *)why {
     id home = _home;
     BOOL wanted = _rate != 0 && home && [self homeIsVisible:home];
     if (self.inCard) ApolloPiP_CloseYouTubeCard();
-    [self stop:@"handed to the classic player"];
-    // Only over the post the user is looking at, waiting for it: a video they
-    // paused or scrolled away from must not come back as a fullscreen player.
-    if (wanted) ApolloYouTubeInPostOpenClassic(home);
+    [self stop:why];
+    return wanted;
+}
+
+- (void)handOverToClassicPlayer:(NSString *)why {
+    ApolloLog(@"[YTPost] %@; opening the classic player instead", why);
+    id home = _home;
+    if ([self stopToOpenElsewhere:@"handed to the classic player"]) ApolloYouTubeInPostOpenClassic(home);
+}
+
+// YouTube plays the video only itself (age-restricted, embedding turned off). The
+// classic player embeds it too, so it would only add its loading and error screens
+// before youtube.com. The YouTube app comes first: a sign-in there is what an
+// age-restricted video needs. Without it, the page opens like any other link.
+- (void)handOverToYouTube:(NSInteger)error {
+    ApolloLog(@"[YTPost] YouTube error %ld: it won't play this video in a post", (long)error);
+    NSURL *url = ApolloSendObject(_link, @selector(URL));
+    if (![self stopToOpenElsewhere:@"YouTube only plays it itself"]) return;
+    if (!ApolloYouTubeOpenVideoInYouTubeApp(self.videoID, _item.seconds)) ApolloOpenYouTubeLinkInBrowser(url);
 }
 
 #pragma mark Page reports
@@ -707,9 +726,8 @@ static BOOL ApolloYTPostSameLink(id a, id b) {
             [self pushState];
             [self retryAutoplayIfNeeded];
         } else if ([kind isEqualToString:@"error"]) {
-            // Embedding turned off, removed, private: Apollo's player has the
-            // screens for these.
-            [self handOverToClassicPlayer:[NSString stringWithFormat:@"YouTube error %ld", (long)number]];
+            if (ApolloYouTubeErrorIsRefusal(number)) [self handOverToYouTube:number];
+            else [self handOverToClassicPlayer:[NSString stringWithFormat:@"YouTube error %ld", (long)number]];
         } else if ([kind isEqualToString:@"state"] && number == 0) {
             [self videoEnded];
         }
