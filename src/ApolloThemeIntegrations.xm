@@ -17,6 +17,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import "ApolloSavedCategoryIcon.h"
 #import "ApolloThemeTokens.h"
 #import "ApolloThemeRuntime.h"
 #import "ApolloSwiftRuntime.h"
@@ -189,6 +190,7 @@ static void ApplyAccentImageView(id cell) {
     if (![iconObj isKindOfClass:[UIImageView class]]) return;
     UIImageView *icon = (UIImageView *)iconObj;
     UIImage *image = icon.image;
+    if (ApolloIsSavedCategoryMenuIcon(image)) return; // keeps its category's color
     if (image && image.renderingMode != UIImageRenderingModeAlwaysTemplate)
         icon.image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     UIImage *hi = icon.highlightedImage;

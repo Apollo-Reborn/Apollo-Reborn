@@ -345,6 +345,12 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloHideLinksBatchFix.xm \
     $(SRC_DIR)/ApolloSavedItemsDeduplicator.m \
     $(SRC_DIR)/ApolloSavedCategories.xm \
+    $(SRC_DIR)/ApolloSavedCategoryStore.m \
+    $(SRC_DIR)/ApolloSavedCategoryIcon.m \
+    $(SRC_DIR)/ApolloSavedCategoryIndicator.xm \
+    $(SRC_DIR)/ApolloSavedCategoryPill.xm \
+    $(SRC_DIR)/ApolloSavedCategoryButton.xm \
+    $(SRC_DIR)/ApolloSavedCategoryMenu.xm \
     $(SRC_DIR)/ApolloSwiftIvarBridge.swift \
     $(SRC_DIR)/ApolloCommentSnapshots.swift \
     $(SRC_DIR)/ApolloUserFlair.xm \
@@ -533,6 +539,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloLinkCompanionIconData.m \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
     $(SRC_DIR)/settings/SavedCategoriesViewController.m \
+    $(SRC_DIR)/settings/ApolloSavedCategoryEditViewController.m \
     $(SRC_DIR)/TagFiltersViewController.m \
     $(SRC_DIR)/ApolloTagFilterStore.m \
     $(SRC_DIR)/ApolloFilterAddPrompt.m \

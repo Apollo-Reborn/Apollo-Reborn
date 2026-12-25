@@ -3181,7 +3181,6 @@
 "Removes this shortcut from the Subreddits screen.": "Убирает этот ярлык с экрана сабреддитов.",
 "Removing account!": "Удаление аккаунта!",
 "Rename": "Переименовать",
-"Rename Category": "Переименовать категорию",
 "Rename Theme": "Переименовать тему",
 "Renaming keeps the multireddit's URL. With no description, the list of subreddits is shown instead.": "При переименовании URL мультиреддита сохраняется. Без описания вместо него показывается список сабреддитов.",
 "Reorder Rules": "Порядок правил",
@@ -3326,6 +3325,7 @@
 "Saved Category": "Категория сохраненного",
 "Saved Items": "Сохраненное",
 "Saved post and comment summaries will be removed and generated again when needed.": "Сохраненные пересказы постов и комментариев будут удалены и созданы заново при необходимости.",
+"Saved in {0}": "Сохранено в: {0}",
 "Saved to Photos!": "Сохранено в Фото!",
 "Saved to new category!": "Сохранено в новую категорию!",
 "Saved {#0} images": {
@@ -4856,6 +4856,7 @@
 "re-enable Save to Apollo album": "снова включить сохранение в альбом Apollo",
 "reddit.com Web Sign-In": "Веб-вход на reddit.com",
 "saved": "сохранено",
+"saved in {0}": "сохранено в: {0}",
 "shown": "показано",
 "tap to view": "нажмите, чтобы открыть",
 "tap to watch": "нажмите, чтобы смотреть",

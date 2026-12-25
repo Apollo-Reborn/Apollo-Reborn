@@ -102,7 +102,7 @@ Finally, **don't copy these examples verbatim**. If everyone adopts the same "sa
 - **Backup & Restore**: Export and import Apollo and tweak settings as a .zip
 - **Custom Subreddit Sources**: Use external URLs for random and trending subreddits
 - **Recently Read Posts**: View all recently read posts from the Profile tab
-- **Editable Saved Categories**: Add, rename, and delete saved post categories (Settings > Saved Categories)
+- **Editable Saved Categories**: Add, rename, and delete saved post categories, and give each a color and symbol that mark its saved posts and comments (Settings > Saved Categories)
 - **Bulk in-place translation**: Translate posts and comments in-place with configurable provider and target language (Settings > Translation)
 - **Tap timestamp for creation date**: Tap a comment or post's relative-time label to see the absolute creation date and time
 - **Tag Filters**: Blur NSFW and/or Spoiler posts (including titles) in feeds, with per-subreddit overrides (Settings > Tag Filters)

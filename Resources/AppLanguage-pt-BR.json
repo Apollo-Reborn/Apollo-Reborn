@@ -3163,7 +3163,6 @@
 "Removes this shortcut from the Subreddits screen.": "Remove este atalho da tela Subreddits.",
 "Removing account!": "Removendo conta!",
 "Rename": "Renomear",
-"Rename Category": "Renomear categoria",
 "Rename Theme": "Renomear tema",
 "Renaming keeps the multireddit's URL. With no description, the list of subreddits is shown instead.": "Renomear mantém a URL do multireddit. Sem descrição, é mostrada a lista de subreddits.",
 "Reorder Rules": "Reordenar regras",
@@ -3314,6 +3313,7 @@
 "Saved Category": "Categoria de salvos",
 "Saved Items": "Itens salvos",
 "Saved post and comment summaries will be removed and generated again when needed.": "Os resumos de posts e comentários salvos serão removidos e gerados de novo quando necessário.",
+"Saved in {0}": "Salvo em {0}",
 "Saved to Photos!": "Salvo no Fotos!",
 "Saved to new category!": "Salvo em nova categoria!",
 "Saved {#0} images": {
@@ -4830,6 +4830,7 @@
 "re-enable Save to Apollo album": "reative Salvar no álbum Apollo",
 "reddit.com Web Sign-In": "Login web do reddit.com",
 "saved": "salvo",
+"saved in {0}": "salvo em {0}",
 "shown": "visível",
 "tap to view": "toque para ver",
 "tap to watch": "toque para assistir",

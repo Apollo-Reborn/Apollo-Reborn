@@ -195,6 +195,10 @@ void ApolloActionMenuPrepareControllerForDirectAction(id actionController);
 // Apollo's own rows (an untagged element is transparent to that placement).
 void ApolloActionMenuTagElementWithNativeKind(UIMenuElement *element, NSUInteger kind);
 
+// The same for a tweak row a feature adds to a touch-and-hold menu itself, by its
+// spec identifier, so ApolloActionMenuApplyLayoutToContextMenu can hide or move it.
+void ApolloActionMenuTagElementWithSpec(UIMenuElement *element, NSString *specIdentifier);
+
 // The native Action kind a glass element was built from, NSNotFound if none.
 NSUInteger ApolloActionMenuNativeKindForElement(UIMenuElement *element);
 
@@ -203,6 +207,9 @@ NSUInteger ApolloActionMenuNativeKindForElement(UIMenuElement *element);
 // at natural size, so 24 is the weight a row icon needs to sit next to them
 // (#985 review).
 static const CGFloat ApolloActionMenuIconBoxSide = 24.0;
+
+// Apollo's Action kind for a saved category's row, titled with its name.
+static const uint16_t ApolloActionMenuKindSavedCategory = 8;
 
 // An SF Symbol rendered as a plain template raster carrying the same visual
 // weight as Apollo's option-* assets in the glass menu. UIMenu renders symbol

@@ -28,6 +28,7 @@ extern Class ApolloClassASInsetLayoutSpec;
 extern Class ApolloClassASLayout;
 extern Class ApolloClassASLayoutSpec;
 extern Class ApolloClassASNetworkImageNode;
+extern Class ApolloClassASOverlayLayoutSpec;
 extern Class ApolloClassASRatioLayoutSpec;
 extern Class ApolloClassASStackLayoutSpec;
 extern Class ApolloClassASTableNode;
