@@ -207,6 +207,7 @@ static ApolloActionMenuItem *ApolloAMItemAnimeLookup(void) {
     return ApolloAMTweak(@"AnimeLookup", @"Look Up Anime", symbol);
 }
 static ApolloActionMenuItem *ApolloAMItemDeletedComments(void) { return ApolloAMTweak(@"DeletedComments", @"Show Deleted Comments", @"eye"); }
+static ApolloActionMenuItem *ApolloAMItemSavedCategories(void) { return ApolloAMTweak(@"SavedCategories", @"Categories", @"folder"); }
 static ApolloActionMenuItem *ApolloAMItemGalleryView(void)     { return ApolloAMTweak(@"GalleryView", @"Gallery View", @"square.grid.2x2"); }
 static ApolloActionMenuItem *ApolloAMItemShowHiddenPosts(void) { return ApolloAMTweak(@"ShowHiddenPosts", @"Show Hidden Posts", @"eye"); }
 static ApolloActionMenuItem *ApolloAMItemCommentNavigator(void) { return ApolloAMTweak(@"CommentNavigator", @"Jump Button Navigation", @"arrow.down.to.line"); }
@@ -283,7 +284,7 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
         // Feed cell: (124,)4,5,7,12,42,44,239,241,15,17,1,122,123,2 (+ Keep in
         // Floating Tab appended when that feature is on).
         return ApolloAMCatalogWithUsual(
-            @[ ApolloAMItemModerator(), ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(),
+            @[ ApolloAMItemModerator(), ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(), ApolloAMItemSavedCategories(),
                ApolloAMItemReply(), ApolloAMItemAuthor(), ApolloAMItemSubreddit(), ApolloAMItemHide(),
                ApolloAMItemHideAbove(), ApolloAMItemShare(), ApolloAMItemShareImage(), ApolloAMItemCrosspost(),
                ApolloAMItemAward(), ApolloAMItemReport(), ApolloAMItemRemindMe(), ApolloAMItemFloatingTabs(),
@@ -295,7 +296,7 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
         // Comments nav bar: 4,5,7,12,42,44,120,98,15,17,1,57,122,123,70,2 (+
         // Show Deleted Comments / Keep in Floating Tab appended).
         return ApolloAMCatalogWithUsual(
-            @[ ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(), ApolloAMItemReply(),
+            @[ ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(), ApolloAMItemSavedCategories(), ApolloAMItemReply(),
                ApolloAMItemAuthor(), ApolloAMItemSubreddit(), ApolloAMItemCollapseKids(), ApolloAMItemSelectText(),
                ApolloAMItemShare(), ApolloAMItemShareImage(), ApolloAMItemCrosspost(), ApolloAMItemFind(),
                ApolloAMItemAward(), ApolloAMItemReport(), ApolloAMItemLive(), ApolloAMItemRemindMe(),
@@ -307,7 +308,7 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
     if ([context isEqualToString:ApolloActionMenuContextComment]) {
         // Comment: (124,)3,5,7,12,42,98,15,17,14,122,123,2.
         return ApolloAMCatalogWithUsual(
-            @[ ApolloAMItemModerator(), ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(),
+            @[ ApolloAMItemModerator(), ApolloAMItemUpvote(), ApolloAMItemDownvote(), ApolloAMItemSave(), ApolloAMItemSavedCategories(),
                ApolloAMItemReply(), ApolloAMItemAuthor(), ApolloAMItemSelectText(), ApolloAMItemShare(),
                ApolloAMItemShareImage(), ApolloAMItemCollapseTop(), ApolloAMItemAward(), ApolloAMItemReport(),
                ApolloAMItemRemindMe() ],
@@ -346,12 +347,13 @@ static NSArray<ApolloActionMenuItem *> *ApolloActionMenuBuildCatalog(ApolloActio
 }
 
 // Rows kept in the usual lists above for their default POSITION but not
-// usually present: the Moderator row (mods only) and the tweak rows whose
-// feature is off by default.
+// usually present: the Moderator row (mods only), Categories (saved items only) and
+// the tweak rows whose feature is off by default.
 static void ApolloAMDemoteSometimesRows(NSArray<ApolloActionMenuItem *> *catalog) {
     NSSet<NSString *> *sometimes = [NSSet setWithArray:@[ @"moderator",
                                                            ApolloActionMenuItemIDForSpec(@"FloatingTabs"),
                                                            ApolloActionMenuItemIDForSpec(@"DeletedComments"),
+                                                           ApolloActionMenuItemIDForSpec(@"SavedCategories"),
                                                            ApolloActionMenuItemIDForSpec(@"AnimeLookup") ]];
     for (ApolloActionMenuItem *item in catalog) {
         if ([sometimes containsObject:item.itemID]) item.usuallyShown = NO;
@@ -585,6 +587,12 @@ NSArray<NSString *> *ApolloActionMenuResolvedOrder(ApolloActionMenuContext conte
     NSMutableArray<NSString *> *order = [NSMutableArray arrayWithCapacity:catalogOrder.count];
     for (NSString *itemID in stored) {
         if ([catalogOrder containsObject:itemID]) [order addObject:itemID];
+    }
+    // Categories belongs with Save, so an order saved before it existed gets it there.
+    NSString *categories = ApolloActionMenuItemIDForSpec(@"SavedCategories");
+    NSUInteger save = [order indexOfObject:@"save"];
+    if (save != NSNotFound && ![order containsObject:categories] && [catalogOrder containsObject:categories]) {
+        [order insertObject:categories atIndex:save + 1];
     }
     // Rows the catalogue gained after this layout was saved land where Apollo
     // puts them by default — appended, in catalogue order, never lost.

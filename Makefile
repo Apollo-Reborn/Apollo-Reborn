@@ -350,6 +350,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloSavedCategoryIndicator.xm \
     $(SRC_DIR)/ApolloSavedCategoryPill.xm \
     $(SRC_DIR)/ApolloSavedCategoryButton.xm \
+    $(SRC_DIR)/ApolloSavedCategoryMenu.xm \
     $(SRC_DIR)/ApolloSwiftIvarBridge.swift \
     $(SRC_DIR)/ApolloCommentSnapshots.swift \
     $(SRC_DIR)/ApolloUserFlair.xm \

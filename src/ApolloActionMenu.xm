@@ -266,7 +266,7 @@ void ApolloActionMenuTagElementWithNativeKind(UIMenuElement *element, NSUInteger
     objc_setAssociatedObject(element, &kApolloActionMenuElementKindKey, @(kind), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void ApolloActionMenuTagElementWithSpec(UIMenuElement *element, NSString *specIdentifier) {
+void ApolloActionMenuTagElementWithSpec(UIMenuElement *element, NSString *specIdentifier) {
     if (!element || specIdentifier.length == 0) return;
     objc_setAssociatedObject(element, &kApolloActionMenuElementSpecKey, [specIdentifier copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
@@ -1168,7 +1168,10 @@ static UIMenu *ApolloActionMenuLayoutContextMenu(UIMenu *menu, ApolloActionMenuC
     UIAction *moderatorRow = nil;
     for (UIMenuElement *child in children) {
         NSString *itemID = nil;
-        if ([child isKindOfClass:[UIAction class]]) {
+        NSString *specIdentifier = objc_getAssociatedObject(child, &kApolloActionMenuElementSpecKey);
+        if (specIdentifier) {
+            itemID = ApolloActionMenuItemIDForSpec(specIdentifier);
+        } else if ([child isKindOfClass:[UIAction class]]) {
             NSString *imageName = ApolloActionMenuImageName(child.image);
             itemID = ApolloActionMenuItemIDForContextMenuRow(context, child.title, imageName);
             if (!moderatorRow && ApolloActionMenuContextMenuRowIsModerator(child.title, imageName)) {

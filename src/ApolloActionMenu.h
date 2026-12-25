@@ -195,6 +195,10 @@ void ApolloActionMenuPrepareControllerForDirectAction(id actionController);
 // Apollo's own rows (an untagged element is transparent to that placement).
 void ApolloActionMenuTagElementWithNativeKind(UIMenuElement *element, NSUInteger kind);
 
+// The same for a tweak row a feature adds to a touch-and-hold menu itself, by its
+// spec identifier, so ApolloActionMenuApplyLayoutToContextMenu can hide or move it.
+void ApolloActionMenuTagElementWithSpec(UIMenuElement *element, NSString *specIdentifier);
+
 // The native Action kind a glass element was built from, NSNotFound if none.
 NSUInteger ApolloActionMenuNativeKindForElement(UIMenuElement *element);
 

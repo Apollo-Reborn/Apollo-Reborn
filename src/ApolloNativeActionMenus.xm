@@ -7,6 +7,7 @@
 #import "ApolloNativeActionMenus.h"
 #import "ApolloProfileMoreMenu.h"
 #import "ApolloSavedCategoryIcon.h"
+#import "ApolloSavedCategoryMenu.h"
 #import "ApolloNavigationActions.h"
 #import "ApolloNativeActionMetadata.h"
 #import "ApolloSwiftRuntime.h"
@@ -86,6 +87,8 @@ static __weak UIView *sApolloNativeActionMenuConfigurationSourceView = nil;
 // it into that configuration's action provider, so no other menu can pick it
 // up later. Main thread only (UIKit delegate callbacks).
 static ApolloActionMenuContext sApolloActionMenuLongPressContext = nil;
+// The post or comment pressed, set and restored along with the context.
+static id sApolloActionMenuLongPressItem = nil;
 static __weak UIViewController *sApolloNativeDirectActionOwner = nil;
 static __weak UIView *sApolloNativeDirectActionSourceView = nil;
 static uint16_t sApolloNativeDirectActionKind = UINT16_MAX;
@@ -2269,6 +2272,7 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
     // Process-wide: only the glass renderer's menus and Apollo's customisable
     // long-press menus (a delegate hook below is running) are touched.
     ApolloActionMenuContext longPressContext = sApolloActionMenuLongPressContext;
+    id longPressItem = sApolloActionMenuLongPressItem;
     BOOL nativeMenus = ApolloNativeActionMenusEnabled();
     if (!actionProvider || (!nativeMenus && !longPressContext)) {
         return %orig(identifier, previewProvider, actionProvider);
@@ -2281,7 +2285,11 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
         // Settings → Interface → Action Menus: the long press shows the same
         // actions as that object's ••• menu, so it takes the same saved
         // layout. Applied to Apollo's own rows, before any styling below.
-        if (longPressContext) menu = ApolloActionMenuApplyLayoutToContextMenu(menu, longPressContext);
+        // Categories first, so the layout can hide or move that row too.
+        if (longPressContext) {
+            menu = ApolloSavedCategoryAddToContextMenu(menu, longPressItem, sourceView);
+            menu = ApolloActionMenuApplyLayoutToContextMenu(menu, longPressContext);
+        }
         if (!nativeMenus) return menu;
         BOOL moderatorStyle = ApolloNativeActionMenuModeratorStyleActive() || sApolloNativeActionMenuNextPresentationModeratorStyle;
         if (sApolloNativeActionMenuNextPresentationModeratorStyle) {
@@ -2302,14 +2310,17 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     UIView *previousSourceView = sApolloNativeActionMenuConfigurationSourceView;
     ApolloActionMenuContext previousContext = sApolloActionMenuLongPressContext;
+    id previousItem = sApolloActionMenuLongPressItem;
     sApolloNativeActionMenuConfigurationSourceView = interaction.view;
     sApolloActionMenuLongPressContext = ApolloActionMenuContextPost;
+    sApolloActionMenuLongPressItem = ApolloObjectIvar(self, "link");
     UIContextMenuConfiguration *configuration = nil;
     @try {
         configuration = %orig;
     } @finally {
         sApolloNativeActionMenuConfigurationSourceView = previousSourceView;
         sApolloActionMenuLongPressContext = previousContext;
+        sApolloActionMenuLongPressItem = previousItem;
     }
     return configuration;
 }
@@ -2319,14 +2330,17 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     UIView *previousSourceView = sApolloNativeActionMenuConfigurationSourceView;
     ApolloActionMenuContext previousContext = sApolloActionMenuLongPressContext;
+    id previousItem = sApolloActionMenuLongPressItem;
     sApolloNativeActionMenuConfigurationSourceView = interaction.view;
     sApolloActionMenuLongPressContext = ApolloActionMenuContextComment;
+    sApolloActionMenuLongPressItem = ApolloObjectIvar(self, "comment");
     UIContextMenuConfiguration *configuration = nil;
     @try {
         configuration = %orig;
     } @finally {
         sApolloNativeActionMenuConfigurationSourceView = previousSourceView;
         sApolloActionMenuLongPressContext = previousContext;
+        sApolloActionMenuLongPressItem = previousItem;
     }
     return configuration;
 }
@@ -2336,15 +2350,18 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     UIView *previousSourceView = sApolloNativeActionMenuConfigurationSourceView;
     ApolloActionMenuContext previousContext = sApolloActionMenuLongPressContext;
+    id previousItem = sApolloActionMenuLongPressItem;
     sApolloNativeActionMenuConfigurationSourceView = interaction.view;
     // The comments view's own ••• menu: same actions, same Moderator follow-up.
     sApolloActionMenuLongPressContext = ApolloActionMenuContextPostDetail;
+    sApolloActionMenuLongPressItem = ApolloObjectIvar(self, "link");
     UIContextMenuConfiguration *configuration = nil;
     @try {
         configuration = %orig;
     } @finally {
         sApolloNativeActionMenuConfigurationSourceView = previousSourceView;
         sApolloActionMenuLongPressContext = previousContext;
+        sApolloActionMenuLongPressItem = previousItem;
     }
     return configuration;
 }

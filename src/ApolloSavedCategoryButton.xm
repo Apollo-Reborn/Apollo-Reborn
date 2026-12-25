@@ -11,7 +11,7 @@
 // kept, to put back when the post leaves its category.
 //
 // Holding the button down while the post is saved lists the categories, the ones
-// the post is in checked. Picking one files the post there or takes it out.
+// the post is in checked (ApolloSavedCategoryMenu.xm).
 //
 // VoiceOver reads the button as "Unsave", then the categories as its value.
 
@@ -21,13 +21,11 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
-#import "ApolloActionMenu.h"
 #import "ApolloHolidayButtons.h"
-#import "ApolloSavedCategoryIcon.h"
+#import "ApolloSavedCategoryMenu.h"
 #import "ApolloSavedCategoryStore.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloTextureDecls.h"
-#import "settings/ApolloSavedCategoryEditViewController.h"
 
 @interface ASImageNode : ASDisplayNode
 @property (nonatomic, copy) id imageModificationBlock;
@@ -47,49 +45,17 @@
     return ApolloSendObject(ApolloObjectIvar(self.header, "link"), @selector(fullName));
 }
 
-- (UIMenu *)menuForInteraction:(UIContextMenuInteraction *)interaction {
-    NSString *fullName = self.fullName;
-    NSArray<NSString *> *filedIn = [ApolloSavedCategoryStore categoriesForFullName:fullName];
-    NSMutableArray<UIMenuElement *> *children = [NSMutableArray array];
-    __weak __typeof__(self) weakSelf = self;
-    __weak UIContextMenuInteraction *weakInteraction = interaction;
-    for (NSString *category in [ApolloSavedCategoryStore allCategories]) {
-        BOOL filed = [filedIn containsObject:category];
-        UIAction *action = [UIAction actionWithTitle:category
-                                               image:ApolloSavedCategoryMenuIcon(category, ApolloActionMenuIconBoxSide)
-                                          identifier:nil
-                                             handler:^(__unused UIAction *picked) {
-            [ApolloSavedCategoryStore setItem:fullName inCategory:category filed:!filed];
-            // Still open on iOS 16 and later, so that moving the post is one visit.
-            [weakInteraction updateVisibleMenuWithBlock:^UIMenu *(UIMenu *visible) {
-                return [weakSelf menuForInteraction:weakInteraction] ?: visible;
-            }];
-        }];
-        action.state = filed ? UIMenuElementStateOn : UIMenuElementStateOff;
-        if (@available(iOS 16.0, *)) action.attributes = UIMenuElementAttributesKeepsMenuPresented;
-        [children addObject:action];
-    }
-    UIAction *add = [UIAction actionWithTitle:@"Add Category" image:[UIImage systemImageNamed:@"plus"] identifier:nil
-                                      handler:^(__unused UIAction *picked) {
-        UIViewController *source = ApolloSendObject(weakSelf.header, @selector(closestViewController));
-        ApolloSavedCategoryEditViewController *editor = [[ApolloSavedCategoryEditViewController alloc] initWithCategory:nil];
-        editor.itemFullName = fullName;
-        [source.navigationController ?: source presentViewController:[[UINavigationController alloc] initWithRootViewController:editor]
-                                                             animated:YES completion:nil];
-    }];
-    [children addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[ add ]]];
-    return [UIMenu menuWithTitle:@"" children:children];
-}
-
-- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+- (UIContextMenuConfiguration *)contextMenuInteraction:(__unused UIContextMenuInteraction *)interaction
                         configurationForMenuAtLocation:(__unused CGPoint)location {
     // Only something saved can be in a category.
-    if (!self.button || !ApolloReadBoolIvar(self.button, "isActive", NO) || self.fullName.length == 0) return nil;
+    NSString *fullName = self.fullName;
+    if (!self.button || !ApolloReadBoolIvar(self.button, "isActive", NO) || fullName.length == 0) return nil;
     __weak __typeof__(self) weakSelf = self;
-    __weak UIContextMenuInteraction *weakInteraction = interaction;
     return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
                                                     actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
-        return [weakSelf menuForInteraction:weakInteraction];
+        return ApolloSavedCategoryMenu(fullName, ^UIViewController *{
+            return ApolloSendObject(weakSelf.header, @selector(closestViewController));
+        });
     }];
 }
 
