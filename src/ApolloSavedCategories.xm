@@ -10,7 +10,7 @@
 //
 // 2. UIContextMenu (SetSavedCategoryButton on the "Saved!" toast)
 //    Fix: wrap the actionProvider block to sort UIMenu children before display
-//    (and open our own page for "Add Category").
+//    (and open our own page for "Add Category", as the Saved screen's does).
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -214,6 +214,29 @@ static void ApolloPrepareVisibleSavedGallery(UIViewController *controller) {
     if (sSortNextActionController && [vc isKindOfClass:objc_getClass("_TtC6Apollo16ActionController")]) {
         sSortNextActionController = NO;
         sortActionControllerCategories(vc);
+    }
+    %orig;
+}
+
+%end
+
+// MARK: - Add Category on the Saved screen
+// The last row of its category menu opens an alert that asks for a name and adds
+// an empty category (0x100658d64). Our own page does that and sets the color and
+// symbol too, so it is presented in the alert's place.
+
+%hook UIViewController
+
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
+    if ([vc isKindOfClass:UIAlertController.class] && [vc.title isEqualToString:@"New Saved Category"] &&
+        [self isKindOfClass:UINavigationController.class]) {
+        UIViewController *screen = ((UINavigationController *)self).topViewController;
+        Class savedClass = objc_getClass("_TtC6Apollo32SavedPostsCommentsViewController");
+        if (savedClass && [screen isKindOfClass:savedClass]) {
+            UIViewController *editor = [[ApolloSavedCategoryEditViewController alloc] initWithCategory:nil];
+            %orig([[UINavigationController alloc] initWithRootViewController:editor], animated, completion);
+            return;
+        }
     }
     %orig;
 }
