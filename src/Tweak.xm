@@ -2443,12 +2443,13 @@ static BOOL ApolloIsWebScheme(NSString *scheme) {
 // SFSafariViewController throws NSInvalidArgumentException for any scheme but
 // http(s), and Apollo's link menu hands it a comment's link unchecked (#1979).
 // Returns the web address the link stands for: itself when it already is one,
-// or a completed one for a link written without a scheme ("example.com/page",
-// "//example.com", "/r/apolloapp"). nil when there is no web page to show
+// a completed one for a link written without a scheme ("example.com/page",
+// "//example.com", "/r/apolloapp"), or the https page behind an app:// link
+// to a website. nil when there is no web page to show
 // (mailto:, app links, a bare "#anchor").
 static NSURL *ApolloSafariPageURL(NSURL *url) {
     if (![url isKindOfClass:[NSURL class]]) return nil;
-    if (url.scheme.length > 0) return ApolloIsWebScheme(url.scheme) ? url : nil;
+    if (url.scheme.length > 0) return ApolloIsWebScheme(url.scheme) ? url : ApolloWebURLFromAppSchemeURL(url);
 
     NSString *link = url.absoluteString;
     if ([link hasPrefix:@"//"]) return [NSURL URLWithString:[@"https:" stringByAppendingString:link]];
@@ -2475,7 +2476,7 @@ static NSURL *ApolloSafariPageURL(NSURL *url) {
         }
         return unshown;
     }
-    if (pageURL != URL) ApolloLog(@"[Browser] Completed a link without a scheme for Safari");
+    if (pageURL != URL) ApolloLog(@"[Browser] Turned the link into a web address for Safari");
 
     id result = %orig(pageURL, configuration);
     if (!result) return result;

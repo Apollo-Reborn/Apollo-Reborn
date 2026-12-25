@@ -205,6 +205,10 @@ NSString *ApolloMobileSafariUserAgent(void);
 // (iOS 26+ where the Swift URL ivar is no longer ObjC-bridged). May return
 // nil if neither path yields a usable string.
 NSString *ApolloGetLinkButtonNodeURLString(id linkButtonNode);
+// The web page behind a link an app left as app://en.wikipedia.org/wiki/...
+// when its text was copied into a comment (#1979): the same address as https.
+// nil for every other URL, so callers keep the original.
+NSURL *ApolloWebURLFromAppSchemeURL(NSURL *url);
 void ApolloPresentWebURLFromViewController(UIViewController *presenter, NSURL *url);
 // Route a reddit URL through Apollo's own AppDelegate URL handler (native post/
 // subreddit/user views). Returns NO if the handler is unavailable — fall back to

@@ -1291,6 +1291,28 @@ static NSString *ApolloRewriteNativeGiphyTokens(NSString *text, NSDictionary *me
     return replacedCount > 0 ? fixed : text;
 }
 
+// Text copied out of an app can carry that app's own link prefix, like
+// [fad](app://en.wikipedia.org/wiki/Fad). Reddit's site shows only the words;
+// Apollo draws links and link cards whose taps do nothing, because it opens only
+// http(s), and whose Open in Safari crashed (#1979). Point them at the web page
+// before Apollo parses the markdown, so the text link and its card both work.
+static NSString *ApolloFixAppSchemeLinks(NSString *text) {
+    // Runs on every body read: leave at the substring check when there's nothing to fix.
+    if (![text isKindOfClass:[NSString class]] || ![text containsString:@"](app://"]) return text;
+    static NSRegularExpression *regex;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Only a host with a dot in it is a website.
+        regex = [NSRegularExpression regularExpressionWithPattern:@"\\]\\(app://(?=[A-Za-z0-9-]+\\.[A-Za-z0-9])"
+                                                          options:0
+                                                            error:nil];
+    });
+    return [regex stringByReplacingMatchesInString:text
+                                           options:0
+                                             range:NSMakeRange(0, text.length)
+                                      withTemplate:@"](https://"];
+}
+
 %hook RDKComment
 
 - (void)setMediaMetadata:(NSDictionary *)mediaMetadata {
@@ -1303,7 +1325,7 @@ static NSString *ApolloRewriteNativeGiphyTokens(NSString *text, NSDictionary *me
     NSDictionary *metadata = self.mediaMetadata;
     NSString *body = %orig;
     NSString *fixed = ApolloFixProcessingImgPlaceholders(body, metadata, nil);
-    return ApolloRewriteNativeGiphyTokens(fixed, metadata);
+    return ApolloFixAppSchemeLinks(ApolloRewriteNativeGiphyTokens(fixed, metadata));
 }
 
 %end
@@ -1449,7 +1471,7 @@ static NSDictionary *ApolloGalleryRepairedMetadata(RDKLink *link, NSDictionary *
 
     NSString *selfText = %orig;
     NSString *fixed = ApolloFixProcessingImgPlaceholders(selfText, metadata, fallbackExt);
-    return ApolloRewriteNativeGiphyTokens(fixed, metadata);
+    return ApolloFixAppSchemeLinks(ApolloRewriteNativeGiphyTokens(fixed, metadata));
 }
 
 %end

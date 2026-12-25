@@ -1614,6 +1614,13 @@ UIImage *ApolloRebornOptionsSettingsIcon(CGFloat size) {
 static NSURL *sLastPresentedBrowserURL = nil;
 static NSTimeInterval sLastPresentedBrowserTime = 0;
 
+NSURL *ApolloWebURLFromAppSchemeURL(NSURL *url) {
+    if (![url isKindOfClass:[NSURL class]] || !url.scheme) return nil;
+    if ([url.scheme caseInsensitiveCompare:@"app"] != NSOrderedSame || ![url.host containsString:@"."]) return nil;
+    // Only the scheme changes, so percent-escapes stay as written.
+    return [NSURL URLWithString:[@"https" stringByAppendingString:[url.absoluteString substringFromIndex:url.scheme.length]]];
+}
+
 static NSURL *ApolloNormalizedWebURL(NSURL *url) {
     if (![url isKindOfClass:[NSURL class]]) return nil;
 

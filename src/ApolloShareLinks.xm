@@ -626,6 +626,7 @@ static BOOL ApolloTryOpenInDedicatedApp(NSURL *url, void (^fallbackHandler)(void
 //   - reddit.com/media?url=<encoded> -> decoded inner URL (e.g. i.redd.it/...)
 //   - imgur.com/hyphenated-title-imageId -> imgur.com/imageId
 //   - youtube.com/shorts/<id> -> youtube.com/watch?v=<id>
+//   - app://en.wikipedia.org/... -> https://en.wikipedia.org/...
 static NSURL *ApolloNormalizeLinkURL(NSURL *url) {
     if (![url isKindOfClass:[NSURL class]]) {
         return nil;
@@ -665,7 +666,7 @@ static NSURL *ApolloNormalizeLinkURL(NSURL *url) {
         return normalizedYouTubeURL;
     }
 
-    return nil;
+    return ApolloWebURLFromAppSchemeURL(url);
 }
 
 // String variant for linkButton handlers
