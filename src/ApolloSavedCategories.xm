@@ -17,6 +17,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloActionMenu.h"
+#import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloGallerySource.h"
 #import "ApolloGalleryViewController.h"
@@ -231,8 +232,7 @@ static void ApolloPrepareVisibleSavedGallery(UIViewController *controller) {
     if ([vc isKindOfClass:UIAlertController.class] && [vc.title isEqualToString:@"New Saved Category"] &&
         [self isKindOfClass:UINavigationController.class]) {
         UIViewController *screen = ((UINavigationController *)self).topViewController;
-        Class savedClass = objc_getClass("_TtC6Apollo32SavedPostsCommentsViewController");
-        if (savedClass && [screen isKindOfClass:savedClass]) {
+        if (ApolloClassSavedPostsCommentsViewController && [screen isKindOfClass:ApolloClassSavedPostsCommentsViewController]) {
             UIViewController *editor = [[ApolloSavedCategoryEditViewController alloc] initWithCategory:nil];
             %orig([[UINavigationController alloc] initWithRootViewController:editor], animated, completion);
             return;

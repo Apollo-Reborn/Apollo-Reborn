@@ -3166,7 +3166,6 @@
 "Removes this shortcut from the Subreddits screen.": "Rimuove questa scorciatoia dalla schermata Subreddit.",
 "Removing account!": "Rimozione dell’account!",
 "Rename": "Rinomina",
-"Rename Category": "Rinomina categoria",
 "Rename Theme": "Rinomina tema",
 "Renaming keeps the multireddit's URL. With no description, the list of subreddits is shown instead.": "Rinominando, l’URL del multireddit resta lo stesso. Senza descrizione viene mostrato l’elenco dei subreddit.",
 "Reorder Rules": "Riordina regole",
@@ -3317,6 +3316,7 @@
 "Saved Category": "Categoria salvati",
 "Saved Items": "Elementi salvati",
 "Saved post and comment summaries will be removed and generated again when needed.": "I riassunti salvati di post e commenti verranno rimossi e rigenerati quando serve.",
+"Saved in {0}": "Salvato in {0}",
 "Saved to Photos!": "Salvato in Foto!",
 "Saved to new category!": "Salvato nella nuova categoria!",
 "Saved {#0} images": {
@@ -4836,6 +4836,7 @@
 "re-enable Save to Apollo album": "riattiva Salva nell’album Apollo",
 "reddit.com Web Sign-In": "Accesso web reddit.com",
 "saved": "salvato",
+"saved in {0}": "salvato in {0}",
 "shown": "visibile",
 "tap to view": "tocca per vedere",
 "tap to watch": "tocca per guardare",

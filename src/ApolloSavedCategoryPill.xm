@@ -21,8 +21,10 @@
 #import <objc/runtime.h>
 #import <stdatomic.h>
 
+#import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloSavedCategoryStore.h"
+#import "ApolloSpelling.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloTextureDecls.h"
 
@@ -90,7 +92,6 @@ static UIColor *ApolloSavedPillTextColor(UIColor *color) {
 }
 
 @interface ApolloSavedCategoryPillView : UIView
-@property (nonatomic, copy) NSArray<NSString *> *categories;
 @property (nonatomic, copy) NSString *styleKey;
 - (void)showCategories:(NSArray<NSString *> *)categories;
 // The width it wants in `available`: with the whole name, a shortened one, only
@@ -124,6 +125,7 @@ static const CGFloat kPillIconGap = 4;
             label.isAccessibilityElement = NO;
         }
         _name.lineBreakMode = NSLineBreakByTruncatingTail;
+        ApolloSpellingSetExcluded(_name, YES); // the user's own words
         [self addSubview:_icon];
         [self addSubview:_name];
         [self addSubview:_more];
@@ -138,7 +140,6 @@ static const CGFloat kPillIconGap = 4;
     NSString *styleKey = [NSString stringWithFormat:@"%@|%@|%@|%lu", hex, symbolName, category, (unsigned long)categories.count];
     if ([styleKey isEqualToString:self.styleKey]) return;
     self.styleKey = styleKey;
-    self.categories = categories;
 
     UIColor *color = ApolloColorFromHexString(hex) ?: UIColor.systemGreenColor;
     UIColor *textColor = ApolloSavedPillTextColor(color);
@@ -267,7 +268,7 @@ static void ApolloSavedPillUpdateCell(id cell) {
 
     CGRect frame = ApolloObjectIvar(cell, "comment")
         ? ApolloSavedPillFrameForComment(cell, cellView, pill)
-        : ApolloSavedPillFrameForPost(cell, cellView, pill, [cell isKindOfClass:objc_getClass("_TtC6Apollo19CompactPostCellNode")]);
+        : ApolloSavedPillFrameForPost(cell, cellView, pill, ApolloClassCompactPostCellNode && [cell isKindOfClass:ApolloClassCompactPostCellNode]);
     pill.hidden = CGRectIsNull(frame);
     if (!pill.hidden && !CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
 }
@@ -281,12 +282,11 @@ static void ApolloSavedPillCellDidLayout(id cell) {
 // Adds the pill's line to a comment's layout, inside the overlay Apollo puts the
 // saved triangle in (0x10050644c), so the triangle stays in the cell's corner.
 static void ApolloSavedPillMakeRoomInComment(id spec) {
-    Class overlayClass = objc_getClass("ASOverlayLayoutSpec");
-    Class insetClass = objc_getClass("ASInsetLayoutSpec");
+    if (!ApolloClassASOverlayLayoutSpec || !ApolloClassASInsetLayoutSpec) return;
     for (int depth = 0; depth < 8 && [spec respondsToSelector:@selector(children)]; depth++) {
         id child = [(ASLayoutSpec *)spec children].firstObject;
-        if ([spec isKindOfClass:overlayClass]) {
-            if (![child isKindOfClass:insetClass]) return;
+        if ([spec isKindOfClass:ApolloClassASOverlayLayoutSpec]) {
+            if (![child isKindOfClass:ApolloClassASInsetLayoutSpec]) return;
             UIEdgeInsets insets = ((ASInsetLayoutSpec *)child).insets;
             insets.bottom += kCommentPillRoom;
             ((ASInsetLayoutSpec *)child).insets = insets;

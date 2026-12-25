@@ -2,6 +2,7 @@
 
 #import "ApolloCommon.h"
 #import "ApolloSavedCategoryStore.h"
+#import "ApolloSpelling.h"
 #import "settings/ApolloSavedCategoryEditViewController.h"
 #import "settings/ApolloSettingsForm.h"
 
@@ -51,6 +52,7 @@
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"Cell_Cat_Item"];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        ApolloSpellingSetExcluded(cell.textLabel, YES); // the user's own words
     }
     NSString *name = _categoryNames[indexPath.row];
     cell.textLabel.text = name;

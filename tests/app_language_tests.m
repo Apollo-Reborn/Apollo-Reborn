@@ -118,7 +118,7 @@ static void TestSpoken(void) {
         @"commented {0} ago": @"Kommentar ist {0} alt", @"{#0} comments": @"{#0} Kommentare", @"posted {0} ago": @"{0} alt",
         @"1 hour": @"1 Stunde", @"Image post.": @"Bildbeitrag.", @"Spoiler": @"Spoiler!", @"Crosspost": @"Querbeitrag",
         @"upvoted": @"hochgewählt", @"Settings": @"Einstellungen", @"General": @"Allgemein", @"Discussion so far": @"Diskussion bisher",
-        @", collapsed": @", eingeklappt", @"Post Karma": @"Beitrags-Karma",
+        @", collapsed": @", eingeklappt", @"saved in {0}": @"gesichert in {0}", @"Post Karma": @"Beitrags-Karma",
         @"Toolbar preview": @"Vorschau der Leiste", @"Photo": @"Foto", @"GIF": @"GIF", @"Bold": @"Fett",
         @"Code": @"Code", @"Passcode": @"Code",
     }];
@@ -128,6 +128,8 @@ static void TestSpoken(void) {
                  @"Kommentar von ann, Hauptkommentar, 40 Punkte, Kommentar ist 50m alt, Settings, General, upvoted");
     CHECK_SPOKEN(@"Settings, General.Image post.r/pics,103 points, 40 comments, posted 1 hour ago, upvoted",
                  @"Settings, General. Bildbeitrag. r/pics, 103 Punkte, 40 Kommentare, 1 Stunde alt, hochgewählt");
+    CHECK_SPOKEN(@"Look.Image post.103 points, 40 comments, posted 1 hour ago, saved in Recipes and v. 2",
+                 @"Look. Bildbeitrag. 103 Punkte, 40 Kommentare, 1 Stunde alt, gesichert in Recipes and v. 2");
     CHECK_SPOKEN(@"Look. At this.Spoiler Crosspost Image post.103 points, 40 comments, posted 1 hour ago",
                  @"Look. At this. Spoiler!, Querbeitrag, Bildbeitrag. 103 Punkte, 40 Kommentare, 1 Stunde alt");
     CHECK_SPOKEN(@"Settings. General.Odd post.r/pics,103 points, 40 comments, posted 1 hour ago",

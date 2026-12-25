@@ -18,6 +18,7 @@ Class ApolloClassASInsetLayoutSpec;
 Class ApolloClassASLayout;
 Class ApolloClassASLayoutSpec;
 Class ApolloClassASNetworkImageNode;
+Class ApolloClassASOverlayLayoutSpec;
 Class ApolloClassASRatioLayoutSpec;
 Class ApolloClassASStackLayoutSpec;
 Class ApolloClassASTableNode;
@@ -174,6 +175,7 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassASLayout = objc_getClass("ASLayout");
     ApolloClassASLayoutSpec = objc_getClass("ASLayoutSpec");
     ApolloClassASNetworkImageNode = objc_getClass("ASNetworkImageNode");
+    ApolloClassASOverlayLayoutSpec = objc_getClass("ASOverlayLayoutSpec");
     ApolloClassASRatioLayoutSpec = objc_getClass("ASRatioLayoutSpec");
     ApolloClassASStackLayoutSpec = objc_getClass("ASStackLayoutSpec");
     ApolloClassASTableNode = objc_getClass("ASTableNode");

@@ -3160,7 +3160,6 @@
 "Removes this shortcut from the Subreddits screen.": "Verwijdert deze snelkoppeling van het scherm Subreddits.",
 "Removing account!": "Account wordt verwijderd!",
 "Rename": "Wijzig naam",
-"Rename Category": "Wijzig naam categorie",
 "Rename Theme": "Wijzig naam thema",
 "Renaming keeps the multireddit's URL. With no description, the list of subreddits is shown instead.": "Na naamswijziging blijft de URL van de multireddit gelijk. Zonder beschrijving wordt de lijst met subreddits getoond.",
 "Reorder Rules": "Herschik regels",
@@ -3311,6 +3310,7 @@
 "Saved Category": "Bewaarcategorie",
 "Saved Items": "Bewaarde items",
 "Saved post and comment summaries will be removed and generated again when needed.": "Bewaarde samenvattingen van posts en reacties worden verwijderd en opnieuw gemaakt als dat nodig is.",
+"Saved in {0}": "Bewaard in {0}",
 "Saved to Photos!": "Bewaard in Foto's!",
 "Saved to new category!": "In nieuwe categorie bewaard!",
 "Saved {#0} images": {
@@ -4830,6 +4830,7 @@
 "re-enable Save to Apollo album": "schakel Bewaar in album Apollo weer in",
 "reddit.com Web Sign-In": "Webaanmelding reddit.com",
 "saved": "bewaard",
+"saved in {0}": "bewaard in {0}",
 "shown": "getoond",
 "tap to view": "tik om te bekijken",
 "tap to watch": "tik om te kijken",
