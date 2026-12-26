@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
-- Stop the picture covering a post's **NSFW** or **Spoiler** tag when its flair is longer than its title, and stop cutting those flairs short (#PRNUM: @icpryde)
+- Stop the picture covering a post's **NSFW** or **Spoiler** tag when its flair is longer than its title, and stop cutting those flairs short (#1986: @icpryde)
 
 ## [v4.3.0] - 2026-12-24
 
