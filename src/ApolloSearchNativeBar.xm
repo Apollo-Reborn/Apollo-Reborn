@@ -69,6 +69,13 @@ extern "C" BOOL ApolloInboxCommentScrollLandsOnLinkedComment(UIViewController *v
 @interface ASTableView : UITableView
 @end
 
+// _UISearchBarLayoutState: how a search bar in a navigation bar is laid out.
+static const NSInteger kNSBSearchLayoutStateResting = 2;     // the field on its own
+static const NSInteger kNSBSearchLayoutStateSearching = 3;   // the field with its cancel button
+@interface UISearchBar (ApolloLayoutState)
+- (void)_driveTransitionToSearchLayoutState:(NSInteger)state;
+@end
+
 @interface _TtC6Apollo21ASTableViewController : UIViewController
 - (void)textFieldEditingChangedWithSender:(id)sender;
 - (BOOL)textFieldShouldReturn:(id)textField;
@@ -225,6 +232,22 @@ static BOOL NSBCommentsKeyboardHeight(UIViewController *vc, CGFloat *outHeight) 
     return YES;
 }
 
+// While a search is on, a page at least as wide as it is tall is the one case
+// where Apollo leaves the safe area out of its top write: it sends the band by
+// itself (-[ASTableViewController viewDidLayoutSubviews], sub_1002c1990 — a
+// literal 45, against "navigation bar + 45" for a taller page). Matched on
+// Apollo's own condition, because the number alone could equally be room a
+// spinner asked for; and on its literal, not on toolbarBand, which is measured
+// from the live toolbar and can come out shorter.
+static const CGFloat kNSBBareSearchBand = 45.0;
+static BOOL NSBIsBareSearchBand(UIScrollView *sv, UIViewController *vc, CGFloat top) {
+    if (fabs(top - kNSBBareSearchBand) >= 0.5) return NO;
+    BOOL searching = NO;
+    if (!ApolloNSBReadBoolIvar(vc, "isSearching", &searching) || !searching) return NO;
+    CGSize page = (vc.viewIfLoaded ?: sv).bounds.size;
+    return page.width >= page.height;
+}
+
 // Convert Apollo's absolute inset writes into the deltas Automatic expects.
 //
 // Apollo sizes the feed as "safe area, plus a band for its own — now hidden —
@@ -242,6 +265,11 @@ static void NSBRelativizeInset(UIScrollView *sv, UIEdgeInsets *inset) {
     // the phone-only safe.top > 1 guard used to leave a blank 45pt pane row.
     if (safe.top <= 1.0 && ApolloPaneUsesUnifiedChrome(sv) &&
         inset->top >= 0.0 && inset->top <= kNSBBandSlack) inset->top = 0.0;
+
+    // The band on its own is a resting write too, but on an open iPhone Duo in
+    // landscape it is too far below the safe area (45 against 136) for the
+    // reach below, and used to stay as a blank strip under the search bar.
+    if (safe.top > 1.0 && NSBIsBareSearchBand(sv, session.controller, inset->top)) inset->top = 0.0;
 
     // Top. A write within a band's reach of the safe area is a resting write —
     // that covers the settled shape, the smaller value Apollo runs while a
@@ -1142,6 +1170,26 @@ static void NSBApplyScrollAwayPolicy(UIViewController *vc, UIScrollView *table);
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *vc = weakVC;
         if (vc) NSBApplyScrollAwayPolicy(vc, NSBTableForVC(vc));
+    });
+}
+
+// Opening the results beside the list on an open iPhone Duo re-hosts the list:
+// it leaves, which ends the search UI, and is back a few frames later, before
+// UIKit has finished. The navigation bar then never plays its half of the
+// dismissal, and the bar of a query that is still live stays laid out as
+// searching, with a cancel button that no longer goes away. Put it at rest the
+// way UIKit does, which a bar already at rest ignores. Never under a search
+// opened again since: resting a focused bar also empties its field.
+- (void)didDismissSearchController:(UISearchController *)searchController {
+    __weak UISearchController *weakSearch = searchController;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UISearchController *sc = weakSearch;
+        UISearchBar *bar = sc.searchBar;
+        if (!bar || sc.active || bar.isFirstResponder ||
+            ![bar respondsToSelector:@selector(_driveTransitionToSearchLayoutState:)]) return;
+        [UIView performWithoutAnimation:^{
+            [bar _driveTransitionToSearchLayoutState:kNSBSearchLayoutStateResting];
+        }];
     });
 }
 
@@ -2919,7 +2967,6 @@ void ApolloNativeFeedSearchEndIdleFindSearch(UIViewController *vc) {
 - (UISearchBar *)searchBar;
 @end
 
-static const NSInteger kNSBSearchLayoutStateSearching = 3;   // _UISearchBarLayoutState searching
 static const void *kNSBCancelStandInKey = &kNSBCancelStandInKey;   // UISearchBar -> stand-in button
 
 static UINavigationBar *NSBNavigationBarHosting(UIView *view) {

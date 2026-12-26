@@ -8,7 +8,8 @@ trap 'rm -rf -- "$query_build"' EXIT HUP INT TERM
 
 # Compile the production code that decides what happens to a feed's search bar
 # while the feed still holds a query (#1984): the hold a returning feed takes,
-# the scroll-away policy, and the clear button on a restored query. Point
+# the scroll-away policy, the clear button on a restored query, and the cancel
+# button of a search UI that closed while the feed moved. Point
 # APOLLO_SEARCH_SOURCE at an older copy of the file to see which checks it fails.
 python3 - "$query_root" "$query_source" "$query_build" <<'PY'
 from pathlib import Path
@@ -26,10 +27,17 @@ predicate = 'static BOOL NSBFeedHoldsQuery(UIViewController *vc) {'
 if predicate in source:
     policy = cut(predicate, '\n}\n') + policy
 clear = cut('- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {', '\n}\n')
+dismissed = ''
+dismiss = '- (void)didDismissSearchController:(UISearchController *)searchController {'
+if dismiss in source:
+    resting = next(line for line in source.splitlines() if line.startswith('static const NSInteger kNSBSearchLayoutStateResting'))
+    policy = resting + '\n' + policy
+    dismissed = cut(dismiss, '\n}\n')
 returning = cut('    UISearchController *reappearSC = navItem.searchController;', '\n    }\n')
 
 fixture = (root / 'tests/native_search_live_query_tests.m').read_text()
 for marker, code in (('// PRODUCTION_POLICY', policy), ('// PRODUCTION_CLEAR', clear),
+                     ('// PRODUCTION_DISMISSED', dismissed),
                      ('// PRODUCTION_RETURN', returning)):
     assert fixture.count(marker) == 1, marker
     fixture = fixture.replace(marker, code)

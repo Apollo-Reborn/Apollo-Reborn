@@ -22,11 +22,24 @@
 @interface UISearchBar : UIView
 @property(nonatomic, copy) NSString *text;
 @property(nonatomic) BOOL isFirstResponder;
+@property(nonatomic) NSInteger layoutState;   // 2 at rest, 3 searching (with the cancel button)
+@property(nonatomic) BOOL olderUIKit;
+- (void)_driveTransitionToSearchLayoutState:(NSInteger)state;
 @end
 @implementation UISearchBar
+- (BOOL)respondsToSelector:(SEL)selector {
+    if (self.olderUIKit && selector == @selector(_driveTransitionToSearchLayoutState:)) return NO;
+    return [super respondsToSelector:selector];
+}
+- (void)_driveTransitionToSearchLayoutState:(NSInteger)state {
+    if (self.layoutState == state) return;
+    self.layoutState = state;
+    if (state == 2 && self.isFirstResponder) self.text = @"";   // what UIKit does to a focused bar
+}
 @end
 @interface UISearchController : NSObject
 @property(nonatomic) BOOL active;
+@property(nonatomic, strong) UISearchBar *searchBar;
 @end
 @implementation UISearchController
 @end
@@ -95,6 +108,7 @@ static void NSBApolloDismiss(UIViewController *vc) {
 @end
 @implementation ApolloNativeSearchBridge
 // PRODUCTION_CLEAR
+// PRODUCTION_DISMISSED
 @end
 
 @implementation UIViewController
@@ -270,12 +284,58 @@ static void TestClear(void) {
     Check(gCalls.count == 0, @"a feed that has gone away is left alone");
 }
 
+// The search UI has finished closing (#1984, open iPhone Duo in landscape).
+static void TestDismissed(void) {
+    ApolloNativeSearchBridge *bridge = [ApolloNativeSearchBridge new];
+    __block UISearchController *sc;
+    void (^closed)(NSInteger) = ^(NSInteger layoutState) {
+        sc = [UISearchController new];
+        sc.searchBar = [UISearchBar new];
+        sc.searchBar.text = @"battery";
+        sc.searchBar.layoutState = layoutState;
+        if ([bridge respondsToSelector:@selector(didDismissSearchController:)])
+            [bridge performSelector:@selector(didDismissSearchController:) withObject:sc];
+    };
+
+    closed(3);
+    NextTurn();
+    Check(sc.searchBar.layoutState == 2, @"a bar UIKit left laid out as searching loses its cancel button");
+    Check([sc.searchBar.text isEqual:@"battery"], @"and keeps its query");
+
+    closed(2);
+    NextTurn();
+    Check(sc.searchBar.layoutState == 2 && [sc.searchBar.text isEqual:@"battery"], @"a bar already at rest is left as it is");
+
+    closed(3);
+    sc.active = YES;
+    NextTurn();
+    Check(sc.searchBar.layoutState == 3, @"a search opened again in the same turn keeps its cancel button");
+
+    closed(3);
+    sc.searchBar.isFirstResponder = YES;
+    NextTurn();
+    Check(sc.searchBar.layoutState == 3 && [sc.searchBar.text isEqual:@"battery"], @"a field focused again in the same turn is not emptied");
+
+    closed(3);
+    sc.searchBar.olderUIKit = YES;
+    NextTurn();
+    Check(sc.searchBar.layoutState == 3, @"a UIKit without the call is left alone");
+
+    @autoreleasepool {
+        closed(3);
+        sc = nil;
+    }
+    NextTurn();
+    Check(sc == nil, @"a search controller that has gone away is left alone");
+}
+
 int main(void) {
     @autoreleasepool {
         TestReturn();
         TestHiddenBars();
         TestPolicyScope();
         TestClear();
+        TestDismissed();
         printf("native search live query: %lu of %lu checks passed\n",
                (unsigned long)(gChecks - gFailures), (unsigned long)gChecks);
     }
