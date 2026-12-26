@@ -1129,7 +1129,21 @@ static void NSBRefreshRoomForSurfacing(UIScrollView *sv) {
 @property (nonatomic, weak) UIViewController *feedVC;
 @end
 
+// Defined with the resting state, below.
+static void NSBApplyScrollAwayPolicy(UIViewController *vc, UIScrollView *table);
+
 @implementation ApolloNativeSearchBridge
+
+// Clearing a restored query opens the search in the same tap. The policy its
+// bar was pinned for (NSBFeedHoldsQuery) can't come back while that runs, and
+// the feed may not move again afterwards, so look once it is done.
+- (void)didPresentSearchController:(UISearchController *)searchController {
+    __weak UIViewController *weakVC = self.feedVC;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *vc = weakVC;
+        if (vc) NSBApplyScrollAwayPolicy(vc, NSBTableForVC(vc));
+    });
+}
 
 - (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
     ApolloNativeFeedSession *session = NSBSessionForVC(self.feedVC);
@@ -1152,9 +1166,25 @@ static void NSBRefreshRoomForSurfacing(UIScrollView *sv) {
     // things. During a push/pop transition it is UIKit clearing the bar as a
     // side effect of deactivating the search UI — ignore it, or it would wipe
     // the results the user is navigating into. At rest it is the user tapping
-    // the bar's clear button on a restored query — that means "end the search".
+    // the bar's clear button on a restored query. UIKit focuses the field right
+    // after telling us, so look again next turn: focused, it is the same clear
+    // as one made while typing, and only without focus does it end the search.
+    // Ending it straight away let the focus call off the scroll back to the
+    // header, and Apollo's half of the teardown with it: an empty field over a
+    // feed still filtered by the old query (#1984).
     if (searchText.length == 0 && !searchBar.isFirstResponder) {
-        if (!session.transitioning && session.typed) NSBApolloDismiss(vc);
+        if (session.transitioning || !session.typed) return;
+        __weak UIViewController *weakVC = vc;
+        __weak UISearchBar *weakBar = searchBar;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *strongVC = weakVC;
+            UISearchBar *bar = weakBar;
+            // A cancel in the same turn has already ended the search.
+            if (!strongVC || !bar || bar.text.length > 0 ||
+                session.transitioning || !session.typed) return;
+            if (bar.isFirstResponder) NSBDriveApolloQuery(strongVC, @"");
+            else NSBApolloDismiss(strongVC);
+        });
         return;
     }
     session.controller = vc;
@@ -1584,6 +1614,19 @@ static void NSBInvalidateRestingSearch(UIViewController *vc) {
     }
 }
 
+// A feed that still holds a query. Its bar is the only way to see, change or
+// clear that query, so it stays on screen for as long as the search lasts,
+// the way UIKit pins an open one. Opening the results (or a post, or another
+// tab) closes the search UI but not the search, and a subreddit's results rest
+// with the header scrolled off the top, where the scroll-away policy counts
+// the bar as scrolled away: Back from the results showed the results row under
+// an empty title, with no field to clear it (#1984).
+static BOOL NSBFeedHoldsQuery(UIViewController *vc) {
+    if (!NSBIsNativeSearchFeedVC(vc)) return NO;
+    UITextField *field = (UITextField *)ApolloObjectIvar(vc, "searchTextField");
+    return [field isKindOfClass:[UITextField class]] && field.text.length > 0;
+}
+
 static void NSBApplyScrollAwayPolicy(UIViewController *vc, UIScrollView *table) {
     ApolloNativeFeedSession *session = NSBSessionForVC(vc);
     if (!NSBHasSettledFeedGeometry(vc, table)) return;
@@ -1591,7 +1634,8 @@ static void NSBApplyScrollAwayPolicy(UIViewController *vc, UIScrollView *table) 
     ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
     if (item.searchController && !item.hidesSearchBarWhenScrolling &&
         objc_getAssociatedObject(vc, kNSBAppearedKey) != nil &&
-        !state.revealInFlight && !state.reappearanceHold && !session.dismissWindow) {
+        !state.revealInFlight && !state.reappearanceHold && !session.dismissWindow &&
+        !(session.typed && NSBFeedHoldsQuery(vc))) {
         // Flushed without animation, like the reveal repair: restored bare,
         // UIKit animated the field's style change and its glass outline
         // flashed for a few frames at the end of every transition the
@@ -2202,13 +2246,19 @@ static void NSBViewWillDisappear(UIViewController *vc) {
                       (int)keepCollapsedAfterOverlayReturn);
         }
     }
+    // A feed that comes back to a live query takes the hold wherever it was
+    // scrolled, and in Search Bars: Hidden too (the user opened that bar to
+    // search). NSBApplyScrollAwayPolicy then leaves the policy off until the
+    // query is gone.
     UISearchController *reappearSC = navItem.searchController;
+    BOOL liveQuery = NSBFeedHoldsQuery((UIViewController *)self);
     if (reappearSC && !reappearSC.active && navItem.hidesSearchBarWhenScrolling &&
-        leftAtTop && !session.dismissWindow &&
-        (!NSBSearchBarKeptHidden() || reappearState.userOpenedBar)) {
+        !session.dismissWindow &&
+        (liveQuery || (leftAtTop && (!NSBSearchBarKeptHidden() || reappearState.userOpenedBar)))) {
         navItem.hidesSearchBarWhenScrolling = NO;
         reappearState.reappearanceHold = YES;
-        ApolloLog(@"[NativeSearch] re-appearance at top rest: holding the bar revealed through the transition");
+        ApolloLog(@"[NativeSearch] re-appearance %s: holding the bar revealed through the transition",
+                  liveQuery ? "with a live query" : "at top rest");
     }
     // (The comments screen takes the same hold: popping back to a thread that
     // left resting at its top would otherwise slide in bar-less the same way.)
