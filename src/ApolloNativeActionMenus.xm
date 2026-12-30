@@ -2268,14 +2268,24 @@ static id ApolloNativeActionMenuCompactMenuStyle(void) {
 typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *suggestedActions);
 
 // Apollo's touch-and-hold menus draw Give Award as a plain gift, while its •••
-// menu uses the gift with a plus. Give the hold menu's row the ••• icon.
+// menu uses the gift with a plus. Give the hold menu's row the ••• icon, fitted
+// into the plain gift's size: ••• icons are larger than the hold menu's.
 static void ApolloNativeActionMenuMatchAwardIcon(UIMenu *menu) {
     for (UIMenuElement *child in menu.children) {
         if ([child isKindOfClass:[UIMenu class]]) {
             ApolloNativeActionMenuMatchAwardIcon((UIMenu *)child);
         } else if ([child isKindOfClass:[UIAction class]] && [child.title isEqualToString:@"Give Award"]) {
             UIImage *icon = ApolloNativeActionDefaultImage(122); // Action kind: Give Award
-            if (icon) ((UIAction *)child).image = icon;
+            CGSize box = ((UIAction *)child).image.size;
+            if (!icon || box.width <= 0.0 || box.height <= 0.0) continue;
+            CGFloat scale = MIN(box.width / icon.size.width, box.height / icon.size.height);
+            CGRect rect = CGRectMake(0.0, 0.0, icon.size.width * scale, icon.size.height * scale);
+            rect.origin = CGPointMake((box.width - rect.size.width) / 2.0, (box.height - rect.size.height) / 2.0);
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:box];
+            UIImage *fitted = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+                [icon drawInRect:rect];
+            }];
+            ((UIAction *)child).image = [fitted imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         }
     }
 }
