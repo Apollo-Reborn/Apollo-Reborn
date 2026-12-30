@@ -60,6 +60,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloAccountCredentials.h"
+#import "ApolloAccountSubscriptions.h"
 #import "ApolloActionMenu.h"
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
@@ -643,28 +644,50 @@ static void ApolloFYRemoveFilteredPosts(void) {
 #pragma mark - Filter Subreddit on For You posts
 
 // For You is part of Home, where Apollo leaves Filter Subreddit out of a post's
-// ••• menu. For You does hide filtered subreddits, so it belongs there. Apollo
-// decides by the post's inPopularOrAll flag: set it while the menu is built.
-// Returns the flag to clear afterwards, or NULL if nothing was set.
-static uint8_t *ApolloFYOfferFilter(id node) {
+// ••• menu and of the menu for holding its subreddit name. For You also shows
+// subreddits the account isn't subscribed to, and those posts get both, as on
+// Popular. Subscribed subreddits keep Home's menus.
+//
+// Apollo decides by the post's inPopularOrAll flag: set it while the menu is
+// built. `view` is the post's, `section` its PostSectionController. Returns the
+// flag to clear afterwards, or NULL if nothing was set.
+static uint8_t *ApolloFYOfferFilter(UIView *view, id section) {
     if (!ApolloFYActiveForHome()) return NULL;
-    UIResponder *responder = [node respondsToSelector:@selector(view)] ? (UIResponder *)ApolloSendObject(node, @selector(view)) : nil;
+    UIResponder *responder = view;
     while (responder && !([responder isKindOfClass:UIViewController.class] && ApolloFYHomeOwner((UIViewController *)responder))) {
         responder = responder.nextResponder;
     }
     if (!responder) return NULL;
-    id taker = ApolloReadSwiftWeakObjectIvar(node, "actionDelegate");
-    id section = ApolloReadSwiftWeakObjectIvar(taker, "sectionController");
     ptrdiff_t offset = section ? ApolloIvarOffset(object_getClass(section), "inPopularOrAll") : -1;
     if (offset < 0) {
-        ApolloLog(@"[ForYou] can't offer Filter Subreddit: no flag (taker=%@ section=%@)", [taker class], [section class]);
+        ApolloLog(@"[ForYou] can't offer Filter Subreddit: no flag (section=%@)", [section class]);
+        return NULL;
+    }
+    id subreddit = ApolloSendObject(ApolloObjectIvar(section, "link"), @selector(subreddit));
+    BOOL subscribed = NO;
+    // An unknown subscription list leaves the menu as it was.
+    if (![subreddit isKindOfClass:[NSString class]] ||
+        !ApolloAccountSubscriptionListState(subreddit, &subscribed)) return NULL;
+    if (subscribed) {
+        ApolloLog(@"[ForYou] subscribed post: menu unchanged");
         return NULL;
     }
     uint8_t *flag = (uint8_t *)(__bridge void *)section + offset;
     if (*flag) return NULL;
     *flag = 1;
-    ApolloLog(@"[ForYou] offering Filter Subreddit in this post's menu");
+    ApolloLog(@"[ForYou] offering Filter Subreddit for an unsubscribed post");
     return flag;
+}
+
+// The hold menu's section and flag while its configuration is made. Apollo reads
+// the flag later, when UIKit asks for the rows, so it is set again then.
+static id sApolloFYHoldSection;
+static uint8_t *sApolloFYHoldFlag;
+
+static uint8_t *ApolloFYOfferFilterInCell(id node) {
+    UIView *view = [node respondsToSelector:@selector(view)] ? ApolloSendObject(node, @selector(view)) : nil;
+    id taker = ApolloReadSwiftWeakObjectIvar(node, "actionDelegate");
+    return ApolloFYOfferFilter(view, ApolloReadSwiftWeakObjectIvar(taker, "sectionController"));
 }
 
 #pragma mark - Sort menu row
@@ -728,9 +751,39 @@ static void ApolloFYPerformFromMenu(id actionController) {
 
 #pragma mark - Hooks
 
+%hook UIContextMenuConfiguration
++ (instancetype)configurationWithIdentifier:(id<NSCopying>)identifier previewProvider:(id)previewProvider actionProvider:(UIMenu *(^)(NSArray<UIMenuElement *> *))actionProvider {
+    id section = sApolloFYHoldSection;
+    uint8_t *flag = sApolloFYHoldFlag;
+    if (!section || !actionProvider) return %orig;
+    UIMenu *(^original)(NSArray<UIMenuElement *> *) = [actionProvider copy];
+    return %orig(identifier, previewProvider, ^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        (void)section; // keeps the object `flag` points into alive
+        *flag = 1;
+        UIMenu *menu = original(suggested);
+        *flag = 0;
+        return menu;
+    });
+}
+%end
+
+%hook _TtC6Apollo19PostCellActionTaker
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
+    id section = ApolloReadSwiftWeakObjectIvar(self, "sectionController");
+    uint8_t *flag = ApolloFYOfferFilter(interaction.view, section);
+    sApolloFYHoldSection = flag ? section : nil;
+    sApolloFYHoldFlag = flag;
+    UIContextMenuConfiguration *configuration = %orig;
+    sApolloFYHoldSection = nil;
+    sApolloFYHoldFlag = NULL;
+    if (flag) *flag = 0;
+    return configuration;
+}
+%end
+
 %hook _TtC6Apollo17LargePostCellNode
 - (void)moreOptionsButtonTappedWithSender:(id)sender {
-    uint8_t *flag = ApolloFYOfferFilter(self);
+    uint8_t *flag = ApolloFYOfferFilterInCell(self);
     %orig;
     if (flag) *flag = 0;
 }
@@ -738,7 +791,7 @@ static void ApolloFYPerformFromMenu(id actionController) {
 
 %hook _TtC6Apollo19CompactPostCellNode
 - (void)moreOptionsButtonTappedWithSender:(id)sender {
-    uint8_t *flag = ApolloFYOfferFilter(self);
+    uint8_t *flag = ApolloFYOfferFilterInCell(self);
     %orig;
     if (flag) *flag = 0;
 }
