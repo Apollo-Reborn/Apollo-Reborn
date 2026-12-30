@@ -2267,6 +2267,19 @@ static id ApolloNativeActionMenuCompactMenuStyle(void) {
 
 typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *suggestedActions);
 
+// Apollo's touch-and-hold menus draw Give Award as a plain gift, while its •••
+// menu uses the gift with a plus. Give the hold menu's row the ••• icon.
+static void ApolloNativeActionMenuMatchAwardIcon(UIMenu *menu) {
+    for (UIMenuElement *child in menu.children) {
+        if ([child isKindOfClass:[UIMenu class]]) {
+            ApolloNativeActionMenuMatchAwardIcon((UIMenu *)child);
+        } else if ([child isKindOfClass:[UIAction class]] && [child.title isEqualToString:@"Give Award"]) {
+            UIImage *icon = ApolloNativeActionDefaultImage(122); // Action kind: Give Award
+            if (icon) ((UIAction *)child).image = icon;
+        }
+    }
+}
+
 %hook UIContextMenuConfiguration
 + (instancetype)configurationWithIdentifier:(id<NSCopying>)identifier previewProvider:(id)previewProvider actionProvider:(ApolloNativeActionMenuProvider)actionProvider {
     // Process-wide: only the glass renderer's menus and Apollo's customisable
@@ -2287,6 +2300,7 @@ typedef UIMenu * (^ApolloNativeActionMenuProvider)(NSArray<UIMenuElement *> *sug
         // layout. Applied to Apollo's own rows, before any styling below.
         // Categories first, so the layout can hide or move that row too.
         if (longPressContext) {
+            ApolloNativeActionMenuMatchAwardIcon(menu);
             menu = ApolloSavedCategoryAddToContextMenu(menu, longPressItem, sourceView);
             menu = ApolloActionMenuApplyLayoutToContextMenu(menu, longPressContext);
         }
