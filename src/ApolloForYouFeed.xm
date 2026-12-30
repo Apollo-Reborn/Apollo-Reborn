@@ -640,6 +640,33 @@ static void ApolloFYRemoveFilteredPosts(void) {
     if (removed > 0) ApolloLog(@"[ForYou] filter list changed: removed %lu loaded posts", (unsigned long)removed);
 }
 
+#pragma mark - Filter Subreddit on For You posts
+
+// For You is part of Home, where Apollo leaves Filter Subreddit out of a post's
+// ••• menu. For You does hide filtered subreddits, so it belongs there. Apollo
+// decides by the post's inPopularOrAll flag: set it while the menu is built.
+// Returns the flag to clear afterwards, or NULL if nothing was set.
+static uint8_t *ApolloFYOfferFilter(id node) {
+    if (!ApolloFYActiveForHome()) return NULL;
+    UIResponder *responder = [node respondsToSelector:@selector(view)] ? (UIResponder *)ApolloSendObject(node, @selector(view)) : nil;
+    while (responder && !([responder isKindOfClass:UIViewController.class] && ApolloFYHomeOwner((UIViewController *)responder))) {
+        responder = responder.nextResponder;
+    }
+    if (!responder) return NULL;
+    id taker = ApolloReadSwiftWeakObjectIvar(node, "actionDelegate");
+    id section = ApolloReadSwiftWeakObjectIvar(taker, "sectionController");
+    ptrdiff_t offset = section ? ApolloIvarOffset(object_getClass(section), "inPopularOrAll") : -1;
+    if (offset < 0) {
+        ApolloLog(@"[ForYou] can't offer Filter Subreddit: no flag (taker=%@ section=%@)", [taker class], [section class]);
+        return NULL;
+    }
+    uint8_t *flag = (uint8_t *)(__bridge void *)section + offset;
+    if (*flag) return NULL;
+    *flag = 1;
+    ApolloLog(@"[ForYou] offering Filter Subreddit in this post's menu");
+    return flag;
+}
+
 #pragma mark - Sort menu row
 
 // The Home controller whose sort button was just tapped, claimed once by the
@@ -700,6 +727,22 @@ static void ApolloFYPerformFromMenu(id actionController) {
 }
 
 #pragma mark - Hooks
+
+%hook _TtC6Apollo17LargePostCellNode
+- (void)moreOptionsButtonTappedWithSender:(id)sender {
+    uint8_t *flag = ApolloFYOfferFilter(self);
+    %orig;
+    if (flag) *flag = 0;
+}
+%end
+
+%hook _TtC6Apollo19CompactPostCellNode
+- (void)moreOptionsButtonTappedWithSender:(id)sender {
+    uint8_t *flag = ApolloFYOfferFilter(self);
+    %orig;
+    if (flag) *flag = 0;
+}
+%end
 
 %hook RDKClient
 
