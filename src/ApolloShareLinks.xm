@@ -551,13 +551,10 @@ static BOOL ApolloTryOpenLinkPostThumbnailViaNitter(RDKLink *link) {
     return ApolloTryOpenTwitterViaNitter(url);
 }
 
-// YouTube set to Off in Open in App: a YouTube video is a web link like any
-// other, opened where "Open Links in" says instead of in Apollo's player. It goes
-// to that browser by its own scheme: a plain https open would hand the link to the
-// YouTube app when that is installed.
-static BOOL ApolloTryOpenYouTubeAsWebLink(NSURL *url) {
-    if (ApolloYouTubeCurrentOpenMode() != ApolloYouTubeOpenModeOff || !ApolloYouTubeVideoIDFromURL(url)) return NO;
-    ApolloLog(@"[ShareLinks] YouTube is off in Open in App; opening the link in the browser");
+// Opens a YouTube link where "Open Links in" says. It goes to that browser by its
+// own scheme: a plain https open would hand the link to the YouTube app when that is
+// installed. Also for a video YouTube won't play in its post (ApolloYouTubeInPost.xm).
+void ApolloOpenYouTubeLinkInBrowser(NSURL *url) {
     if ([ApolloOpenLinksInToken() isEqualToString:@"in-app-safari"]) {
         ApolloPresentInAppSafari(url);
     } else {
@@ -568,6 +565,13 @@ static BOOL ApolloTryOpenYouTubeAsWebLink(NSURL *url) {
             ApolloPresentInAppSafari(url);
         }];
     }
+}
+
+// YouTube set to Off in Open in App: a YouTube video is a web link like any other.
+static BOOL ApolloTryOpenYouTubeAsWebLink(NSURL *url) {
+    if (ApolloYouTubeCurrentOpenMode() != ApolloYouTubeOpenModeOff || !ApolloYouTubeVideoIDFromURL(url)) return NO;
+    ApolloLog(@"[ShareLinks] YouTube is off in Open in App; opening the link in the browser");
+    ApolloOpenYouTubeLinkInBrowser(url);
     return YES;
 }
 

@@ -54,17 +54,26 @@ void ApolloYouTubeFullscreenAddOpenInYouTube(AVPlayerViewController *player, voi
     ((void (*)(id, SEL, NSArray *))objc_msgSend)(player, setter, @[open]);
 }
 
-void ApolloYouTubeOpenVideoInYouTube(NSString *videoID, double seconds) {
-    if (videoID.length == 0) return;
-    // The same link Apollo's own "Open in YouTube" builds (FUN_1006731bc).
+// The same link Apollo's own "Open in YouTube" builds (FUN_1006731bc).
+static NSString *ApolloYTShortLink(NSString *videoID, double seconds) {
     NSString *link = [@"youtu.be/" stringByAppendingString:videoID];
-    if (isfinite(seconds) && seconds >= 1) link = [link stringByAppendingFormat:@"?t=%ld", (long)seconds];
-    NSURL *app = [NSURL URLWithString:[@"vnd.youtube://" stringByAppendingString:link]];
-    NSURL *site = [NSURL URLWithString:[@"https://" stringByAppendingString:link]];
-    UIApplication *application = UIApplication.sharedApplication;
-    BOOL hasApp = app && [application canOpenURL:app];
-    ApolloLog(@"[YTFullscreen] opening the video in %@", hasApp ? @"the YouTube app" : @"the browser (YouTube app not installed)");
-    [application openURL:hasApp ? app : site options:@{} completionHandler:nil];
+    return isfinite(seconds) && seconds >= 1 ? [link stringByAppendingFormat:@"?t=%ld", (long)seconds] : link;
+}
+
+BOOL ApolloYouTubeOpenVideoInYouTubeApp(NSString *videoID, double seconds) {
+    if (videoID.length == 0) return NO;
+    NSURL *app = [NSURL URLWithString:[@"vnd.youtube://" stringByAppendingString:ApolloYTShortLink(videoID, seconds)]];
+    if (!app || ![UIApplication.sharedApplication canOpenURL:app]) return NO;
+    ApolloLog(@"[YTFullscreen] opening the video in the YouTube app");
+    [UIApplication.sharedApplication openURL:app options:@{} completionHandler:nil];
+    return YES;
+}
+
+void ApolloYouTubeOpenVideoInYouTube(NSString *videoID, double seconds) {
+    if (videoID.length == 0 || ApolloYouTubeOpenVideoInYouTubeApp(videoID, seconds)) return;
+    ApolloLog(@"[YTFullscreen] opening the video in the browser (YouTube app not installed)");
+    NSURL *site = [NSURL URLWithString:[@"https://" stringByAppendingString:ApolloYTShortLink(videoID, seconds)]];
+    [UIApplication.sharedApplication openURL:site options:@{} completionHandler:nil];
 }
 
 #pragma mark - Classic player

@@ -72,6 +72,14 @@ int main(void) {
         Check(ApolloYouTubeOpenModeFromStored(NO, ApolloYouTubeOpenModeOff) == ApolloYouTubeOpenModeOff, @"stored off");
         Check(ApolloYouTubeOpenModeFromStored(NO, 77) == ApolloYouTubeOpenModeClassic, @"an unknown value is the classic player");
 
+        // Only a refusal goes to YouTube; anything else may still play in the classic player.
+        for (NSNumber *code in @[ @100, @101, @150 ]) {
+            Check(ApolloYouTubeErrorIsRefusal(code.integerValue), [NSString stringWithFormat:@"error %@ is a refusal", code]);
+        }
+        for (NSNumber *code in @[ @(-1), @0, @2, @5, @153 ]) { // script not loaded, none, bad id, player trouble, no address
+            Check(!ApolloYouTubeErrorIsRefusal(code.integerValue), [NSString stringWithFormat:@"error %@ is no refusal", code]);
+        }
+
         // Off keeps the link in the chosen browser.
         NSURL *watchURL = [NSURL URLWithString:@"https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=9"];
         NSDictionary *browsers = @{

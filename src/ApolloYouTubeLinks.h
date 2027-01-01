@@ -23,6 +23,11 @@ FOUNDATION_EXPORT NSString *ApolloYouTubeVideoIDFromURL(NSURL *url);
 // Where the link says to start, in seconds: t=90, t=90s, t=1h2m3s, start=90. 0 without one.
 FOUNDATION_EXPORT NSInteger ApolloYouTubeStartSecondsFromURL(NSURL *url);
 
+// An error of YouTube's player that means it won't play this video outside YouTube:
+// age-restricted or embedding turned off (101 and 150 are the same), private or
+// removed (100). Another embedded player only gets the same answer.
+FOUNDATION_EXPORT BOOL ApolloYouTubeErrorIsRefusal(NSInteger error);
+
 // The address that opens a web link in one browser (a token of Apollo's "Open
 // Links in"), by that browser's own scheme. nil for in-app Safari and unknown ones.
 FOUNDATION_EXPORT NSURL *ApolloYouTubeURLForBrowser(NSURL *url, NSString *browserToken);

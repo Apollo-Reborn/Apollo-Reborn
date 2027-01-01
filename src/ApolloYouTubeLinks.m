@@ -92,6 +92,10 @@ NSInteger ApolloYouTubeStartSecondsFromURL(NSURL *url) {
     return total + (haveNumber ? number : 0); // a bare number, or a trailing one, is seconds
 }
 
+BOOL ApolloYouTubeErrorIsRefusal(NSInteger error) {
+    return error == 100 || error == 101 || error == 150;
+}
+
 // The schemes are the ones Apollo itself uses for these browsers (FUN_100673ff0),
 // except for Safari: Apollo opens plain https there, which iOS gives to the
 // YouTube app.

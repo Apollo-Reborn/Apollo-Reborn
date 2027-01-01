@@ -10,8 +10,10 @@ AVPlayerViewController *ApolloYouTubeFullscreenPlayer(UIWindow *window);
 // Puts "Open in YouTube" in that player's "..." menu, next to Playback Speed.
 void ApolloYouTubeFullscreenAddOpenInYouTube(AVPlayerViewController *player, void (^handler)(void));
 
-// Opens the video in the YouTube app at `seconds`, or on youtube.com when the
-// app isn't installed.
+// Opens the video in the YouTube app at `seconds`. NO when the app isn't installed.
+BOOL ApolloYouTubeOpenVideoInYouTubeApp(NSString *videoID, double seconds);
+
+// The same, or on youtube.com when the app isn't installed.
 void ApolloYouTubeOpenVideoInYouTube(NSString *videoID, double seconds);
 
 __END_DECLS
