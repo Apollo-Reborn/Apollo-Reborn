@@ -4,9 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v4.3.1] - 2027-01-01
+
+### Features
+
+- Give each **saved category** a color and a symbol under Settings → Apollo Reborn → Saved Categories, and see them on the saved triangle of posts and comments (#1978, #1982: @DeltAndy123, @icpryde)
+  - A saved item's ••• and hold menus have **Categories** to change where it's filed; before, you could only pick one right after saving. In the comments, hold the save button for the same list
+  - With All Items showing, the Saved page names each item's category
+- Add three **app icons**: Glitch.exe and Blueprint in Helios, and Duo in Concepts (#2000: @IllIIllIllIllII)
+
 ### Fixes
 
+- Fix **Pixel Pals** crashing Apollo, or losing the ball, when you fed your pet or started a game while another game was still going (#2001: @icpryde)
+- Fix a crash while a **picture** was loading and there wasn't enough memory to draw its blurry preview (#2001: @icpryde)
+- Open links written as **app://** on their web page, instead of a tap doing nothing and Open in Safari crashing Apollo (#1981: @EricKirschenmann)
+- Go straight to YouTube when it won't play a video in the post, such as an age-restricted one, with **YouTube** set to Play in Post, instead of stopping at an error in the classic player first (#1980: @icpryde)
+- Keep a **message thread** open on the same message when you fold, unfold or turn the **iPhone Duo**, along with what you're typing, instead of closing the phone taking you back to Boxes (#2003: @icpryde)
+  - On any iPhone with Liquid Glass off, tapping the message box no longer leaves the conversation blank until you scroll
 - Stop the picture covering a post's **NSFW** or **Spoiler** tag when its flair is longer than its title, and stop cutting those flairs short (#1986: @icpryde)
+- Keep the **search bar** when you come back from a subreddit's search results with Subreddit Headers on and Liquid Glass, instead of it going away while the list was still filtered, and clear the search with one tap of its ⊗ (#1988: @icpryde)
+  - On an open **iPhone Duo** in landscape, searching a subreddit no longer leaves a blank gap under the search bar
+- Keep the text centered while you type a subreddit's name in the **feed title** on Liquid Glass, instead of it jumping to the right once there's nothing left to suggest (#1987: @icpryde)
 
 ## [v4.3.0] - 2026-12-24
 
@@ -1499,6 +1517,7 @@ There are currently a few limitations:
 ## [v1.0.0] - 2023-10-13
 - Initial release
 
+[v4.3.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.3.0...v1.15.11_4.3.1
 [v4.3.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.1...v1.15.11_4.3.0
 [v4.2.1]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.2.0...v1.15.11_4.2.1
 [v4.2.0]: https://github.com/Apollo-Reborn/Apollo-Reborn/compare/v1.15.11_4.1.0...v1.15.11_4.2.0

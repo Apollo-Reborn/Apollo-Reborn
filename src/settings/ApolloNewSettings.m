@@ -21,6 +21,15 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
 
+        // v4.3.1
+        // App icons: each one's pack screen lists it by name.
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Glitch.exe" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-glitch"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Blueprint" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-blueprint"); }],
+        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Concepts", @"Duo" ]
+                              available:^BOOL { return ApolloLiquidGlassIconListed(@"apollo-duo"); }],
+
         // v4.3.0
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
                               available:^BOOL {
@@ -34,30 +43,6 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
                               available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Anime Lookup" ]],
-
-        // v4.2.1
-        [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Landscape Layout" ]
-                              available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Link Posts" ]
-                              available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass() && sDuoLandscapeLayout == 1; }],
-        // App icons: each one's pack screen lists it by name.
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-fossil-noel"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Sleigh Ride" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-sleigh-ride"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Polar Lights" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-polar-lights"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"North Pole" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-north-pole"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Special Delivery" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-special-delivery"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"8-Bit Noel" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-8-bit-noel"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Frostbite" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-frostbite"); }],
-        [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Helios", @"Silent Night" ]
-                              available:^BOOL { return ApolloLiquidGlassIconListed(@"helios-silent-night"); }],
     ];
 }
 

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "version": "4.3.1",
+  "headline": "What's New in Apollo Reborn",
+  "items": [
+    { "icon": "bookmark.fill", "title": "Colorful Saved Categories", "subtitle": "Give each saved category a color and symbol, and move a saved post or comment between them from its menu." },
+    { "icon": "app.fill", "title": "Three New App Icons", "subtitle": "Glitch.exe and Blueprint join the Helios pack, and Duo joins Concepts." },
+    { "icon": "play.rectangle.fill", "title": "Straight to YouTube", "subtitle": "When YouTube won't play a video in the post, like an age-restricted one, it opens there right away." },
+    { "icon": "message.fill", "title": "Messages Stay Put on Duo", "subtitle": "Fold or unfold the iPhone Duo and your message thread stays open, along with what you're typing." },
+    { "icon": "wrench.and.screwdriver.fill", "title": "Fixes Across the App", "subtitle": "Fewer crashes with Pixel Pals and loading pictures, a subreddit search bar that stays, and app:// links open." }
+  ]
+}
