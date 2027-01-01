@@ -28,6 +28,7 @@ static const ApolloWhatsNewReleaseEntry kWhatsNewReleases[] = {
     { "4.2.0", "What's New in Apollo Reborn" },
     { "4.2.1", "What's New in Apollo Reborn" },
     { "4.3.0", "What's New in Apollo Reborn" },
+    { "4.3.1", "What's New in Apollo Reborn" },
 };
 
 static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
@@ -133,6 +134,11 @@ static const ApolloWhatsNewItemEntry kWhatsNewItems[] = {
     { "4.3.0", "magnifyingglass", "Search Bars Your Way", "Keep the search bars under feed titles and in threads, hide them until you pull down, or turn them off." },
     { "4.3.0", "speedometer", "A Smoother Feed", "No freeze as more posts load, smooth scrolling with profile pictures, and no stall when videos start." },
     { "4.3.0", "wrench.and.screwdriver.fill", "Fixes Across the App", "Comment photos upload again, Download Video is back, For You follows your filters, and the Duo keeps your place." },
+    { "4.3.1", "bookmark.fill", "Colorful Saved Categories", "Give each saved category a color and symbol, and move a saved post or comment between them from its menu." },
+    { "4.3.1", "app.fill", "Three New App Icons", "Glitch.exe and Blueprint join the Helios pack, and Duo joins Concepts." },
+    { "4.3.1", "play.rectangle.fill", "Straight to YouTube", "When YouTube won't play a video in the post, like an age-restricted one, it opens there right away." },
+    { "4.3.1", "message.fill", "Messages Stay Put on Duo", "Fold or unfold the iPhone Duo and your message thread stays open, along with what you're typing." },
+    { "4.3.1", "wrench.and.screwdriver.fill", "Fixes Across the App", "Fewer crashes with Pixel Pals and loading pictures, a subreddit search bar that stays, and app:// links open." },
 };
 
 static NSString *S(const char *value) { return [NSString stringWithUTF8String:value]; }
