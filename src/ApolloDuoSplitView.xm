@@ -2,6 +2,7 @@
 // original ApolloNavigationController: URL routing, tab gestures and account
 // switching can keep addressing that object. Only its visible contents change
 // at an unfold/fold boundary. UIKit owns all column frames and transitions.
+#import "ApolloMessagesKeyboardInset.h"
 #import "ApolloDuoSplitView.h"
 #import "ApolloDuoSplitDivider.h"
 #import "ApolloDuoFeedRail.h"
@@ -1583,7 +1584,7 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
 // closes the thread first, so a second Back in the feed pane is redundant.
 @property(nonatomic, weak) UINavigationItem *feedBackHiddenItem;
 @property(nonatomic, strong) NSArray<UIViewController *> *lastSettings;
-// The Settings pages the split installed by itself (ApolloDuoSplitOpenDefault),
+// The Settings or Inbox pages the split installed by itself (ApolloDuoSplitOpenDefault),
 // weakly. A detail stack that still matches them was not opened by the reader.
 @property(nonatomic, strong) NSPointerArray *automaticDetail;
 @property(nonatomic, copy) NSString *kind;
@@ -5862,8 +5863,8 @@ static BOOL ApolloDuoSplitOpenStartupFeed(ApolloDuoSplitState *state) {
     return ApolloRouteURLThroughApp(url.URL);
 }
 
-// The split's own pick for the Settings detail column, as opposed to pages the
-// reader opened: only that pick gives way to the list on the cover display.
+// The split's own pick for the Settings or Inbox detail column, as opposed to pages
+// the reader opened: only that pick gives way to the list on the cover display.
 static void ApolloDuoSplitSetAutomaticDetail(ApolloDuoSplitState *state, NSArray<UIViewController *> *pages) {
     NSPointerArray *automatic = pages.count ? [NSPointerArray weakObjectsPointerArray] : nil;
     for (UIViewController *page in pages) [automatic addPointer:(__bridge void *)page];
@@ -5878,6 +5879,16 @@ static BOOL ApolloDuoSplitDetailIsAutomatic(ApolloDuoSplitState *state, NSArray<
         if ([automatic pointerAtIndex:index] != (__bridge void *)detail[index]) return NO;
     }
     return YES;
+}
+
+// Settings and Inbox never leave the detail column empty: with nothing open the split
+// picks a page itself, and when the Duo closes that one gives way to the list the cover
+// display was showing. Any other page stays on top, as Account's always do (it starts at
+// Overview): another sidebar row, a message thread or anything else pushed, and what was
+// already open on the cover, where Apollo starts the Inbox tab on Inbox (All).
+static BOOL ApolloDuoSplitShowsListOnCover(ApolloDuoSplitState *state, NSArray<UIViewController *> *detail) {
+    return ([state.kind isEqualToString:@"inbox"] || [state.kind isEqualToString:@"settings"])
+        && ApolloDuoSplitDetailIsAutomatic(state, detail);
 }
 
 static void ApolloDuoSplitOpenDefault(ApolloDuoSplitState *state) {
@@ -5901,6 +5912,9 @@ static void ApolloDuoSplitOpenDefault(ApolloDuoSplitState *state) {
         // A profile may still be fetching its menu. Leave the default pending
         // until its table reloads; do not invent a Posts controller or row index.
         state.needsDefault = !ApolloDuoSplitSelectRow(state.root, labels);
+        if ([state.kind isEqualToString:@"inbox"] && !state.needsDefault) {
+            ApolloDuoSplitSetAutomaticDetail(state, state.secondary.viewControllers);
+        }
     }
 }
 
@@ -6609,15 +6623,8 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
     [state.primary setViewControllers:@[] animated:NO];
     [state.secondary setViewControllers:@[] animated:NO];
     [state.outer setOverrideTraitCollection:nil forChildViewController:state.host];
-    // Settings and Inbox have automatically selected detail pages: the cover
-    // display goes back to their list. In Settings that only holds for the
-    // page the split picked itself; one the reader opened (another row, or
-    // anything pushed) stays on top when the split collapses, as Account's
-    // always do (it starts at Overview). Apollo opens the Inbox on a box by
-    // itself, which cannot be told from one the reader picked.
     BOOL overviewOnCover = !preserveDetail && !state.profilePrefix.count && !ApolloDuoSplitIsUnfolded()
-        && ([state.kind isEqualToString:@"inbox"]
-            || ([state.kind isEqualToString:@"settings"] && ApolloDuoSplitDetailIsAutomatic(state, detail)));
+        && ApolloDuoSplitShowsListOnCover(state, detail);
     NSArray *restored = overviewOnCover ? @[state.root] : [@[state.root] arrayByAddingObjectsFromArray:detail];
     if (state.profilePrefix.count) restored = [state.profilePrefix arrayByAddingObjectsFromArray:restored];
     [state.outer setViewControllers:restored animated:NO];
@@ -8193,35 +8200,90 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
 %end
 
 // The pages whose reading position this file keeps through a fold: an open
-// comments thread, and the Settings list with the page open beside (or over)
-// it. A fold moves them to a column of another width, or drops the Settings
-// page for the list and brings it back at the next unfold. Their rows are
+// comments thread, and the Settings or Inbox list with the page open beside (or
+// over) it. A fold moves them to a column of another width, or drops the split's
+// own page for the list and brings it back at the next unfold. Their rows are
 // re-measured either way, which left the page away from where it was read. The
 // feed's fold anchor (ApolloDuoRail) keeps the same row at the top instead; it
-// stays on a dropped page's table until that page is shown again.
-static NSArray<UITableView *> *ApolloDuoFoldTables(UITabBarController *tabs) {
+// stays on a dropped page's list until that page is shown again.
+static NSArray<UIScrollView *> *ApolloDuoFoldLists(UITabBarController *tabs) {
     UINavigationController *navigation = (id)tabs.selectedViewController;
     if (![navigation isKindOfClass:UINavigationController.class]) return @[];
     UIViewController *top = ApolloDuoSplitDetailNavigation(navigation).topViewController;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
     NSArray<UIViewController *> *pages = nil;
-    if ([state.kind isEqualToString:@"settings"]) {
+    if ([state.kind isEqualToString:@"settings"] || [state.kind isEqualToString:@"inbox"]) {
         pages = [NSArray arrayWithObjects:state.root ?: top, top, nil];
     } else if (ApolloClassCommentsViewController && [top isKindOfClass:ApolloClassCommentsViewController]) {
         pages = @[top];
     } else {
         return @[];
     }
-    NSMutableArray<UITableView *> *tables = [NSMutableArray array];
+    Class messages = objc_getClass("_TtC6Apollo22MessagesViewController");
+    NSMutableArray<UIScrollView *> *lists = [NSMutableArray array];
     for (UIViewController *page in pages) {
-        UITableView *table = page.isViewLoaded ? ApolloDuoSplitFindTable(page.view) : nil;
-        if (table && ![tables containsObject:table]) [tables addObject:table];
+        if (!page.isViewLoaded) continue;
+        id list = messages && [page isKindOfClass:messages] ? ApolloObjectIvar(page, "messagesCollectionView")
+            : ApolloDuoSplitFindTable(page.view);
+        if ([list isKindOfClass:UIScrollView.class] && ![lists containsObject:list]) [lists addObject:list];
     }
-    return tables;
+    return lists;
 }
 
-static void ApolloDuoRestoreFoldTables(UITabBarController *tabs, BOOL finalPass) {
-    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailRestoreFoldAnchor(table, finalPass);
+// A message thread's reply bar is its input accessory view. A fold moves the
+// thread to another column while it, or its message field, stays first responder,
+// and UIKit keeps the input views from before: it closes the keyboard, and the
+// next tap in the field took the bar away, or put a cursor in it without a
+// keyboard. Have UIKit read them again once the fold is over, and go on typing if
+// the fold interrupted that.
+static UIView *ApolloDuoMessageField(UIView *view) {
+    if ([view isKindOfClass:objc_getClass("_TtC6Apollo13InputTextView")]) return view;
+    for (UIView *subview in view.subviews) {
+        UIView *field = ApolloDuoMessageField(subview);
+        if (field) return field;
+    }
+    return nil;
+}
+
+static UIViewController *ApolloDuoOpenMessageThread(UITabBarController *tabs) {
+    UINavigationController *navigation = (id)tabs.selectedViewController;
+    if (![navigation isKindOfClass:UINavigationController.class]) return nil;
+    UIViewController *top = ApolloDuoSplitDetailNavigation(navigation).topViewController;
+    return [top isKindOfClass:objc_getClass("_TtC6Apollo22MessagesViewController")] ? top : nil;
+}
+
+static __weak UIView *sDuoFoldTypingField;
+
+// Returns how long the keyboard notices this causes can take, each of which makes
+// Apollo move the thread: 0 if there was nothing to do.
+static NSTimeInterval ApolloDuoRefreshReplyBar(UITabBarController *tabs) {
+    UIView *typing = sDuoFoldTypingField;
+    sDuoFoldTypingField = nil;
+    UIViewController *thread = ApolloDuoOpenMessageThread(tabs);
+    UIView *field = ApolloDuoMessageField(thread.inputAccessoryView);
+    if (!field || thread.presentedViewController || !(thread.isFirstResponder || field.isFirstResponder)) return 0;
+    ApolloLog(@"[DuoSplit] reloading the message thread's reply bar after the fold typing=%d", typing == field);
+    if (field.isFirstResponder) [field resignFirstResponder];
+    if (!thread.isFirstResponder) [thread becomeFirstResponder];
+    [thread reloadInputViews];
+    if (typing != field) return 0.7;
+    // The frames UIKit reports as the keyboard comes back can't be relied on
+    // here, so measure the bar each time it says the keyboard is up, for as
+    // long as that can take.
+    __weak UIViewController *weakThread = thread;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id observer = [center addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil
+                                  usingBlock:^(__unused NSNotification *note) { ApolloMessagesMeasureReplyBar(weakThread); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [center removeObserver:observer];
+        ApolloMessagesMeasureReplyBar(weakThread);
+    });
+    [field becomeFirstResponder];
+    return 2.1;
+}
+
+static void ApolloDuoRestoreFoldLists(UITabBarController *tabs, BOOL finalPass) {
+    for (UIScrollView *list in ApolloDuoFoldLists(tabs)) ApolloDuoRailRestoreFoldAnchor(list, finalPass);
 }
 
 // A fold while another tab is up re-hosts these pages unseen, so the
@@ -8229,18 +8291,18 @@ static void ApolloDuoRestoreFoldTables(UITabBarController *tabs, BOOL finalPass)
 // to it puts the rows back (nothing moves if no fold came in between).
 static void ApolloDuoFoldTabWillChange(UITabBarController *tabs, UIViewController *next) {
     if (!ApolloDeviceIsDuo() || next == tabs.selectedViewController) return;
-    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, NO);
+    for (UIScrollView *list in ApolloDuoFoldLists(tabs)) ApolloDuoRailCaptureFoldAnchor(list, NO);
 }
 
 static void ApolloDuoFoldTabDidChange(UITabBarController *tabs, UIViewController *previous) {
     if (!ApolloDeviceIsDuo() || previous == tabs.selectedViewController
-        || !ApolloDuoFoldTables(tabs).count) return;
-    ApolloDuoRestoreFoldTables(tabs, NO);
+        || !ApolloDuoFoldLists(tabs).count) return;
+    ApolloDuoRestoreFoldLists(tabs, NO);
     __weak UITabBarController *weakTabs = tabs;
-    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoRestoreFoldTables(weakTabs, NO); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoRestoreFoldLists(weakTabs, NO); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         // A fold in flight by now kept the anchors: its own last pass ends them.
-        if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldTables(weakTabs, YES);
+        if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldLists(weakTabs, YES);
     });
 }
 
@@ -8252,7 +8314,16 @@ static void ApolloDuoFoldTabDidChange(UITabBarController *tabs, UIViewController
 static void ApolloDuoFoldHingeChanged(void) {
     UITabBarController *tabs = (id)ApolloMainTabBarController();
     if (![tabs isKindOfClass:UITabBarController.class]) return;
-    for (UITableView *table in ApolloDuoFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, YES);
+    for (UIScrollView *list in ApolloDuoFoldLists(tabs)) ApolloDuoRailCaptureFoldAnchor(list, YES);
+    // Half folding the open display keeps its size and only moves the columns to the
+    // hinge, so no size change follows: put the rows back once the columns have moved.
+    // With a fold in flight this does nothing; its own passes do it.
+    __weak UITabBarController *weakTabs = tabs;
+    for (NSNumber *delay in @[@0.05, @0.5]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldLists(weakTabs, NO);
+        });
+    }
 }
 
 %hook UITabBarController
@@ -8300,7 +8371,9 @@ static void ApolloDuoFoldHingeChanged(void) {
                   size.width, size.height, sDuoSplitInputHeldSize.width, sDuoSplitInputHeldSize.height);
     }
     ApolloLog(@"[DuoSplit] preparing all tabs for %.0fx%.0f", size.width, size.height);
-    for (UITableView *table in ApolloDuoFoldTables(self)) ApolloDuoRailCaptureFoldAnchor(table, NO);
+    for (UIScrollView *list in ApolloDuoFoldLists(self)) ApolloDuoRailCaptureFoldAnchor(list, NO);
+    UIView *field = ApolloDuoMessageField(ApolloDuoOpenMessageThread(self).inputAccessoryView);
+    if (field.isFirstResponder && sDuoSplitKeyboardShown) sDuoFoldTypingField = field;
     [UIView performWithoutAnimation:^{ ApolloDuoSplitUpdate(); }];
     %orig(size, coordinator);
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
@@ -8325,16 +8398,22 @@ static void ApolloDuoFoldHingeChanged(void) {
             }
         }
         restoreSectionPosition();
-        ApolloDuoRestoreFoldTables(self, NO);
+        ApolloDuoRestoreFoldLists(self, NO);
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         if (sDuoSplitSizeCoordinator != coordinator) return;
         restoreSectionPosition();
-        ApolloDuoRestoreFoldTables(self, NO);
+        ApolloDuoRestoreFoldLists(self, NO);
         // A restored page can settle its row heights a beat after the columns.
         // A fold that started in the meantime kept these anchors for itself.
         __weak UITabBarController *weakTabs = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldTables(weakTabs, YES);
+            if (sDuoSplitSizeCoordinator) return;
+            NSTimeInterval settling = ApolloDuoRefreshReplyBar(weakTabs);
+            ApolloDuoRestoreFoldLists(weakTabs, settling == 0);
+            if (settling == 0) return;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(settling * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (!sDuoSplitSizeCoordinator) ApolloDuoRestoreFoldLists(weakTabs, YES);
+            });
         });
         sDuoSplitResizingTabs = nil;
         sDuoSplitSizeCoordinator = nil;
