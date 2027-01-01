@@ -1262,9 +1262,16 @@ static void ApolloLayoutJumpBarSearchContent(UIView *jumpBar) {
         suffixFrame.origin.x = CGRectGetMaxX(frame) + gap;
         suffixFrame.size.width = suffixWidth;
         if (!CGRectEqualToRect(suffix.frame, suffixFrame)) suffix.frame = suffixFrame;
+    } else if (field.textAlignment == NSTextAlignmentRight) {
+        // Deleting a suggestion, or typing a name in full, leaves nothing to
+        // suggest, but Apollo keeps the field right-aligned and only fits its
+        // frame to the text. In our full-width field that pushes the text to
+        // the far edge (#1976), so center it as Apollo does when nothing
+        // matches. Its next suggestion sets right alignment again.
+        field.textAlignment = NSTextAlignmentCenter;
     }
-    // With no suggestion Apollo already centers the text in a full-width
-    // field. Preserve that alignment, but keep its editing/caret area padded.
+    // With no suggestion the text is centered in a full-width field. Keep its
+    // editing/caret area padded.
     if (!CGRectEqualToRect(field.frame, frame)) field.frame = frame;
 }
 
