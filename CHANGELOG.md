@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [v4.3.1] - 2027-01-??
+## [v4.3.1] - 2027-01-01
 
 ### Features
 
