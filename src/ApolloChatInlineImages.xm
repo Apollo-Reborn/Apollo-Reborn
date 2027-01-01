@@ -17,6 +17,7 @@
 // `messageContainerSize` (so MessageKit positions/aligns the bubble itself).
 
 #import "ApolloCommon.h"
+#import "ApolloProfileRoles.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloMemoryDiagnostics.h"
 #import "ApolloUserProfileCache.h"
@@ -1076,11 +1077,22 @@ static NSAttributedString *ApolloChatAvatarPrefixWithAttachment(NSTextAttachment
     return m;
 }
 
+// Where the avatar sits on the header line. A ringed one (ApolloProfileRoles.h) is larger.
+static CGRect ApolloChatAvatarBounds(NSString *author) {
+    CGFloat grow = ApolloProfileRoleHasRing(ApolloProfileRoleForUsername(author)) ? kApolloProfileRoleRingOutset : 0;
+    return CGRectMake(0, -4 - grow, kApolloChatAvatarDiameter + grow * 2, kApolloChatAvatarDiameter + grow * 2);
+}
+
+static UIImage *ApolloChatAvatarImage(UIImage *avatar, NSString *author, UITraitCollection *traitCollection) {
+    return ApolloProfileRoleRingedAvatar(ApolloChatCircularAvatar(avatar, kApolloChatAvatarDiameter, traitCollection), author,
+                                         ^UIBezierPath *(CGRect rect) { return [UIBezierPath bezierPathWithOvalInRect:rect]; }, NULL);
+}
+
 // Build the "[avatar] " prefix attributed string for a given avatar image.
-static NSAttributedString *ApolloChatAvatarPrefix(UIImage *avatar, NSAttributedString *text, UITraitCollection *traitCollection) {
+static NSAttributedString *ApolloChatAvatarPrefix(UIImage *avatar, NSString *author, NSAttributedString *text, UITraitCollection *traitCollection) {
     NSTextAttachment *att = [NSTextAttachment new];
-    att.image = ApolloChatCircularAvatar(avatar, kApolloChatAvatarDiameter, traitCollection);
-    att.bounds = CGRectMake(0, -4, kApolloChatAvatarDiameter, kApolloChatAvatarDiameter);
+    att.image = ApolloChatAvatarImage(avatar, author, traitCollection);
+    att.bounds = ApolloChatAvatarBounds(author);
     return ApolloChatAvatarPrefixWithAttachment(att, text);
 }
 
@@ -1093,16 +1105,22 @@ static void ApolloChatSwapAvatarImageInCell(id scell, NSString *author, UIImage 
     if ([lab.text characterAtIndex:0] != 0xFFFC) return;   // header no longer ours
     NSTextAttachment *att = [lab.attributedText attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL];
     if (![att isKindOfClass:[NSTextAttachment class]]) return;
-    att.image = ApolloChatCircularAvatar(img, kApolloChatAvatarDiameter, lab.traitCollection);
-    att.bounds = CGRectMake(0, -4, kApolloChatAvatarDiameter, kApolloChatAvatarDiameter);
+    att.image = ApolloChatAvatarImage(img, author, lab.traitCollection);
+    att.bounds = ApolloChatAvatarBounds(author);
     lab.attributedText = [lab.attributedText copy];   // re-set to force a redraw
 }
 
 // Stamp the sender's avatar into the bubble header (next to the username).
 static void ApolloChatApplyAvatarToCell(id cell) {
-    if (!sShowUserAvatars) return;
     UILabel *label = ApolloChatMessageLabel(cell);
     if (!label || label.hidden || label.attributedText.length == 0) return;   // image cells hide the label
+    // A role holder's colored name and badge, before the avatar goes in front of them.
+    // Your own bubbles, on the right, are filled with the accent, where most role colors can't be read.
+    CGRect bubble = ApolloChatContainerView(cell).frame;
+    BOOL own = CGRectGetMinX(bubble) > CGRectGetWidth(((UIView *)cell).bounds) - CGRectGetMaxX(bubble);
+    NSAttributedString *styled = ApolloProfileRoleStyledHeader(label.attributedText, own);
+    if (styled != label.attributedText) label.attributedText = styled;
+    if (!sShowUserAvatars) return;
     NSString *author = ApolloChatAuthorFromLabel(label);
     if (author.length == 0) return;
     objc_setAssociatedObject(cell, &kApolloChatAvatarUserKey, author, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -1133,7 +1151,7 @@ static void ApolloChatApplyAvatarToCell(id cell) {
 
     // Prepend the avatar (real if cached, neutral placeholder otherwise).
     NSMutableAttributedString *m = [[NSMutableAttributedString alloc] init];
-    [m appendAttributedString:ApolloChatAvatarPrefix(cachedImg, label.attributedText, label.traitCollection)];
+    [m appendAttributedString:ApolloChatAvatarPrefix(cachedImg, author, label.attributedText, label.traitCollection)];
     [m appendAttributedString:label.attributedText];
     label.attributedText = m;
     if (cachedImg) return;
@@ -1348,12 +1366,13 @@ static NSCache<NSAttributedString *, NSMutableDictionary<NSString *, NSNumber *>
 // MessageLabel's layout: the paragraph style at index 0 (only if mutable, else a fresh one) with
 // word wrapping, applied to the whole string (-[MessageLabel setAttributedText:]); a TextKit 1
 // container with no line limit and zero line-fragment padding.
+// `roleHolder` is the author when they have a role: their name is then drawn with its badge.
 static CGFloat ApolloChatBubbleDrawnTextHeight(NSAttributedString *text, CGFloat width, BOOL avatarPrefix,
-                                               CGFloat measuredHeight) {
+                                               NSString *roleHolder, CGFloat measuredHeight) {
     if (text.length == 0 || width <= 0) return 0;
     NSCache *cache = ApolloChatDrawnHeightCache();
     NSMutableDictionary<NSString *, NSNumber *> *heights = [cache objectForKey:text];
-    NSString *key = [NSString stringWithFormat:@"%.2f|%d", width, avatarPrefix];
+    NSString *key = [NSString stringWithFormat:@"%.2f|%d|%ld", width, avatarPrefix, (long)ApolloProfileRoleForUsername(roleHolder)];
     NSNumber *cached = heights[key];
     if (cached) return cached.doubleValue;
 
@@ -1361,10 +1380,10 @@ static CGFloat ApolloChatBubbleDrawnTextHeight(NSAttributedString *text, CGFloat
     if (avatarPrefix) {
         // Same geometry as ApolloChatAvatarPrefix; the image itself doesn't affect layout.
         NSTextAttachment *att = [NSTextAttachment new];
-        att.bounds = CGRectMake(0, -4, kApolloChatAvatarDiameter, kApolloChatAvatarDiameter);
+        att.bounds = ApolloChatAvatarBounds(roleHolder);
         [drawn appendAttributedString:ApolloChatAvatarPrefixWithAttachment(att, text)];
     }
-    [drawn appendAttributedString:text];
+    [drawn appendAttributedString:roleHolder ? ApolloProfileRoleStyledHeader(text, NO) : text];
     id first = [drawn attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
     NSMutableParagraphStyle *style = [first isKindOfClass:[NSMutableParagraphStyle class]]
         ? [(NSMutableParagraphStyle *)first mutableCopy] : [NSMutableParagraphStyle new];
@@ -1391,6 +1410,15 @@ static CGFloat ApolloChatBubbleDrawnTextHeight(NSAttributedString *text, CGFloat
     return height;
 }
 
+// The header line with its badge, and what a ring adds to the avatar when `avatarOf` shows one.
+static CGFloat ApolloChatRoleHeaderWidth(NSAttributedString *text, NSString *avatarOf) {
+    NSAttributedString *styled = ApolloProfileRoleStyledHeader(text, NO);
+    NSUInteger end = [styled.string rangeOfString:@"\n"].location;
+    if (end != NSNotFound) styled = [styled attributedSubstringFromRange:NSMakeRange(0, end)];
+    CGFloat ring = avatarOf ? CGRectGetWidth(ApolloChatAvatarBounds(avatarOf)) - kApolloChatAvatarDiameter : 0;
+    return ceil(styled.size.width) + ring;
+}
+
 %hook NSAttributedString
 - (CGRect)boundingRectWithSize:(CGSize)size options:(NSStringDrawingOptions)options context:(NSStringDrawingContext *)context {
     // Process-wide and hot: everything outside a message list's own sizing pass stops here.
@@ -1402,8 +1430,14 @@ static CGFloat ApolloChatBubbleDrawnTextHeight(NSAttributedString *text, CGFloat
     // The calculator integral-rounds this rect, adds the label insets, and the flow-layout hooks
     // add the avatar widening; the label's text column is what remains of that width.
     BOOL avatarPrefix = sShowUserAvatars;
+    NSString *roleHolder = ApolloProfileRoleHeaderUsername(self);
+    if (roleHolder) {
+        // A short message's bubble is as wide as its header line, which now holds a badge too.
+        CGFloat header = ApolloChatRoleHeaderWidth(self, avatarPrefix ? roleHolder : nil);
+        measured.size.width = MAX(measured.size.width, MIN(header, size.width));
+    }
     CGFloat width = CGRectGetWidth(CGRectIntegral(measured)) + (avatarPrefix ? kApolloChatAvatarBubbleWidening : 0.0);
-    CGFloat drawnHeight = ApolloChatBubbleDrawnTextHeight(self, width, avatarPrefix, CGRectGetHeight(measured));
+    CGFloat drawnHeight = ApolloChatBubbleDrawnTextHeight(self, width, avatarPrefix, roleHolder, CGRectGetHeight(measured));
     if (drawnHeight <= 0) return measured;
     measured.size.height = drawnHeight;
     return measured;

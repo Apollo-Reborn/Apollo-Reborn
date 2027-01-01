@@ -19,6 +19,7 @@
 #import "ApolloChatRoomDirectory.h"
 #import "ApolloChatUnreadPoller.h"
 #import "ApolloCommon.h"
+#import "ApolloProfileRoles.h"
 #import "ApolloDuoRail.h"
 #import "ApolloDirectChatWeb.h"
 #import "ApolloState.h"
@@ -2966,13 +2967,13 @@ static void ApolloInboxCellApplyAvatar(id cellNode) {
     if (![cellView isKindOfClass:[UIView class]]) return;
     UIImageView *av = objc_getAssociatedObject(cellView, &kInboxAvatarKey);
 
-    if (!sShowUserAvatars) { if (av) av.hidden = YES; return; }   // toggle off — definitive hide
+    if (!sShowUserAvatars) { if (av) av.hidden = YES; ApolloProfileRoleRingPicture(av, nil); return; }   // toggle off — definitive hide
 
     NSString *identity = nil; id anchorBtn = nil;
     ApolloInboxIconKind kind = ApolloInboxResolveIdentity(cellNode, &identity, &anchorBtn);
 
     // Nothing resolvable (unsupported row, or the model isn't attached yet): don't show a stale image.
-    if (kind == ApolloInboxIconNone || identity.length == 0) { if (av) av.hidden = YES; return; }
+    if (kind == ApolloInboxIconNone || identity.length == 0) { if (av) av.hidden = YES; ApolloProfileRoleRingPicture(av, nil); return; }
 
     static const CGFloat d = 20.0, gap = 6.0;
     if (!av) {
@@ -2993,6 +2994,7 @@ static void ApolloInboxCellApplyAvatar(id cellNode) {
     CGFloat ax = frameOK ? bf.origin.x - d - gap : 12.0;
     CGFloat ay = frameOK ? bf.origin.y + (bf.size.height - d) / 2.0 : cellView.bounds.size.height - 27.0;
     av.frame = CGRectMake(ax, ay, d, d);
+    ApolloProfileRoleRingPicture(av, kind == ApolloInboxIconSubreddit ? nil : identity);
 
     // Composite identity key so a recycled cell that flipped user<->subreddit can't paint a stale image.
     NSString *idKey = [NSString stringWithFormat:@"%@:%@", kind == ApolloInboxIconSubreddit ? @"r" : @"u", identity];
