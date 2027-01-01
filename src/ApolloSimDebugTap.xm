@@ -44,6 +44,7 @@
 #import "ApolloProfileEditorWebViewController.h"
 #import "ApolloTranslation.h"
 #import "ApolloWebTextDecoding.h"
+#import "ApolloWhatsNew.h"
 #import "ApolloWebJSON.h"
 #import "ApolloWebJSONRoutes.h"
 #import "ApolloState.h"
@@ -3680,6 +3681,11 @@ static void ApolloSimDebugTapNotification(CFNotificationCenterRef center, void *
             extern void ApolloDevvitDebugToggle(NSString *which, BOOL on);
             NSArray *parts = [[contents substringFromIndex:13] componentsSeparatedByString:@" "];
             if (parts.count >= 2) ApolloDevvitDebugToggle(parts[0], [parts[1] isEqualToString:@"on"]);
+            return;
+        }
+        // "whatsnew": open this version's What's New sheet, as Settings does.
+        if ([contents hasPrefix:@"whatsnew"]) {
+            ApolloWhatsNewPresent();
             return;
         }
         // "memwarn": simulate a memory warning in-process.

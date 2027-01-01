@@ -90,6 +90,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNewHalloween.m \
     $(SRC_DIR)/ApolloWhatsNewSnow.m \
     $(SRC_DIR)/ApolloWhatsNewChristmas.m \
+    $(SRC_DIR)/ApolloWhatsNewNewYear.m \
     $(SRC_DIR)/ApolloSnow.m \
     $(SRC_DIR)/ApolloHolidaySnow.xm \
     $(SRC_DIR)/ApolloRebornThemes.m \
