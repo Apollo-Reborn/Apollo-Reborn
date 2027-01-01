@@ -73,6 +73,26 @@
 // ("preventing the pixel pal menu from opening with any media or website open
 // should fix everything") and is a strict superset of Apollo's intended
 // behaviour (the menu is already meant to be unreachable while media is open).
+//
+// --- Toys taken away mid-game (issues #1998, #1999) ---
+// Feeding the pal, starting a game or going back to idle all change the scene's
+// state, and every change first clears the pal's actions and removes each toy
+// from the window (sub_10004c110 → sub_10004c320). Apollo drives its toys with
+// +[UIView animateWithDuration:delay:options:animations:completion:] chains, and
+// removing a view ends its animations early, which still runs their completions.
+// Apollo ignores the finished flag, so the old game carries on without its toy:
+//   - Ball: each roll's completion (sub_100051f8c) sends the pal after the ball
+//     and rolls it again, and the last one (sub_1000521a0) drops the ball with a
+//     new UIDynamicAnimator (sub_100052964). addBehavior: raises for an item
+//     that isn't inside the reference view, so feeding the pal while the ball
+//     was on its last roll crashed.
+//   - Heart: its fade's completion (sub_1000557fc) puts the pal back to idle.
+//     Starting a game while a heart was still up let the old heart take the new
+//     ball away a second or two later.
+// Fix: an animation that moved a toy doesn't run its completion once that toy
+// has left the window. Whatever took the toy away has already set up what comes
+// next. A toy that is still there, or that its own completion removes, is
+// handled exactly as before.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -263,6 +283,67 @@ static UIDynamicAnimator *ApolloDuoPalToyAnimatorForAddedBehavior(UIDynamicAnima
     return actual;
 }
 
+#pragma mark - Toys taken away mid-game (#1998, #1999)
+
+// How many toys exist, in the window or not: a removed ball is kept alive by the
+// blocks of the game it was in, and those are what needs watching. Counted by an
+// object each toy owns, so the count drops when the toy is freed. Main thread only.
+static NSUInteger sPalLiveToyCount = 0;
+
+@interface ApolloPalToyToken : NSObject
+@end
+@implementation ApolloPalToyToken
+- (instancetype)init {
+    if ((self = [super init])) sPalLiveToyCount++;
+    return self;
+}
+- (void)dealloc {
+    sPalLiveToyCount--;
+}
+@end
+
+static char kApolloPalToyTokenKey;
+
+static void ApolloPalTrackToy(UIView *toy) {
+    if (objc_getAssociatedObject(toy, &kApolloPalToyTokenKey)) return;
+    objc_setAssociatedObject(toy, &kApolloPalToyTokenKey, [ApolloPalToyToken new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The toy changed by the animation block that is running right now, if any.
+static BOOL sPalNotingAnimatedToy = NO;
+static UIView *sPalAnimatedToy = nil;
+
+static void ApolloPalNoteAnimatedToy(UIView *toy) {
+    if (sPalNotingAnimatedToy) sPalAnimatedToy = toy;
+}
+
+// Wraps one animation's blocks so that its completion is dropped if the toy it
+// moved has left the window by then. An animation that moves no toy, or whose toy
+// is still there, keeps its completion, finished or not.
+static void ApolloPalGuardToyAnimation(void (^__strong *animations)(void), void (^__strong *completion)(BOOL)) {
+    void (^apolloAnimations)(void) = *animations;
+    void (^apolloCompletion)(BOOL) = *completion;
+    __block UIView *toy = nil;
+    *animations = ^{
+        // Saved and restored in case an animation block starts another one.
+        BOOL outerNoting = sPalNotingAnimatedToy;
+        UIView *outerToy = sPalAnimatedToy;
+        sPalNotingAnimatedToy = YES;
+        sPalAnimatedToy = nil;
+        apolloAnimations();
+        toy = sPalAnimatedToy;
+        sPalNotingAnimatedToy = outerNoting;
+        sPalAnimatedToy = outerToy;
+    };
+    *completion = ^(BOOL finished) {
+        if (toy && !toy.window) {
+            ApolloLog(@"[PixelPals] toy %p was taken away mid-animation, not continuing its old game (#1998)", toy);
+            return;
+        }
+        apolloCompletion(finished);
+    };
+}
+
 %hook UIDynamicAnimator
 - (void)addBehavior:(UIDynamicBehavior *)behavior {
     UIDynamicAnimator *actual = ApolloDuoPalToyAnimatorForAddedBehavior((UIDynamicAnimator *)self, behavior);
@@ -290,6 +371,34 @@ static UIDynamicAnimator *ApolloDuoPalToyAnimatorForAddedBehavior(UIDynamicAnima
     BOOL stagedToy = ApolloDuoPalToyStageInfoForView(parent).toy == (UIView *)self;
     %orig;
     if (stagedToy && parent.subviews.count == 0) [parent removeFromSuperview];
+}
+
+// What Apollo's toy animations change: the ball's rolls and nudge (and a heart's
+// steps) set the frame, the ball's spin the transform, a heart's fade the alpha.
+- (void)setFrame:(CGRect)frame {
+    ApolloPalNoteAnimatedToy((UIView *)self);
+    %orig;
+}
+- (void)setTransform:(CGAffineTransform)transform {
+    ApolloPalNoteAnimatedToy((UIView *)self);
+    %orig;
+}
+- (void)setAlpha:(CGFloat)alpha {
+    ApolloPalNoteAnimatedToy((UIView *)self);
+    %orig;
+}
+%end
+
+// Every UIView animation in the app comes through here. With no toy around,
+// which is nearly always, it costs one comparison.
+%hook UIView
++ (void)animateWithDuration:(NSTimeInterval)duration delay:(NSTimeInterval)delay options:(UIViewAnimationOptions)options animations:(void (^)(void))animations completion:(void (^)(BOOL finished))completion {
+    if (sPalLiveToyCount == 0 || !animations || !completion || !NSThread.isMainThread) {
+        %orig;
+        return;
+    }
+    ApolloPalGuardToyAnimation(&animations, &completion);
+    %orig(duration, delay, options, animations, completion);
 }
 %end
 
@@ -963,6 +1072,8 @@ static BOOL ApolloPixelPalsBlockedByModal(UIWindow *window) {
             view.frame = f;
         }
     }
+    Class toyCls = ApolloClassPixelPalAddedSceneElementImageView;
+    if (toyCls && [view isKindOfClass:toyCls]) ApolloPalTrackToy(view);
     UIView *addedView = ApolloDuoPalStageAddedToy(window, view);
     %orig(addedView);
     if ([NSStringFromClass(view.class) isEqualToString:@"Apollo.PixelPalView"] ||

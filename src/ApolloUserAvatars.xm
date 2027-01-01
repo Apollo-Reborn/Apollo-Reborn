@@ -21,6 +21,7 @@
 #import "ApolloUserProfileCache.h"
 #import "ApolloSubredditInfoCache.h"
 #import "ApolloBannedProfile.h"
+#import "ApolloProfileRoles.h"
 #import "ApolloProfileSocialLinks.h"
 #import "ApolloBadgeBookStrip.h"
 #import "ApolloAccountCredentials.h"
@@ -232,6 +233,10 @@ static const void *kApolloProfileTabAvatarImageMarkerKey = &kApolloProfileTabAva
 @property(nonatomic, strong) UIButton *aboutToggleButton;
 @property(nonatomic, strong) ApolloProfileSocialLinksView *socialLinksView;
 @property(nonatomic, strong) ApolloBadgeBookStripView *badgeBookView;
+// The marks on a role holder's profile (ApolloProfileRoles.h). Any change to this
+// header's layout has to keep feeding it: username, rowHeight in every measure, and
+// -layout after the frames are set.
+@property(nonatomic, strong) ApolloProfileRoleDecoration *roleDecoration;
 // Glass stat cards (post karma / comment karma / account age). `statCards` holds
 // the visible subset in display order; cards with no data stay hidden and out of
 // the row, so the layout centres however many actually have values.
@@ -689,6 +694,16 @@ static NSString *ApolloProfileSettingsPreviewYearClubTitle(NSTimeInterval create
         };
         [self addSubview:_badgeBookView];
 
+        _roleDecoration = [[ApolloProfileRoleDecoration alloc] initWithHeader:self
+            nameLabel:_displayNameLabel handleLabel:_usernameLabel
+            avatarView:_avatarBorderView snoovatarView:_snoovatarImageView];
+        _roleDecoration.changedBlock = ^{
+            ApolloProfileHeaderView *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.contentGeneration++;
+            if (strongSelf.heightInvalidationBlock) strongSelf.heightInvalidationBlock();
+        };
+
         // Glass stat cards. Created up front (hidden) and populated in applyProfileInfo.
         // Tappable (issue #797): stock Apollo's karma/age text opened a detail
         // popup with the exact counts; the cards replaced that text, so they
@@ -784,6 +799,7 @@ static NSString *ApolloProfileSettingsPreviewYearClubTitle(NSTimeInterval create
     self.displayNameLabel.textColor = [UIColor labelColor];
     self.usernameLabel.textColor = [UIColor secondaryLabelColor];
     self.aboutLabel.textColor = [UIColor labelColor];
+    [self.roleDecoration refreshAppearance];
     [self apollo_updateActionButtonColors];
     // Now that every font in the header genuinely scales, a text-size change moves
     // real geometry (label heights, pill heights, the bio's line count) — so the
@@ -1112,7 +1128,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
 // Y of the other-user action row (Follow / Message): right below the name/username
 // stack, above the body. Only meaningful when showsUserActions is YES.
 - (CGFloat)apollo_actionsYForLayout:(ApolloIdentityHeaderLayout)identity {
-    CGFloat lifted = identity.bodyY - [self apollo_subnameLiftForLayout:identity];
+    CGFloat lifted = identity.bodyY - [self apollo_subnameLiftForLayout:identity] + self.roleDecoration.rowHeight;
     // apollo_subnameLiftForLayout: assumes the subname row is the layout's
     // bottom-most element, which holds in the centered/stacked Immersive
     // layout (avatar sits above name/subname) but not in Classic's inline
@@ -1359,8 +1375,8 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     identity.subnameFrame.size.width = identity.nameFrame.size.width;
     BOOL snoo = sProfileAvatarStyle == 0 && self.snoovatarImageView.image != nil;
     CGRect snooFrame = CGRectInset(identity.avatarFrame, -10, -10);
-    CGFloat nameBottom = self.usernameLabel.hidden ? CGRectGetMaxY(identity.nameFrame)
-        : CGRectGetMaxY(identity.subnameFrame);
+    CGFloat nameBottom = (self.usernameLabel.hidden ? CGRectGetMaxY(identity.nameFrame)
+        : CGRectGetMaxY(identity.subnameFrame)) + self.roleDecoration.rowHeight;
     CGFloat identityBottom = MAX(nameBottom, CGRectGetMaxY(snoo ? snooFrame : identity.avatarFrame));
     CGFloat socialHeight = [self apollo_socialHeightForBodyWidth:identity.bodyWidth];
     CGRect socialFrame = CGRectMake(identity.bodyX, identityBottom + ApolloProfileClassicRowBottomGap,
@@ -1433,7 +1449,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
 - (CGFloat)duoHeaderHeightForWidth:(CGFloat)width {
     // The same dashboard owns navigation for all three styles; only its
     // identity header changes. Native keeps Apollo's plain name and stats.
-    if (!sShowDetailedProfiles) return self.showsUserActions ? 224 : 176;
+    if (!sShowDetailedProfiles) return (self.showsUserActions ? 224 : 176) + self.roleDecoration.rowHeight;
     if (!sProfileHeaderImmersive) {
         return [self apollo_layoutDuoCompactForWidth:width apply:NO];
     }
@@ -1441,7 +1457,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     CGFloat socialHeight = [self apollo_socialHeightForBodyWidth:socialWidth];
     BOOL hasSubname = !self.usernameLabel.hidden && self.usernameLabel.text.length > 0;
     CGFloat groupTop = self.showsUserActions ? 76 : 108;
-    CGFloat identityBottom = groupTop + 34 + (hasSubname ? 24 : 0)
+    CGFloat identityBottom = groupTop + 34 + (hasSubname ? 24 : 0) + self.roleDecoration.rowHeight
         + (socialHeight > 0 ? 10 + socialHeight : 0);
     CGFloat contentBottom = MAX(groupTop + 108, identityBottom);
     if (self.showsUserActions) contentBottom += 12 + ApolloProfileActionsRowHeight();
@@ -1450,6 +1466,11 @@ static UIFont *ApolloProfileClassicNameFont(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    [self apollo_layoutContent];
+    [self.roleDecoration layout];
+}
+
+- (void)apollo_layoutContent {
     // Cheap and idempotent (font/alignment only, no frame writes) — reapplied
     // every pass so a live density toggle updates text styling immediately,
     // without needing the header view to be torn down and recreated.
@@ -1495,7 +1516,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
         CGFloat socialWidth = native ? nameWidth : ApolloProfileDuoImmersiveSocialWidth(width, self.safeAreaInsets.right);
         CGFloat socialHeight = native ? 0 : [self apollo_socialHeightForBodyWidth:socialWidth];
         BOOL hasSubname = !self.usernameLabel.hidden && self.usernameLabel.text.length > 0;
-        CGFloat nameHeight = 34 + (hasSubname ? 24 : 0);
+        CGFloat nameHeight = 34 + (hasSubname ? 24 : 0) + self.roleDecoration.rowHeight;
         CGFloat groupTop = native ? 100 : (self.showsUserActions ? 76 : 108);
         CGRect avatar = CGRectMake(identityX, groupTop, avatarSize, avatarSize);
         self.avatarBorderView.frame = avatar;
@@ -1568,7 +1589,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
             CGFloat availableWidth = MAX(0, sidebarWidth - 20 - nameX);
             CGFloat messageWidth = MIN(44, availableWidth);
             CGFloat followWidth = MAX(0, availableWidth - messageWidth - ApolloProfileActionsButtonGap);
-            CGFloat actionY = native ? 150 : MAX(CGRectGetMaxY(avatar), socialHeight > 0
+            CGFloat actionY = native ? 150 + self.roleDecoration.rowHeight : MAX(CGRectGetMaxY(avatar), socialHeight > 0
                 ? CGRectGetMaxY(self.socialLinksView.frame) : groupTop + nameHeight) + 12;
             self.followButton.frame = CGRectMake(nameX, actionY, followWidth, actionHeight);
             self.messageButton.frame = CGRectMake(nameX + followWidth + ApolloProfileActionsButtonGap,
@@ -1832,6 +1853,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     }
     BOOL displayMatchesUsername = normalizedDisplay.length > 0 && ApolloAvatarUsernameMatches(normalizedDisplay, username);
 
+    self.roleDecoration.username = self.settingsPreviewMode ? nil : username;
     self.displayNameLabel.text = displayName.length > 0 ? displayName : nil;
     self.usernameLabel.text = (!displayMatchesUsername && username.length > 0) ? [@"u/" stringByAppendingString:username] : nil;
     NSString *aboutText = info.aboutText.length > 0 ? info.aboutText : nil;
@@ -2683,10 +2705,15 @@ static NSAttributedString *ApolloAttributedTextByPrependingAvatar(NSAttributedSt
     CGFloat avatarDiameter = MIN(preferredDiameter, MIN(lineHeightCap, MAX(minDiameter, fontScaledDiameter)));
 
     NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
-    attachment.image = ApolloAvatarImageForInfo(info, avatarImage, decoratorImage, avatarDiameter);
+    BOOL polygonAvatar = info.hasSnoovatar || ApolloAvatarHasFrame(info);
+    CGFloat ringOutset = 0.0;
+    attachment.image = ApolloProfileRoleRingedAvatar(
+        ApolloAvatarImageForInfo(info, avatarImage, decoratorImage, avatarDiameter), username,
+        ^UIBezierPath *(CGRect rect) { return ApolloUserAvatarClipPath(rect, polygonAvatar); }, &ringOutset);
     // Center the avatar on the cap-height midline of the surrounding text.
     CGFloat yOffset = (capHeight - avatarDiameter) / 2.0;
-    attachment.bounds = CGRectMake(0.0, yOffset, avatarDiameter, avatarDiameter);
+    attachment.bounds = CGRectInset(CGRectMake(0.0, yOffset, avatarDiameter, avatarDiameter), -ringOutset, -ringOutset);
+    attachment.bounds = CGRectOffset(attachment.bounds, ringOutset, 0.0);
 
     NSDictionary *baseAttributes = [baseText attributesAtIndex:attrIndex effectiveRange:nil] ?: @{};
 
@@ -4384,8 +4411,10 @@ static void ApolloProfileInstallOrUpdateHeader(id viewControllerObject) {
     // (Independent of sShowUserAvatars, which only governs the inline username avatars.)
     if (!sShowDetailedProfiles) {
         ApolloProfileRemoveHeader(viewControllerObject, tableView);
+        ApolloProfileRoleUpdatePlainHeader(tableView, ApolloUsernameFromProfileViewController(viewController));
         return;
     }
+    ApolloProfileRoleUpdatePlainHeader(tableView, nil);
 
     ApolloProfileHeaderView *header = objc_getAssociatedObject(viewControllerObject, kApolloProfileHeaderViewKey);
     UIView *wrappedHeader = objc_getAssociatedObject(viewControllerObject, kApolloProfileWrappedHeaderKey);

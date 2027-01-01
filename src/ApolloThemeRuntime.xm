@@ -5,6 +5,7 @@
 #import "ApolloClassicBarTheme.h"
 #import "ApolloCommon.h"
 #import "ApolloHolidayButtons.h"
+#import "ApolloProfileRoles.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import <CoreText/CoreText.h>
@@ -870,6 +871,7 @@ static NSAttributedString *NavigationTitleAttributedText(NSAttributedString *sou
     NSMutableAttributedString *colored = [base mutableCopy];
     [colored addAttribute:NSForegroundColorAttributeName value:primaryColor
                     range:NSMakeRange(0, colored.length)];
+    ApolloProfileRoleRepaintName(colored);   // a message thread's title can name a role holder
     return colored;
 }
 
@@ -1021,6 +1023,8 @@ static void ApplyThemeToNavigationTitleContent(UIView *view, ApolloThemeFont tar
         for (NSNumber *state in sources.allKeys) {
             id source = sources[state];
             if (source == NSNull.null) continue;
+            // The kept copy can be older than a message thread's role badge, so it's marked here too.
+            source = ApolloProfileRoleButtonTitle(button, source);
             NSAttributedString *themed = NavigationTitleAttributedText(source, button, primaryColor);
             if ([themed isEqualToAttributedString:[button attributedTitleForState:state.unsignedIntegerValue]]) continue;
             sNavigationButtonTitleAssignmentBypass++;
@@ -2146,6 +2150,7 @@ void ApolloThemeRuntimeInvalidate(void) {
         %orig(title, state);
         return;
     }
+    title = ApolloProfileRoleButtonTitle(self, title);
     // Capture both title lines before attachment so retheming uses the raw source.
     if (ApolloNeutralNavigationTitle(self)) {
         %orig(NavigationTitleAttributedText(title, self, ApolloNavigationChromeColor()), state);

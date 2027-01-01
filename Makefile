@@ -185,6 +185,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloUserAvatars.xm \
     $(SRC_DIR)/ApolloScrapeWebView.m \
     $(SRC_DIR)/ApolloProfileSocialLinks.m \
+    $(SRC_DIR)/ApolloProfileRoles.m \
+    $(SRC_DIR)/ApolloProfileRolesBylines.xm \
     $(SRC_DIR)/ApolloBadgeBookCatalog.m \
     $(SRC_DIR)/ApolloBadgeBookScraper.m \
     $(SRC_DIR)/ApolloBadgeBookViewController.m \

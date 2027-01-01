@@ -1,6 +1,7 @@
 #import "ApolloCommon.h"
 #import "ApolloClasses.h"
 #import "ApolloExecutableSDK.h"
+#import "ApolloProfileRoles.h"
 #import "fishhook.h"
 #import <objc/runtime.h>
 #include <dlfcn.h>
@@ -22,7 +23,8 @@ static ApolloStringBridgeFn sStringBridge;
 static uintptr_t sResolverSites[3];
 
 static BOOL ApolloIsMaintainerUsername(NSString *username) {
-    if (!username) return NO;
+    // A profile role has colors of its own.
+    if (!username || ApolloProfileRoleForUsername(username) != ApolloProfileRoleNone) return NO;
     static NSString *const names[] = {
         @"ClydeDroid", @"corderjones", @"DeltAndy",
         @"iChopPryde", @"IllIIllIllIllII", @"musiquorum"
