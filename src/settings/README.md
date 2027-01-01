@@ -32,7 +32,7 @@ Settings → Apollo Reborn → Language shows the whole app in another language,
 
 1. `python3 scripts/localization/new_strings.py apollo-reborn/main` lists what your branch adds. Add the ones that show on screen to `AppLanguage-en.json`, and drop keys whose text is gone.
 2. Text that changes is a placeholder: `{0}` for words, `{#0}` for a number (`"{#0} comments in r/{1}"` for `%lu comments in r/%@`). A sentence built from two strings is found piece by piece.
-3. Add translations if you can. A key a language doesn't have stays in English, so a missing one never blocks a PR. A number that changes the noun takes plural forms: `{"one": "{#0} Kommentar", "other": "{#0} Kommentare"}` (Russian and Polish also need `few` and `many`).
+3. Add translations if you can. A key a language doesn't have stays in English, so a missing one doesn't block a PR, unless a line like `Show {0}` would translate half of it (the test in step 4 names those). A number that changes the noun takes plural forms: `{"one": "{#0} Kommentar", "other": "{#0} Kommentare"}` (Russian and Polish also need `few` and `many`).
 4. `tests/run_app_language_tests.sh` checks every file: known keys, the same placeholders, the plural forms.
 
 A label that shows Reddit's words (a title, a username, a subreddit) must not be translated: mark it with `ApolloSpellingSetExcluded(label, YES)`, or list a Texture node in `ApolloUserContentNodes()`. To find gaps in the simulator, launch with `SIMCTL_CHILD_APOLLO_APP_LANGUAGE=pseudo`, which puts `[brackets]` around everything that is translated.
