@@ -295,6 +295,41 @@ static char kApolloDuoFoldAnchorKey;
 }
 @end
 
+// An anchored list is a table, or the collection view of a message thread.
+static BOOL ApolloDuoAnchorIsThread(UIScrollView *list) { return [list isKindOfClass:UICollectionView.class]; }
+
+static NSArray<NSIndexPath *> *ApolloDuoAnchorVisiblePaths(UIScrollView *list) {
+    if (!ApolloDuoAnchorIsThread(list)) return ((UITableView *)list).indexPathsForVisibleRows;
+    return [((UICollectionView *)list).indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)];
+}
+
+static BOOL ApolloDuoAnchorHasRow(UIScrollView *list, NSIndexPath *path) {
+    if (!ApolloDuoAnchorIsThread(list)) return path.section < ((UITableView *)list).numberOfSections
+        && path.row < [(UITableView *)list numberOfRowsInSection:path.section];
+    return path.section < ((UICollectionView *)list).numberOfSections
+        && path.item < [(UICollectionView *)list numberOfItemsInSection:path.section];
+}
+
+static CGRect ApolloDuoAnchorRowRect(UIScrollView *list, NSIndexPath *path) {
+    if (!ApolloDuoAnchorIsThread(list)) return [(UITableView *)list rectForRowAtIndexPath:path];
+    return [(UICollectionView *)list layoutAttributesForItemAtIndexPath:path].frame;
+}
+
+static NSInteger ApolloDuoAnchorMessageCount(UIScrollView *list) {
+    return ApolloDuoAnchorIsThread(list) ? ((UICollectionView *)list).numberOfSections : 0;
+}
+
+static CGFloat ApolloDuoAnchorMaximumOffset(UIScrollView *list) {
+    return MAX(-list.adjustedContentInset.top,
+               list.contentSize.height - list.bounds.size.height + list.adjustedContentInset.bottom);
+}
+
+// Where the last fold left a message thread: its anchor, and the offset and content height
+// it came to rest at. The open display can show the whole end of a thread, or all of it, so
+// the row the reader was on can't always come to the top there. While nothing has moved
+// since, folding back uses that same row again instead of whatever is at the top now.
+static char kApolloDuoThreadRestKey;
+
 static void ApolloDuoCollectVisibleTables(UIView *view, NSMutableArray<UITableView *> *tables, NSUInteger depth) {
     if (!view || view.hidden || view.alpha < 0.01 || depth > 24) return;
     if (ApolloClassASTableView && [view isKindOfClass:ApolloClassASTableView]) {
@@ -314,51 +349,72 @@ static NSArray<UITableView *> *ApolloDuoFoldAnchorTables(UITabBarController *tab
     return tables;
 }
 
-static void ApolloDuoCaptureFoldAnchor(UITableView *table) {
-    if (!table.window || table.indexPathsForVisibleRows.count == 0) return;
-    CGFloat visibleTop = table.contentOffset.y + table.adjustedContentInset.top;
-    NSArray<NSIndexPath *> *paths = table.indexPathsForVisibleRows;
+static void ApolloDuoKeepFoldAnchor(UIScrollView *list, NSArray *anchor) {
+    objc_setAssociatedObject(list, &kApolloDuoFoldAnchorKey, anchor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // UIKit ignores a target-action pair that is already registered.
+    [list.panGestureRecognizer addTarget:[ApolloDuoFoldAnchorDragObserver shared]
+                                  action:@selector(panChanged:)];
+}
+
+static void ApolloDuoCaptureFoldAnchor(UIScrollView *list) {
+    NSArray<NSIndexPath *> *paths = list.window ? ApolloDuoAnchorVisiblePaths(list) : nil;
+    if (paths.count == 0) return;
+    NSArray *rest = objc_getAssociatedObject(list, &kApolloDuoThreadRestKey);
+    if (rest && fabs(list.contentOffset.y - [rest[1] doubleValue]) < 0.5
+        && fabs(list.contentSize.height - [rest[2] doubleValue]) < 0.5) {
+        // A new array: passes and expiry tell one fold's anchor from the next by identity.
+        ApolloDuoKeepFoldAnchor(list, [NSMutableArray arrayWithArray:rest[0]]);
+        return;
+    }
+    CGFloat visibleTop = list.contentOffset.y + list.adjustedContentInset.top;
+    // A thread is drawn upside down: it starts at its newest message and ends at its
+    // oldest. One scrolled to its end stays there, as a list at its start does (below);
+    // one that fits on screen is at both, and its newest message counts.
+    BOOL atEnd = ApolloDuoAnchorIsThread(list) && visibleTop > 0.5
+        && list.contentOffset.y >= ApolloDuoAnchorMaximumOffset(list) - 1.0;
     // A table at its top stays there. Its first row can be hidden (the thread's
     // media row beside the Post & Comments column has no height), and the next
     // one would come back scrolled up to the edge.
-    BOOL atTop = visibleTop <= 0.5 && [table numberOfRowsInSection:0] > 0;
-    if (atTop) paths = @[[NSIndexPath indexPathForRow:0 inSection:0]];
+    NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:0];
+    BOOL atTop = visibleTop <= 0.5 && ApolloDuoAnchorHasRow(list, first);
+    if (atTop) paths = @[first];
     for (NSIndexPath *path in paths) {
-        CGRect rect = [table rectForRowAtIndexPath:path];
+        CGRect rect = ApolloDuoAnchorRowRect(list, path);
         if (!atTop && CGRectGetMaxY(rect) <= visibleTop) continue;
         // Store the offset as a fraction of the row so a row that rewraps to
         // a different height keeps the same part on screen. A grouped table
         // can also rest on the header above its first row: keep that lead-in.
         CGFloat fraction = rect.size.height > 0.0 ? (visibleTop - CGRectGetMinY(rect)) / rect.size.height : 0.0;
         CGFloat lead = MAX(0.0, CGRectGetMinY(rect) - visibleTop);
-        objc_setAssociatedObject(table, &kApolloDuoFoldAnchorKey,
-            @[path, @(MAX(0.0, MIN(1.0, fraction))), @(lead)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        // UIKit ignores a target-action pair that is already registered.
-        [table.panGestureRecognizer addTarget:[ApolloDuoFoldAnchorDragObserver shared]
-                                       action:@selector(panChanged:)];
+        ApolloDuoKeepFoldAnchor(list, @[path, @(MAX(0.0, MIN(1.0, fraction))), @(lead), @(atEnd), @(ApolloDuoAnchorMessageCount(list))]);
         return;
     }
 }
 
-static void ApolloDuoRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
-    NSArray *anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
-    if (finalPass) objc_setAssociatedObject(table, &kApolloDuoFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (anchor.count != 3 || !table.window || table.dragging || table.decelerating || table.tracking) return;
+static void ApolloDuoRestoreFoldAnchor(UIScrollView *list, BOOL finalPass) {
+    NSArray *anchor = objc_getAssociatedObject(list, &kApolloDuoFoldAnchorKey);
+    if (finalPass) objc_setAssociatedObject(list, &kApolloDuoFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (anchor.count != 5 || !list.window || list.dragging || list.decelerating || list.tracking) return;
     NSIndexPath *path = anchor[0];
-    if (path.section >= table.numberOfSections || path.row >= [table numberOfRowsInSection:path.section]) return;
+    // A message sent or received meanwhile moved the thread's rows, and Apollo scrolls to it.
+    if (!ApolloDuoAnchorHasRow(list, path) || [anchor[4] integerValue] != ApolloDuoAnchorMessageCount(list)) return;
     SEL commit = @selector(waitUntilAllUpdatesAreCommitted);
-    if ([table respondsToSelector:commit]) ((void (*)(id, SEL))objc_msgSend)(table, commit);
-    [table layoutIfNeeded];
-    CGRect rect = [table rectForRowAtIndexPath:path];
+    if ([list respondsToSelector:commit]) ((void (*)(id, SEL))objc_msgSend)(list, commit);
+    [list layoutIfNeeded];
+    CGRect rect = ApolloDuoAnchorRowRect(list, path);
     CGFloat offset = CGRectGetMinY(rect) + rect.size.height * [anchor[1] doubleValue] - [anchor[2] doubleValue]
-        - table.adjustedContentInset.top;
-    CGFloat minimum = -table.adjustedContentInset.top;
-    CGFloat maximum = MAX(minimum, table.contentSize.height - table.bounds.size.height + table.adjustedContentInset.bottom);
-    offset = MIN(maximum, MAX(minimum, offset));
-    if (fabs(offset - table.contentOffset.y) < 0.5) return;
+        - list.adjustedContentInset.top;
+    CGFloat minimum = -list.adjustedContentInset.top;
+    CGFloat maximum = ApolloDuoAnchorMaximumOffset(list);
+    offset = [anchor[3] boolValue] ? maximum : MIN(maximum, MAX(minimum, offset));
+    if (finalPass && ApolloDuoAnchorIsThread(list)) {
+        objc_setAssociatedObject(list, &kApolloDuoThreadRestKey, @[anchor, @(offset), @(list.contentSize.height)],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (fabs(offset - list.contentOffset.y) < 0.5) return;
     ApolloLog(@"[DuoRail] fold anchor: row %ld.%ld offset %.1f -> %.1f%@", (long)path.section, (long)path.row,
-              table.contentOffset.y, offset, finalPass ? @" (final)" : @"");
-    [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
+              list.contentOffset.y, offset, finalPass ? @" (final)" : @"");
+    [list setContentOffset:CGPointMake(list.contentOffset.x, offset) animated:NO];
 }
 
 // Restore the saved row now and again a moment later, once media cards have
@@ -410,8 +466,8 @@ static void ApolloDuoRestoreBackgroundFoldAnchors(void) {
     ApolloDuoRunFoldAnchorPasses(ApolloDuoFoldAnchorsOf(tables));
 }
 
-// The same anchor for a table another module re-hosts on a fold (an open thread
-// and the Settings pages, ApolloDuoSplitView).
+// The same anchor for a list another module re-hosts on a fold (an open thread and
+// the Settings and Inbox pages, ApolloDuoSplitView).
 //
 // An unfold can reach the app as a safe-area change one layout pass before the
 // size change (it does in the Duo simulator), and UITableView drops its
@@ -423,20 +479,20 @@ static void ApolloDuoRestoreBackgroundFoldAnchors(void) {
 // pull a later fold back to an old position.
 static char kApolloDuoEarlyFoldAnchorKey;
 
-void ApolloDuoRailCaptureFoldAnchor(UITableView *table, BOOL early) {
-    id anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+void ApolloDuoRailCaptureFoldAnchor(UIScrollView *list, BOOL early) {
+    id anchor = objc_getAssociatedObject(list, &kApolloDuoFoldAnchorKey);
     if (anchor && early) return;
     if (!anchor) {
-        if (early && (table.dragging || table.decelerating || table.tracking)) return;
-        ApolloDuoCaptureFoldAnchor(table);
-        anchor = objc_getAssociatedObject(table, &kApolloDuoFoldAnchorKey);
+        if (early && (list.dragging || list.decelerating || list.tracking)) return;
+        ApolloDuoCaptureFoldAnchor(list);
+        anchor = objc_getAssociatedObject(list, &kApolloDuoFoldAnchorKey);
     }
     // The fold takes an early anchor over, which ends its expiry.
-    objc_setAssociatedObject(table, &kApolloDuoEarlyFoldAnchorKey, early ? anchor : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, &kApolloDuoEarlyFoldAnchorKey, early ? anchor : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!early || !anchor) return;
-    __weak UITableView *weakTable = table;
+    __weak UIScrollView *weakList = list;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UITableView *held = weakTable;
+        UIScrollView *held = weakList;
         if (!held || objc_getAssociatedObject(held, &kApolloDuoEarlyFoldAnchorKey) != anchor) return;
         objc_setAssociatedObject(held, &kApolloDuoEarlyFoldAnchorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (objc_getAssociatedObject(held, &kApolloDuoFoldAnchorKey) == anchor)
@@ -447,13 +503,13 @@ void ApolloDuoRailCaptureFoldAnchor(UITableView *table, BOOL early) {
 // A grouped table measures a footer or row only once it is in view, so putting
 // the row back can bring one in that then pushes the row away again: repeat
 // until the row rests where it was.
-void ApolloDuoRailRestoreFoldAnchor(UITableView *table, BOOL finalPass) {
+void ApolloDuoRailRestoreFoldAnchor(UIScrollView *list, BOOL finalPass) {
     for (NSUInteger pass = 0; pass < 3; pass++) {
-        CGFloat before = table.contentOffset.y;
-        ApolloDuoRestoreFoldAnchor(table, NO);
-        if (fabs(table.contentOffset.y - before) < 0.5) break;
+        CGFloat before = list.contentOffset.y;
+        ApolloDuoRestoreFoldAnchor(list, NO);
+        if (fabs(list.contentOffset.y - before) < 0.5) break;
     }
-    if (finalPass) ApolloDuoRestoreFoldAnchor(table, YES);
+    if (finalPass) ApolloDuoRestoreFoldAnchor(list, YES);
 }
 
 // Apollo moves the comments jump button from scroll handling after the

@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 @interface NSIndexPath (DuoFoldAnchorTests)
 + (instancetype)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
 @property(nonatomic, readonly) NSInteger row;
+@property(nonatomic, readonly) NSInteger item;
 @property(nonatomic, readonly) NSInteger section;
 @end
 @implementation NSIndexPath (DuoFoldAnchorTests)
@@ -27,6 +28,7 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 }
 - (NSInteger)section { return (NSInteger)[self indexAtPosition:0]; }
 - (NSInteger)row { return (NSInteger)[self indexAtPosition:1]; }
+- (NSInteger)item { return self.row; }
 @end
 
 @interface UIView : NSObject @end
@@ -54,11 +56,12 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 }
 @end
 
-@interface UITableView : UIView
+@interface UIScrollView : UIView
 @property(nonatomic, strong) id window;
 @property(nonatomic) CGPoint contentOffset;
 @property(nonatomic) UIEdgeInsets adjustedContentInset;
 @property(nonatomic) CGRect bounds;
+@property(nonatomic, readonly) CGSize contentSize;
 @property(nonatomic, copy) NSArray<NSNumber *> *rowHeights;
 // A grouped table's section header above the first row (0 in a feed).
 @property(nonatomic) CGFloat headerHeight;
@@ -66,8 +69,10 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 @property(nonatomic, getter=isDecelerating) BOOL decelerating;
 @property(nonatomic, getter=isTracking) BOOL tracking;
 @property(nonatomic, strong) UIPanGestureRecognizer *panGestureRecognizer;
+- (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated;
+- (void)layoutIfNeeded;
 @end
-@implementation UITableView
+@implementation UIScrollView
 - (instancetype)init {
     if ((self = [super init])) {
         _panGestureRecognizer = [UIPanGestureRecognizer new];
@@ -76,6 +81,18 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
     }
     return self;
 }
+- (CGSize)contentSize {
+    CGFloat height = self.headerHeight;
+    for (NSNumber *value in self.rowHeights) height += value.doubleValue;
+    return CGSizeMake(CGRectGetWidth(self.bounds), height);
+}
+- (void)setContentOffset:(CGPoint)offset animated:(__unused BOOL)animated { self.contentOffset = offset; }
+- (void)layoutIfNeeded {}
+- (void)waitUntilAllUpdatesAreCommitted {}
+@end
+
+@interface UITableView : UIScrollView @end
+@implementation UITableView
 - (CGRect)rectForRowAtIndexPath:(NSIndexPath *)path {
     CGFloat y = self.headerHeight;
     for (NSInteger row = 0; row < path.row; row++) y += self.rowHeights[(NSUInteger)row].doubleValue;
@@ -94,14 +111,36 @@ typedef NS_ENUM(NSInteger, UIGestureRecognizerState) {
 }
 - (NSInteger)numberOfSections { return 1; }
 - (NSInteger)numberOfRowsInSection:(__unused NSInteger)section { return (NSInteger)self.rowHeights.count; }
-- (CGSize)contentSize {
-    CGFloat height = self.headerHeight;
-    for (NSNumber *value in self.rowHeights) height += value.doubleValue;
-    return CGSizeMake(CGRectGetWidth(self.bounds), height);
+@end
+
+// A message thread: one section per message, each holding one item, as in
+// MessageKit. The visible items come back in no particular order.
+@interface UICollectionViewLayoutAttributes : NSObject
+@property(nonatomic) CGRect frame;
+@end
+@implementation UICollectionViewLayoutAttributes @end
+
+@interface UICollectionView : UIScrollView @end
+@implementation UICollectionView
+- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
+    CGFloat y = 0;
+    for (NSInteger message = 0; message < path.section; message++) y += self.rowHeights[(NSUInteger)message].doubleValue;
+    UICollectionViewLayoutAttributes *attributes = [UICollectionViewLayoutAttributes new];
+    attributes.frame = CGRectMake(0, y, CGRectGetWidth(self.bounds), self.rowHeights[(NSUInteger)path.section].doubleValue);
+    return attributes;
 }
-- (void)setContentOffset:(CGPoint)offset animated:(__unused BOOL)animated { self.contentOffset = offset; }
-- (void)layoutIfNeeded {}
-- (void)waitUntilAllUpdatesAreCommitted {}
+- (NSArray<NSIndexPath *> *)indexPathsForVisibleItems {
+    CGRect visible = self.bounds;
+    visible.origin = self.contentOffset;
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSInteger message = (NSInteger)self.rowHeights.count - 1; message >= 0; message--) {
+        NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:message];
+        if (CGRectIntersectsRect([self layoutAttributesForItemAtIndexPath:path].frame, visible)) [paths addObject:path];
+    }
+    return paths;
+}
+- (NSInteger)numberOfSections { return (NSInteger)self.rowHeights.count; }
+- (NSInteger)numberOfItemsInSection:(__unused NSInteger)section { return 1; }
 @end
 
 #define ApolloLog(...) ((void)0)
@@ -130,6 +169,28 @@ static UITableView *FoldedTable(void) {
     ApolloDuoCaptureFoldAnchor(table);
     table.rowHeights = Rows(60);
     return table;
+}
+
+// The same fold on a message thread of 20 messages: 100pt each on the cover,
+// 50pt each on the open display, which is also shorter than the cover.
+static void LayOut(UICollectionView *thread, BOOL open) {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSUInteger index = 0; index < 20; index++) [rows addObject:open ? @50 : @100];
+    thread.rowHeights = rows;
+    thread.bounds = CGRectMake(0, 0, open ? 800 : 400, open ? 500 : 600);
+}
+static void Fold(UICollectionView *thread, BOOL open) {
+    ApolloDuoCaptureFoldAnchor(thread);
+    LayOut(thread, open);
+    ApolloDuoRestoreFoldAnchor(thread, NO);
+    ApolloDuoRestoreFoldAnchor(thread, YES);
+}
+static UICollectionView *Thread(CGFloat offset) {
+    UICollectionView *thread = [UICollectionView new];
+    thread.window = NSNull.null;
+    LayOut(thread, NO);
+    thread.contentOffset = CGPointMake(0, offset);
+    return thread;
 }
 
 int main(void) {
@@ -218,6 +279,83 @@ int main(void) {
         table.rowHeights = thread;
         ApolloDuoRestoreFoldAnchor(table, YES);
         Check(fabs(table.contentOffset.y - 830) < 0.01, @"a thread read past its post keeps its comment");
+
+        // Message threads, drawn upside down: they start at the newest message and end
+        // at the oldest. Message 6, half past the edge, stays there both ways.
+        UICollectionView *messages = Thread(650);
+        Fold(messages, YES);
+        Check(fabs(messages.contentOffset.y - 325) < 0.01, @"unfolding keeps the message at the edge");
+        Fold(messages, NO);
+        Check(fabs(messages.contentOffset.y - 650) < 0.01, @"folding back keeps it too");
+
+        // At the newest message, the thread stays at the newest message.
+        messages = Thread(0);
+        Fold(messages, YES);
+        Check(fabs(messages.contentOffset.y) < 0.01, @"a thread at its newest message unfolds there");
+        Fold(messages, NO);
+        Check(fabs(messages.contentOffset.y) < 0.01, @"and folds back there");
+
+        // Also when the open display shows all of it, which is its oldest end too.
+        messages = Thread(0);
+        messages.rowHeights = @[@50, @50, @50, @50, @50, @50, @50, @50];
+        messages.bounds = CGRectMake(0, 0, 800, 500);
+        ApolloDuoCaptureFoldAnchor(messages);
+        messages.rowHeights = @[@100, @100, @100, @100, @100, @100, @100, @100];
+        messages.bounds = CGRectMake(0, 0, 400, 600);
+        ApolloDuoRestoreFoldAnchor(messages, YES);
+        Check(fabs(messages.contentOffset.y) < 0.01, @"a thread that fits on the open display folds to its newest message");
+
+        // At the oldest message, it stays at the oldest message.
+        messages = Thread(1400);
+        Fold(messages, YES);
+        Check(fabs(messages.contentOffset.y - 500) < 0.01, @"a thread at its end unfolds at its end");
+        Fold(messages, NO);
+        Check(fabs(messages.contentOffset.y - 1400) < 0.01, @"and folds back at its end");
+
+        // Message 12 can't reach the edge of the open display: the thread ends
+        // first. Folding back still finds it, however many folds later.
+        messages = Thread(1200);
+        Fold(messages, YES);
+        Check(fabs(messages.contentOffset.y - 500) < 0.01, @"a thread near its end stops at its end when opened");
+        Fold(messages, YES);
+        Fold(messages, NO);
+        Check(fabs(messages.contentOffset.y - 1200) < 0.01, @"and folds back to the message that was being read");
+
+        // Scrolled on the open display in between: the new place counts.
+        messages = Thread(1200);
+        Fold(messages, YES);
+        messages.contentOffset = CGPointMake(0, 150);
+        Fold(messages, NO);
+        Check(fabs(messages.contentOffset.y - 300) < 0.01, @"a scroll on the open display replaces the old place");
+
+        // So does a new message, which Apollo scrolls to.
+        messages = Thread(1200);
+        Fold(messages, YES);
+        messages.rowHeights = [messages.rowHeights arrayByAddingObject:@50];
+        messages.contentOffset = CGPointMake(0, 550);
+        ApolloDuoCaptureFoldAnchor(messages);
+        NSArray *longer = [Thread(0).rowHeights arrayByAddingObject:@100];
+        messages.rowHeights = longer;
+        messages.bounds = CGRectMake(0, 0, 400, 600);
+        ApolloDuoRestoreFoldAnchor(messages, YES);
+        Check(fabs(messages.contentOffset.y - 1500) < 0.01, @"a message sent on the open display is still in view");
+
+        // So does one sent while the fold is still settling.
+        messages = Thread(1200);
+        ApolloDuoCaptureFoldAnchor(messages);
+        LayOut(messages, YES);
+        messages.rowHeights = [messages.rowHeights arrayByAddingObject:@50];
+        messages.contentOffset = CGPointZero;
+        ApolloDuoRestoreFoldAnchor(messages, YES);
+        Check(fabs(messages.contentOffset.y) < 0.01, @"a message sent during the fold is not scrolled away from");
+
+        // A thread that lost messages in the meantime is left alone.
+        messages = Thread(650);
+        ApolloDuoCaptureFoldAnchor(messages);
+        messages.rowHeights = @[@50, @50];
+        messages.contentOffset = CGPointZero;
+        ApolloDuoRestoreFoldAnchor(messages, YES);
+        Check(fabs(messages.contentOffset.y) < 0.01, @"a message that is gone moves nothing");
     }
     printf("duo fold anchor tests: %u checks passed\n", checks);
     return 0;

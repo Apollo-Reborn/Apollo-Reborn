@@ -49,9 +49,13 @@
 //     transition is still running (measured: ~0.1s after the move, ~0.4s before
 //     viewDidAppear, before the thread's messages arrive), so Apollo's own
 //     scroll-to-newest lands above the bar. Keyboard-up states are left to
-//     UIKit's notifications, which both systems still send correctly.
-// Real keyboard frames, threads that are not in a window, and iOS < 26 are
-// untouched.
+//     UIKit's notifications, which both systems still send correctly. The
+//     exception is the end of a fold on iPhone Duo with the keyboard up
+//     (ApolloMessagesMeasureReplyBar);
+//   - (4) after every event, a list left scrolled past its newest message goes
+//     back to it (ApolloMessagesKeepListInRange).
+// Real keyboard frames are passed on as they are. Threads that are not in a
+// window and iOS < 26 are untouched.
 
 #import <UIKit/UIKit.h>
 #import <math.h>
@@ -59,6 +63,8 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloMessagesKeyboardInset.h"
+#import "ApolloDuoRail.h"
 #import "ApolloSwiftRuntime.h"
 
 @interface _TtC6Apollo22MessagesViewController : UIViewController
@@ -178,17 +184,14 @@ static UIScrollView *ApolloMessagesCollectionView(UIViewController *controller) 
     return [view isKindOfClass:UIScrollView.class] ? (UIScrollView *)view : nil;
 }
 
-// (3) Hand Apollo's handler the docked bar as a keyboard frame, exactly as iOS
-// used to report it. Keyboard-down only: with the keyboard up the bar is
-// hosted above it and UIKit's own notifications describe that state.
-static void ApolloMessagesSyncDockedReplyBar(UIViewController *controller) {
+// Hand Apollo's handler the bar where it is on screen as a keyboard frame,
+// exactly as iOS used to report it.
+void ApolloMessagesMeasureReplyBar(UIViewController *controller) {
     if (!ApolloMessagesKeyboardInsetEnabled() || !controller.isViewLoaded) return;
     UIWindow *window = controller.view.window;
     CGRect bar = ApolloMessagesReplyBarFrame(controller);
-    if (!window || CGRectIsNull(bar) ||
-        fabs(CGRectGetMaxY(bar) - CGRectGetMaxY(window.bounds)) > 1.0) return;
     CGRect region = ApolloMessagesReplyBarRegion(controller);
-    if (CGRectIsNull(region)) return;
+    if (!window || CGRectIsNull(bar) || CGRectIsNull(region)) return;
 
     NSDictionary *userInfo = @{
         UIKeyboardFrameBeginUserInfoKey: [NSValue valueWithCGRect:region],
@@ -207,10 +210,34 @@ static void ApolloMessagesSyncDockedReplyBar(UIViewController *controller) {
         controller, @selector(handleKeyboardDidChangeState:), notification);
     UIEdgeInsets after = list.contentInset;
     if (!UIEdgeInsetsEqualToEdgeInsets(before, after)) {
-        ApolloLog(@"[MessagesKeyboardInset] reply bar docked at %@ -> inset %@ -> %@",
+        ApolloLog(@"[MessagesKeyboardInset] reply bar at %@ -> inset %@ -> %@",
                   NSStringFromCGRect(bar), NSStringFromUIEdgeInsets(before),
                   NSStringFromUIEdgeInsets(after));
     }
+}
+
+// (3) Keyboard-down only: with the keyboard up the bar is hosted above it and
+// UIKit's own notifications describe that state (a fold on iPhone Duo is the
+// exception, see ApolloMessagesKeyboardInset.h).
+static void ApolloMessagesSyncDockedReplyBar(UIViewController *controller) {
+    CGRect bar = ApolloMessagesReplyBarFrame(controller);
+    if (CGRectIsNull(bar) || fabs(CGRectGetMaxY(bar) - CGRectGetMaxY(controller.view.window.bounds)) > 1.0) return;
+    ApolloMessagesMeasureReplyBar(controller);
+}
+
+// Apollo's handler moves the list by the inset change itself, and UIKit then moves
+// it again when the inset is set. iOS can report the same keyboard more than once
+// as it comes up (and a fold on iPhone Duo takes it away and brings it back), so
+// the moves add up and leave the thread scrolled past its newest message, where the
+// list starts (it is drawn upside down): the thread looks empty until it is
+// scrolled. Put it back at the start.
+static void ApolloMessagesKeepListInRange(UIViewController *controller) {
+    if (!ApolloMessagesKeyboardInsetEnabled()) return;
+    UIScrollView *list = ApolloMessagesCollectionView(controller);
+    CGFloat start = -list.adjustedContentInset.top;
+    if (!list || list.tracking || list.dragging || list.decelerating || list.contentOffset.y >= start - 0.5) return;
+    ApolloLog(@"[MessagesKeyboardInset] list past its start: offset %.1f -> %.1f", list.contentOffset.y, start);
+    [list setContentOffset:CGPointMake(list.contentOffset.x, start) animated:NO];
 }
 
 %hook _TtC6Apollo22MessagesViewController
@@ -219,6 +246,10 @@ static void ApolloMessagesSyncDockedReplyBar(UIViewController *controller) {
     NSNotification *normalized = ApolloMessagesNormalizedKeyboardNotification(
         (UIViewController *)self, notification);
     %orig(normalized ?: notification);
+    ApolloMessagesKeepListInRange((UIViewController *)self);
+    // While a fold settles the thread has a row to stay at: the handler's own move
+    // would take it away from there. Nothing to restore at any other time.
+    if (ApolloDeviceIsDuo()) ApolloDuoRailRestoreFoldAnchor(ApolloMessagesCollectionView((UIViewController *)self), NO);
 }
 
 // Safety net for (3): if the bar docked before the thread's view reached a

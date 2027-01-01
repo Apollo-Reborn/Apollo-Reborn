@@ -60,14 +60,16 @@ CGFloat ApolloDuoRailFeedContentWidth(UITableView *table);
 /// retaining the top visible row. No-op when the usable width has not changed.
 void ApolloDuoRailPrepareTableForTransition(UITableView *table);
 
-/// Fold scroll anchor for a table the fold re-hosts. Capture remembers the
-/// first visible row (and how far into it the table is scrolled) on the table
-/// itself and keeps an anchor that is already there; restore scrolls back to it
-/// once the new layout is in. The final pass forgets the anchor, and so does a
-/// drag the reader starts first. `early` is a capture ahead of a fold that may
-/// not come (the hinge changed state): it expires by itself.
-void ApolloDuoRailCaptureFoldAnchor(UITableView *table, BOOL early);
-void ApolloDuoRailRestoreFoldAnchor(UITableView *table, BOOL finalPass);
+/// Fold scroll anchor for a list the fold re-hosts: a table, or a message
+/// thread's collection view, which also stays at its newest message if it was
+/// there. Capture remembers the first visible row (and how far into it the list
+/// is scrolled) on the list itself and keeps an anchor that is already there;
+/// restore scrolls back to it once the new layout is in. The final pass forgets
+/// the anchor, and so does a drag the reader starts first. `early` is a capture
+/// ahead of a fold that may not come (the hinge changed state): it expires by
+/// itself.
+void ApolloDuoRailCaptureFoldAnchor(UIScrollView *list, BOOL early);
+void ApolloDuoRailRestoreFoldAnchor(UIScrollView *list, BOOL finalPass);
 
 /// Refresh native tab layout after Apollo replaces or retints its glyphs.
 void ApolloDuoRailRefreshGlyphs(void);

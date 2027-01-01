@@ -16,7 +16,7 @@ source = source_path.read_text()
 # The anchor key and anything declared with it, up to the table collection.
 key = source.index('static char kApolloDuoFoldAnchorKey;')
 declarations = source[key:source.index('static void ApolloDuoCollectVisibleTables(', key)]
-start = source.index('static void ApolloDuoCaptureFoldAnchor(')
+start = source.index('static void ApolloDuoKeepFoldAnchor(')
 restore = source.index('static void ApolloDuoRestoreFoldAnchor(', start)
 end = source.index('\n}', restore) + 2
 test = (root / 'tests/duo_fold_anchor_tests.m').read_text()
