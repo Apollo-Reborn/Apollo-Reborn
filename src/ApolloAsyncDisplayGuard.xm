@@ -32,6 +32,12 @@
 // the app has been open a while. Text nodes over the budget, and text nodes
 // whose bitmap failed, are drawn by ApolloTiledText instead: a tiled sublayer
 // that only ever draws what is on screen.
+//
+// PINRemoteImage, which loads every remote image, has the same problem in its
+// own code (#1989). While a progressive JPEG is still downloading it draws a
+// blurred preview of what has arrived so far, on a background operation, through
+// UIGraphicsBeginImageContextWithOptions. On glass builds that raises too when
+// the bitmap can't be allocated, and nothing catches it there either.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -169,6 +175,27 @@ static BOOL ApolloDisplayGuardShouldLog(NSString *key) {
         %orig;
     } @finally {
         sApolloDisplayGuardSynchronousDepth--;
+    }
+}
+
+%end
+
+// Draws one blurred preview of a half-downloaded image; nil already means "no
+// preview this time", and the finished image doesn't come through here. Caught
+// at this level and not in its caller, -currentImageBlurred:maxProgressiveRenderSize:
+// renderedImageQuality:, because that one holds the image's lock around this call
+// and would never unlock it.
+%hook PINProgressiveImage
+
+- (id)l_postProcessImage:(UIImage *)image withProgress:(float)progress {
+    @try {
+        return %orig;
+    } @catch (NSException *exception) {
+        if (ApolloDisplayGuardShouldLog(@"progressive-preview")) {
+            ApolloLog(@"[AsyncDisplayGuard] progressive image preview raised %@: %@ (preview skipped)",
+                      exception.name ?: @"(nil)", exception.reason ?: @"(nil)");
+        }
+        return nil;
     }
 }
 
