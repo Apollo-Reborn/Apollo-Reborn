@@ -13,12 +13,12 @@
     },
     {
       "id": "helios", "title": "Helios",
-      "coverIconIDs": ["helios-8-bit-noel", "helios-frostbite", "helios-silent-night"],
+      "coverIconIDs": ["helios-blueprint", "helios-glitch", "helios-silent-night"],
       "description": "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso."
     },
     {
       "id": "concepts", "title": "Concepts",
-      "coverIconIDs": ["paulo1manso-modern", "bajader-rtr", "toon-bot-2"],
+      "coverIconIDs": ["paulo1manso-modern", "synthwave", "apollo-duo"],
       "description": "A mix of standalone icon concepts, including small thematic sets too short for their own pack."
     }
   ],
@@ -153,6 +153,7 @@
     { "id": "toon-bot",                 "displayName": "Toon Bot",            "designer": "IllIIllIllIllII", "group": "concepts" },
     { "id": "toon-bot-2",               "displayName": "Happy Toon Bot",      "designer": "IllIIllIllIllII", "group": "concepts" },
     { "id": "jryng-red",                "displayName": "Red",                 "designer": "jryng",           "group": "concepts" },
+    { "id": "apollo-duo",               "displayName": "Duo",                 "designer": "IllIIllIllIllII", "group": "concepts" },
 
     
     { "id": "helios",                   "displayName": "Helios",              "designer": "IllIIllIllIllII", "group": "helios" },
@@ -171,6 +172,8 @@
     { "id": "helios-8-bit-noel",        "displayName": "8-Bit Noel",             "designer": "IllIIllIllIllII", "group": "helios" },
     { "id": "helios-silent-night",      "displayName": "Silent Night",           "designer": "IllIIllIllIllII", "group": "helios" },
     { "id": "helios-frostbite",         "displayName": "Frostbite",              "designer": "IllIIllIllIllII", "group": "helios" },
+    { "id": "helios-blueprint",         "displayName": "Blueprint",           "designer": "IllIIllIllIllII", "group": "helios" },
+    { "id": "helios-glitch",            "displayName": "Glitch.exe",          "designer": "IllIIllIllIllII", "group": "helios" },
 
     { "id": "in-the-jungle",            "displayName": "Safari",              "designer": "Matthew Skiles",  "standardPack": "ultra" },
     { "id": "space-paws",               "displayName": "Space Paws",          "designer": "Raphael Lopes",   "standardPack": "ultra" },

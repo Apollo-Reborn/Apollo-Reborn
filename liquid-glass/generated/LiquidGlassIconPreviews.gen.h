@@ -105,6 +105,8 @@ static const LGIconRowEntry kLGGroupEntries_helios[] = {
     { "helios-8-bit-noel", "8-Bit Noel", "IllIIllIllIllII", -1 },
     { "helios-silent-night", "Silent Night", "IllIIllIllIllII", -1 },
     { "helios-frostbite", "Frostbite", "IllIIllIllIllII", -1 },
+    { "helios-blueprint", "Blueprint", "IllIIllIllIllII", -1 },
+    { "helios-glitch", "Glitch.exe", "IllIIllIllIllII", -1 },
 };
 
 static const LGIconRowEntry kLGGroupEntries_concepts[] = {
@@ -119,6 +121,7 @@ static const LGIconRowEntry kLGGroupEntries_concepts[] = {
     { "toon-bot", "Toon Bot", "IllIIllIllIllII", -1 },
     { "toon-bot-2", "Happy Toon Bot", "IllIIllIllIllII", -1 },
     { "jryng-red", "Red", "jryng", -1 },
+    { "apollo-duo", "Duo", "IllIIllIllIllII", -1 },
 };
 
 static const char *const kLGGroupCover_original[] = {
@@ -134,22 +137,22 @@ static const char *const kLGGroupCover_classics[] = {
 };
 
 static const char *const kLGGroupCover_helios[] = {
-    "helios-8-bit-noel",
-    "helios-frostbite",
+    "helios-blueprint",
+    "helios-glitch",
     "helios-silent-night",
 };
 
 static const char *const kLGGroupCover_concepts[] = {
     "paulo1manso-modern",
-    "bajader-rtr",
-    "toon-bot-2",
+    "synthwave",
+    "apollo-duo",
 };
 
 static const LGIconGroupDef kLGIconGroups[] = {
     { "original", "Apollo", "The original Apollo icon in Liquid Glass, crafted by the community.", kLGGroupEntries_original, 10, kLGGroupCover_original, 3 },
     { "classics", "Classics", "Dozens of colorful variants and one-off designs from the original Apollo app, recreated in Liquid Glass.", kLGGroupEntries_classics, 53, kLGGroupCover_classics, 3 },
-    { "helios", "Helios", "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso.", kLGGroupEntries_helios, 16, kLGGroupCover_helios, 3 },
-    { "concepts", "Concepts", "A mix of standalone icon concepts, including small thematic sets too short for their own pack.", kLGGroupEntries_concepts, 11, kLGGroupCover_concepts, 3 },
+    { "helios", "Helios", "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso.", kLGGroupEntries_helios, 18, kLGGroupCover_helios, 3 },
+    { "concepts", "Concepts", "A mix of standalone icon concepts, including small thematic sets too short for their own pack.", kLGGroupEntries_concepts, 12, kLGGroupCover_concepts, 3 },
 };
 
 static const LGIconRowEntry kLGStandardPackEntries_ultra[] = {
