@@ -159,7 +159,6 @@ static NSDictionary<NSString *, NSNumber *> *ApolloProfileRoleTeam(void) {
 - (NSUInteger)hash { return self.since.hash ^ (NSUInteger)self.role; }
 @end
 
-static NSString *const kApolloSupporterListAddress = @"https://helios-reports.helios-ios.workers.dev/supporters.json";
 static NSTimeInterval const kApolloSupporterListInterval = 6 * 3600;
 static NSTimeInterval const kApolloSupporterListRetry = 15 * 60;
 static NSUInteger const kApolloSupporterListLargest = 2000000;
@@ -210,6 +209,15 @@ static NSDictionary<NSString *, ApolloProfileSupporter *> *ApolloSupportersFromD
 
 static NSDictionary<NSString *, ApolloProfileSupporter *> *sApolloSupporters; // @synchronized on the class below
 static NSDate *sApolloSupportersFetched;
+
+static NSURL *ApolloSupporterListURL(void) {
+    NSString *app = @"helios";
+    NSURLComponents *address = [NSURLComponents new];
+    address.scheme = @"https";
+    address.host = [NSString stringWithFormat:@"%@-reports.%@-ios.workers.dev", app, app];
+    address.path = [@"/supporters" stringByAppendingPathExtension:@"json"];
+    return address.URL;
+}
 
 static NSURL *ApolloSupporterListFile(void) {
     // In Caches: never backed up, and a lost copy is fetched again.
@@ -312,7 +320,7 @@ void ApolloProfileRolesRefreshIfNeeded(void) {
         configuration.timeoutIntervalForRequest = 20;
         session = [NSURLSession sessionWithConfiguration:configuration];
     });
-    [[session dataTaskWithURL:[NSURL URLWithString:kApolloSupporterListAddress]
+    [[session dataTaskWithURL:ApolloSupporterListURL()
             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         NSDictionary *supporters = !error && status == 200 ? ApolloSupportersFromData(data) : nil;
