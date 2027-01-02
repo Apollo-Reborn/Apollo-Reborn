@@ -11,7 +11,6 @@
 #import "ApolloCommon.h"
 #import "ApolloListLayoutSupport.h"
 #import "ApolloMessageDraftStore.h"
-#import "ApolloProfileRoles.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "ApolloWebSessionLoginViewController.h"
@@ -602,7 +601,7 @@ static NSString *ApolloDirectChatEnhancementScript(NSDictionary *palette) {
         "const fitMarkdownHelp=()=>{if(!mailRoute())return 0;const all=roots().flatMap(r=>[...r.querySelectorAll('*')]);let fitted=0;for(const dialog of all.filter(e=>e.tagName==='FACEPLATE-MODAL'||e.getAttribute?.('role')==='dialog')){const text=(dialog.textContent||'').replace(/\\s+/g,' ').trim();if(!text.includes('Markdown Help')&&!text.includes('Markdown is a way to quickly format text'))continue;const viewport=Math.round(window.visualViewport?.height||window.innerHeight||0);let top=96;for(const e of all){if(e===dialog||dialog.contains(e))continue;const b=e.getBoundingClientRect(),label=(e.textContent||'').replace(/\\s+/g,' ').trim();if(label&&b.width>innerWidth*0.8&&b.height>=60&&b.height<=180&&b.top>=0&&b.top<=32&&b.bottom>top)top=Math.ceil(b.bottom+8);}top=Math.min(top,Math.max(96,viewport-220));const height=Math.max(212,viewport-top-8);dialog.style.setProperty('position','fixed','important');dialog.style.setProperty('top',top+'px','important');dialog.style.setProperty('right','12px','important');dialog.style.setProperty('bottom','auto','important');dialog.style.setProperty('left','12px','important');dialog.style.setProperty('width','auto','important');dialog.style.setProperty('height',height+'px','important');dialog.style.setProperty('max-height','none','important');dialog.style.setProperty('overflow','auto','important');dialog.style.setProperty('-webkit-overflow-scrolling','touch','important');dialog.style.setProperty('transform','none','important');dialog.style.setProperty('z-index','2147483647','important');dialog.style.setProperty('box-sizing','border-box','important');fitted++;}return fitted;};"
         // Collect avatar sources BEFORE themeRoots() so a newly seen icon lands
         // in the stylesheet on the same sweep that first sees it.
-        "const sweep=()=>{const mailAvatars=collectMailAvatarSrcs();themeRoots();const giphyGrids=fixGiphy();const result={roots:roots().length,mailAvatars,giphyGrids,giphyScrollRestores:fixGiphyScroll(),defaultProfileAvatars:fixDefaultProfileAvatars(),chatListTypography:fixChatListTypography(),embeddedMessagesChrome:fixEmbeddedMessagesChrome(),bottomAllowance:fixBottomAllowance(),chatScrollers:fixChatScrollPhysics(),blockedHomeLinks:blockRedditHomeLogo(),previewFixes:fixModmailPreview(),markdownDialogs:fitMarkdownHelp(),roles:window.__apolloChatMarkRoles?.(roots())||0};window.__apolloChatReportSurface?.();return result;};"
+        "const sweep=()=>{const mailAvatars=collectMailAvatarSrcs();themeRoots();const giphyGrids=fixGiphy();const result={roots:roots().length,mailAvatars,giphyGrids,giphyScrollRestores:fixGiphyScroll(),defaultProfileAvatars:fixDefaultProfileAvatars(),chatListTypography:fixChatListTypography(),embeddedMessagesChrome:fixEmbeddedMessagesChrome(),bottomAllowance:fixBottomAllowance(),chatScrollers:fixChatScrollPhysics(),blockedHomeLinks:blockRedditHomeLogo(),previewFixes:fixModmailPreview(),markdownDialogs:fitMarkdownHelp()};window.__apolloChatReportSurface?.();return result;};"
         "window.__apolloChatEnhancementSweep=sweep;"
         // The hidden preloaded Inbox hub reports document.hidden=true (WebKit
         // derives page visibility from the view hierarchy), so gate the
@@ -1402,11 +1401,6 @@ static NSString *ApolloDirectChatDraftScript(void) {
                                              selector:@selector(apollo_activeThemeChanged:)
                                                  name:@"com.christianselig.ApolloSpecificThemeChanged"
                                                object:nil];
-    // A new supporter list reaches the page the same way.
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(apollo_activeThemeChanged:)
-                                                 name:ApolloProfileRolesDidChangeNotification
-                                               object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(apollo_applicationDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification
@@ -1864,15 +1858,6 @@ static NSTimeInterval ApolloChatStaleRefreshThreshold(void) {
     // navigation.
     WKUserContentController *contentController = self.webView.configuration.userContentController;
     [contentController removeAllUserScripts];
-    // Role holders' names and pictures (ApolloProfileRoles.h); the enhancement script's sweep runs it.
-    NSString *rolesScript = self.mailboxKind == ApolloModernMailboxKindChat
-        ? ApolloProfileRolesWebScript(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) : nil;
-    if (rolesScript.length > 0) {
-        [contentController addUserScript:[[WKUserScript alloc]
-            initWithSource:rolesScript
-            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-            forMainFrameOnly:YES]];
-    }
     [contentController addUserScript:[[WKUserScript alloc]
         initWithSource:ApolloDirectChatEnhancementScript(palette)
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -1885,7 +1870,6 @@ static NSTimeInterval ApolloChatStaleRefreshThreshold(void) {
     }
 
     if (self.webView.URL) {
-        if (rolesScript.length > 0) [self.webView evaluateJavaScript:rolesScript completionHandler:nil];
         NSString *script = ApolloDirectChatEnhancementScript(palette);
         [self.webView evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
             if (error) {
