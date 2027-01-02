@@ -16,7 +16,6 @@
 //      the token to a plain giphy URL at the send layer makes the send succeed.
 
 #import "ApolloCommon.h"
-#import "ApolloProfileRoles.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloUserProfileCache.h"
 #import "ApolloState.h"
@@ -52,21 +51,6 @@ static UIImage *ApolloComposerCircularAvatar(UIImage *src, CGFloat d, CGFloat ri
     }];
 }
 
-// The same avatar in a role holder's ring (ApolloProfileRoles.h), or the plain one.
-static UIImage *ApolloComposerHeaderAvatar(UIImage *src, NSString *username, CGFloat d, CGFloat rightPad, UITraitCollection *traitCollection) {
-    CGFloat outset = 0;
-    UIImage *ringed = !ApolloProfileRoleHasRing(ApolloProfileRoleForUsername(username)) ? nil
-        : ApolloProfileRoleRingedAvatar(ApolloComposerCircularAvatar(src, d, 0, traitCollection), username,
-                                        ^UIBezierPath *(CGRect rect) { return [UIBezierPath bezierPathWithOvalInRect:rect]; }, &outset);
-    if (!ringed || outset <= 0) return ApolloComposerCircularAvatar(src, d, rightPad, traitCollection);
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = traitCollection.displayScale; fmt.opaque = NO;
-    CGSize size = CGSizeMake(ringed.size.width + rightPad, ringed.size.height);
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
-        [ringed drawAtPoint:CGPointZero];
-    }];
-}
-
 // Show the chat participant's avatar in the nav bar, left of the username. The title's first
 // line is the other user (or "r/sub" for modmail, which we skip). Gated on Show User Avatars.
 static void ApolloComposerApplyHeaderAvatar(id vc, NSString *title) {
@@ -81,7 +65,7 @@ static void ApolloComposerApplyHeaderAvatar(id vc, NSString *title) {
         if (!objc_getAssociatedObject(titleBtn, &kApolloComposerScaleObservedKey)) {
             objc_setAssociatedObject(titleBtn, &kApolloComposerScaleObservedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             __weak id weakVC = vc;
-            [titleBtn registerForTraitChanges:@[UITraitDisplayScale.class, UITraitUserInterfaceStyle.class]   // a ring has light and dark colors
+            [titleBtn registerForTraitChanges:@[UITraitDisplayScale.class]
                                   withHandler:^(__kindof UIView *button, __unused UITraitCollection *previous) {
                 id strongVC = weakVC;
                 if (!strongVC) return;
@@ -103,7 +87,6 @@ static void ApolloComposerApplyHeaderAvatar(id vc, NSString *title) {
                        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     if (first.length == 0 || [first hasPrefix:@"r/"] || [first hasPrefix:@"["]) return;   // not a single user
     NSString *username = [first hasPrefix:@"u/"] ? [first substringFromIndex:2] : first;
-    username = ApolloProfileRoleHeaderUsername(titleBtn.currentAttributedTitle) ?: username;   // without the badge
     if ([objc_getAssociatedObject(titleBtn, &kApolloComposerHeaderUserKey) isEqualToString:username]) return;
     objc_setAssociatedObject(titleBtn, &kApolloComposerHeaderUserKey, username, OBJC_ASSOCIATION_COPY_NONATOMIC);
 
@@ -115,7 +98,7 @@ static void ApolloComposerApplyHeaderAvatar(id vc, NSString *title) {
         // Just place the avatar (with its baked-in right gap) to the left of the title as one
         // centred unit. No contentEdgeInset widening — that squeezed the title's available width
         // and forced a long username ("IllIIll…") to wrap to a 2nd line, hiding the subtitle.
-        UIImage *circ = [ApolloComposerHeaderAvatar(img, username, d, gap, titleBtn.traitCollection) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        UIImage *circ = [ApolloComposerCircularAvatar(img, d, gap, titleBtn.traitCollection) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         [titleBtn setImage:circ forState:UIControlStateNormal];
         titleBtn.imageEdgeInsets = UIEdgeInsetsZero;
         // Adding the avatar image grows the button's content; force the nav bar to re-measure the
@@ -143,7 +126,6 @@ static void ApolloComposerApplyHeaderAvatar(id vc, NSString *title) {
 static void ApolloComposerResolveTitle(id vc, NSInteger attempt) {
     if (!vc || attempt > 80) return;   // VC already gone: stop polling
     UIButton *titleBtn = ApolloObjectIvar(vc, "titleViewButton");
-    ApolloProfileRoleMarkTitleButton(titleBtn);
     NSString *title = titleBtn.currentAttributedTitle.string ?: titleBtn.titleLabel.text ?: titleBtn.currentTitle;
     if (title.length) { ApolloComposerApplyHeaderAvatar(vc, title); return; }
     // Poll quickly so we collapse the title to a single avatar line the instant Apollo sets it —
