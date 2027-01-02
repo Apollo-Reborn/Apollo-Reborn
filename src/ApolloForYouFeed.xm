@@ -760,9 +760,11 @@ static void ApolloFYPerformFromMenu(id actionController) {
     return %orig(identifier, previewProvider, ^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         (void)section; // keeps the object `flag` points into alive
         *flag = 1;
-        UIMenu *menu = original(suggested);
-        *flag = 0;
-        return menu;
+        @try {
+            return original(suggested);
+        } @finally {
+            *flag = 0;
+        }
     });
 }
 %end
@@ -773,27 +775,53 @@ static void ApolloFYPerformFromMenu(id actionController) {
     uint8_t *flag = ApolloFYOfferFilter(interaction.view, section);
     sApolloFYHoldSection = flag ? section : nil;
     sApolloFYHoldFlag = flag;
-    UIContextMenuConfiguration *configuration = %orig;
-    sApolloFYHoldSection = nil;
-    sApolloFYHoldFlag = NULL;
-    if (flag) *flag = 0;
-    return configuration;
+    @try {
+        return %orig;
+    } @finally {
+        sApolloFYHoldSection = nil;
+        sApolloFYHoldFlag = NULL;
+        if (flag) *flag = 0;
+    }
 }
 %end
 
 %hook _TtC6Apollo17LargePostCellNode
 - (void)moreOptionsButtonTappedWithSender:(id)sender {
     uint8_t *flag = ApolloFYOfferFilterInCell(self);
-    %orig;
-    if (flag) *flag = 0;
+    @try {
+        %orig;
+    } @finally {
+        if (flag) *flag = 0;
+    }
+}
+// Holding the post can open the same ••• sheet.
+- (void)longPressedWithGestureRecognizer:(UIGestureRecognizer *)recognizer {
+    uint8_t *flag = ApolloFYOfferFilterInCell(self);
+    @try {
+        %orig;
+    } @finally {
+        if (flag) *flag = 0;
+    }
 }
 %end
 
 %hook _TtC6Apollo19CompactPostCellNode
 - (void)moreOptionsButtonTappedWithSender:(id)sender {
     uint8_t *flag = ApolloFYOfferFilterInCell(self);
-    %orig;
-    if (flag) *flag = 0;
+    @try {
+        %orig;
+    } @finally {
+        if (flag) *flag = 0;
+    }
+}
+// Holding the post can open the same ••• sheet.
+- (void)longPressedWithGestureRecognizer:(UIGestureRecognizer *)recognizer {
+    uint8_t *flag = ApolloFYOfferFilterInCell(self);
+    @try {
+        %orig;
+    } @finally {
+        if (flag) *flag = 0;
+    }
 }
 %end
 
